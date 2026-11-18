@@ -1,0 +1,313 @@
+import {beforeEach, describe, expect, mock, test} from 'bun:test';
+import {Ok, type Result} from 'ts-results-es';
+
+import type {ApiError} from '@proxy/utils';
+import type {BrowserSessionRow} from '@proxy/db/browser-session';
+import {fakeBrowserBackend, type FakeBrowserBackend} from '@proxy/backends/browser/fake';
+
+/**
+ * A website's tools on the fake browser backend, with the database's rows kept in memory, the
+ * browser Playwright reaches stood in for by one that keeps cookies, and the page itself (page.ts:
+ * going somewhere, reading it) by one that records what it was asked, so the sessions are what is
+ * tested: who may use the browser, when one is started, and what is saved when it closes.
+ */
+
+const sessions = new Map<string, BrowserSessionRow>();
+
+mock.module('@proxy/db/browser-session', () => ({
+	getBrowserSession: async (connectionId: string) => Ok(sessions.get(connectionId) ?? null),
+	createBrowserSession: async (data: Omit<BrowserSessionRow, 'heldByTaskId' | 'heldAt' | 'reason' | 'lastUsedAt' | 'createdAt'> & {heldByTaskId?: string}) => {
+		if (sessions.has(data.connectionId)) {
+			return Ok(null);
+		}
+		const row: BrowserSessionRow = {
+			...data,
+			heldByTaskId: data.heldByTaskId ?? null,
+			heldAt: data.heldByTaskId === undefined ? null : new Date(),
+			reason: null,
+			lastUsedAt: new Date(),
+			createdAt: new Date(),
+		};
+		sessions.set(data.connectionId, row);
+		return Ok(row);
+	},
+	deleteBrowserSession: async (sessionId: string) => {
+		const found = [...sessions.values()].find((session) => session.id === sessionId);
+		if (found === undefined) {
+			return Ok(false);
+		}
+		sessions.delete(found.connectionId);
+		return Ok(true);
+	},
+	holdBrowserSession: async (sessionId: string, taskId: string, takingOver: string | null) => {
+		const found = [...sessions.values()].find((session) => session.id === sessionId);
+		if (found === undefined || found.controller !== 'agent' || found.heldByTaskId !== takingOver) {
+			return Ok(false);
+		}
+		sessions.set(found.connectionId, {...found, heldByTaskId: taskId, heldAt: new Date(), lastUsedAt: new Date()});
+		return Ok(true);
+	},
+	touchBrowserSession: async (sessionId: string) => {
+		const found = [...sessions.values()].find((session) => session.id === sessionId);
+		if (found !== undefined) {
+			sessions.set(found.connectionId, {...found, lastUsedAt: new Date()});
+		}
+		return Ok(undefined);
+	},
+	listIdleBrowserSessions: async (controller: string, before: Date) => Ok([...sessions.values()].filter((session) => session.controller === controller && session.lastUsedAt < before)),
+}));
+
+// The tasks: task-1 and task-2 under way, sub-1 a sub-task of task-1, done finished.
+type Task = {id: string; parentId: string | null; title: string; lastActiveAt: Date; finishedAt: Date | null};
+const tasks = new Map<string, Task>(
+	[
+		{id: 'task-1', parentId: null, title: 'Find the last order'},
+		{id: 'task-2', parentId: null, title: 'Check the account'},
+		{id: 'sub-1', parentId: 'task-1', title: 'Read the order page'},
+		{id: 'done', parentId: null, title: 'An old task', finishedAt: new Date('2026-11-01T00:00:00Z')},
+	].map((task) => [task.id, {lastActiveAt: new Date(), finishedAt: null, ...task}]),
+);
+
+mock.module('@proxy/db/task', () => ({getHoldingTask: async (_orgId: string, taskId: string) => Ok(tasks.get(taskId) ?? null)}));
+
+const SAVED = {
+	cookies: [{name: 'session', value: 'abc', domain: '.shop.example.com', path: '/', expires: -1, httpOnly: true, secure: true, sameSite: 'Lax' as const}],
+	origins: [{origin: 'https://help.shop.example.com', localStorage: [{name: 'seen', value: 'h-1'}]}],
+};
+
+const website = {
+	id: 'site-1',
+	integrationId: 'website',
+	orgId: 'org-1',
+	ownerUserId: 'user-1',
+	sharedWithEveryone: false,
+	shares: [],
+	account: 'shop.example.com',
+	createdAt: new Date('2026-11-01T00:00:00Z'),
+	tools: null,
+	name: null,
+	defaults: [{actionId: 'read'}],
+	credential: null as string | null,
+	credentialRejectedAt: null as Date | null,
+};
+
+const updateConnectionCredential = mock(async () => Ok(true));
+
+mock.module('@proxy/db/connection', () => ({updateConnectionCredential, getConnectionWithCredentialById: async () => Ok({...website})}));
+
+// Readable stand-ins for encryption, so a test can see what was stored.
+mock.module('../../utils/secret-crypto', () => ({
+	encryptSecret: (plaintext: string): Result<string, ApiError> => Ok(`enc:${plaintext}`),
+	decryptSecret: (stored: string): Result<string, ApiError> => Ok(stored.replace(/^enc:/, '')),
+}));
+
+let backend: FakeBrowserBackend = fakeBrowserBackend();
+
+mock.module('../../backends/backends', () => ({browserBackend: async () => backend, sandboxBackend: async () => null}));
+
+// The remote browser: the cookies it has, what was restored into it, and which browsers were reached.
+const browser = {cookies: [] as Array<Record<string, unknown>>, restored: [] as string[], connectedTo: [] as string[]};
+
+const context = {
+	pages: () => [{url: () => 'https://shop.example.com/account', evaluate: async () => []}],
+	addCookies: async (cookies: Array<{name: string}>) => {
+		browser.restored.push(...cookies.map((cookie) => cookie.name));
+		browser.cookies = cookies;
+	},
+	cookies: async () => browser.cookies,
+	newPage: async () => ({route: async () => undefined, goto: async () => undefined, evaluate: async () => undefined, close: async () => undefined}),
+};
+
+mock.module('playwright-core', () => ({
+	chromium: {
+		connectOverCDP: async (cdpUrl: string) => {
+			browser.connectedTo.push(cdpUrl);
+			return {contexts: () => [context], close: async () => undefined};
+		},
+	},
+}));
+
+// The page: where it was taken, and what reading it answers.
+const realPage = await import('./page');
+const goTo = mock(async (_context: unknown, _site: string, _asked: string | undefined): Promise<Result<void, ApiError>> => Ok(undefined));
+const readPage = mock(async (_context: unknown, _site: string, part: number): Promise<Result<string, ApiError>> => Ok(`Page: Account (part ${part})`));
+
+mock.module('./page', () => ({...realPage, goTo, readPage}));
+
+const {runBrowserClose, runBrowserOpen, runBrowserRead} = await import('./tools');
+const {sweepIdleBrowsers} = await import('./sweeper');
+const {closeBeforeMove} = await import('./sessions');
+
+const signedIn = {agentId: 'agent-1', orgId: 'org-1', ownerUserId: 'user-1', providerId: 'claude', name: 'Claude', orgSlug: 'acme', experiments: []};
+
+function run(taskId: string, params: Record<string, unknown> = {}) {
+	return {caller: {agent: signedIn, via: 'mcp' as const, taskId}, connection: {...website}, params};
+}
+
+beforeEach(() => {
+	mock.clearAllMocks();
+	sessions.clear();
+	backend = fakeBrowserBackend();
+	website.credential = `enc:${JSON.stringify(SAVED)}`;
+	browser.cookies = [];
+	browser.restored = [];
+	browser.connectedTo = [];
+});
+
+describe('opening a page', () => {
+	test('starts a browser for the task, the sign-in restored into it, and answers with the page asked for', async () => {
+		expect((await runBrowserOpen(run('task-1', {url: '/account'}))).unwrap()).toBe('Page: Account (part 1)');
+
+		expect(backend.running()).toEqual(['browser-1']);
+		expect(sessions.get('site-1')).toMatchObject({controller: 'agent', heldByTaskId: 'task-1', backendRef: 'browser-1'});
+		expect(browser.restored).toEqual(['session']);
+		expect(goTo.mock.calls.map(([, site, asked]) => [site, asked])).toEqual([['shop.example.com', '/account']]);
+		expect(readPage.mock.calls.map(([, site, part]) => [site, part])).toEqual([['shop.example.com', 1]]);
+	});
+
+	test('goes on in the browser the task, or a sub-task of it, has open, restoring nothing again', async () => {
+		await runBrowserOpen(run('task-1'));
+		const used = sessions.get('site-1')!.lastUsedAt;
+		await Bun.sleep(5);
+		expect((await runBrowserOpen(run('sub-1', {url: '/orders'}))).isOk()).toBe(true);
+
+		expect(backend.running()).toEqual(['browser-1']);
+		expect(browser.restored).toEqual(['session']);
+		expect(sessions.get('site-1')!.heldByTaskId).toBe('task-1');
+		expect(sessions.get('site-1')!.lastUsedAt > used).toBe(true);
+	});
+
+	test('refuses another task while the one holding it is under way, naming it; takes it over once that one is done', async () => {
+		await runBrowserOpen(run('task-1'));
+		expect((await runBrowserOpen(run('task-2'))).unwrapErr()).toMatchObject({
+			kind: 'conflict',
+			message: 'The browser on shop.example.com is in use by the task “Find the last order”. Come back once that task is done, or it closes its browser.',
+		});
+		expect(goTo).toHaveBeenCalledTimes(1);
+
+		sessions.set('site-1', {...sessions.get('site-1')!, heldByTaskId: 'done'});
+		expect((await runBrowserOpen(run('task-2'))).isOk()).toBe(true);
+		expect(sessions.get('site-1')!.heldByTaskId).toBe('task-2');
+		expect(backend.running()).toEqual(['browser-1']);
+	});
+
+	test('refuses every tool while the person is signing in, saying so', async () => {
+		sessions.set('site-1', {
+			id: 's-1',
+			orgId: 'org-1',
+			connectionId: 'site-1',
+			backendId: 'fake',
+			backendRef: (await backend.create({tenant: 'org-1', sessionId: 's-1'})).unwrap(),
+			heldByTaskId: null,
+			heldAt: null,
+			controller: 'person',
+			reason: null,
+			lastUsedAt: new Date(),
+			createdAt: new Date(),
+		});
+		const refusal = {kind: 'conflict', message: 'The person is signing in to shop.example.com in its browser just now, so it can’t be used. Try again in a few minutes.'};
+
+		expect((await runBrowserOpen(run('task-1'))).unwrapErr()).toMatchObject(refusal);
+		expect((await runBrowserRead(run('task-1'))).unwrapErr()).toMatchObject(refusal);
+		expect((await runBrowserClose(run('task-1'))).unwrapErr()).toMatchObject(refusal);
+		expect(sessions.get('site-1')!.controller).toBe('person');
+		expect(goTo).not.toHaveBeenCalled();
+	});
+
+	test('opens no browser on a site never signed in to', async () => {
+		website.credential = null;
+		expect((await runBrowserOpen(run('task-1'))).unwrapErr()).toMatchObject({kind: 'validation_error', message: expect.stringContaining('isn’t signed in yet')});
+		expect(backend.running()).toEqual([]);
+		expect(sessions.size).toBe(0);
+	});
+
+	test('refuses an address off the site before a browser is started for it', async () => {
+		expect((await runBrowserOpen(run('task-1', {url: 'https://evil.test/'}))).unwrapErr()).toMatchObject({
+			kind: 'validation_error',
+			message: expect.stringContaining('is not a page of shop.example.com'),
+		});
+		expect(backend.running()).toEqual([]);
+	});
+
+	test('starts another where the service closed the one the task had', async () => {
+		await runBrowserOpen(run('task-1'));
+		await backend.destroy('browser-1');
+		expect((await runBrowserOpen(run('task-1'))).isOk()).toBe(true);
+		expect(backend.running()).toEqual(['browser-2']);
+		expect(browser.restored).toEqual(['session', 'session']);
+	});
+
+	test('a page that won’t open is the agent’s to read', async () => {
+		goTo.mockResolvedValueOnce(realPage.addressOnSite('shop.example.com', 'https://evil.test/', null).map(() => undefined));
+		expect((await runBrowserOpen(run('task-1'))).unwrapErr()).toMatchObject({kind: 'validation_error'});
+		expect(readPage).not.toHaveBeenCalled();
+	});
+});
+
+describe('reading the page again', () => {
+	test('reads the part asked for of the page the task’s browser is at', async () => {
+		await runBrowserOpen(run('task-1'));
+		expect((await runBrowserRead(run('task-1', {part: 2}))).unwrap()).toBe('Page: Account (part 2)');
+		expect((await runBrowserRead(run('task-1', {part: 0}))).unwrapErr()).toMatchObject({kind: 'validation_error'});
+	});
+
+	test('with no browser open, says to open one, and starts none', async () => {
+		expect((await runBrowserRead(run('task-1'))).unwrapErr()).toMatchObject({kind: 'conflict', message: 'No browser is open on shop.example.com: open a page with browser_open first.'});
+		expect(backend.running()).toEqual([]);
+	});
+
+	test('refuses another task’s browser', async () => {
+		await runBrowserOpen(run('task-1'));
+		expect((await runBrowserRead(run('task-2'))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('“Find the last order”')});
+	});
+});
+
+describe('closing the browser', () => {
+	test('saves what it holds of the sign-in, keeping what was saved of origins no page is open on, then closes it', async () => {
+		await runBrowserOpen(run('task-1'));
+		const renewed = [{...SAVED.cookies[0]!, value: 'renewed'}];
+		browser.cookies = renewed;
+
+		expect((await runBrowserClose(run('task-1'))).unwrap()).toBe('Closed the browser on shop.example.com, keeping its sign-in.');
+		expect(updateConnectionCredential).toHaveBeenCalledWith({
+			connectionId: 'site-1',
+			credential: `enc:${JSON.stringify({cookies: renewed, origins: [{origin: 'https://shop.example.com', localStorage: []}, ...SAVED.origins]})}`,
+		});
+		expect(backend.running()).toEqual([]);
+		expect(sessions.size).toBe(0);
+		expect((await runBrowserClose(run('task-1'))).unwrap()).toBe('No browser was open on shop.example.com.');
+	});
+
+	test('refuses closing another task’s browser, which stays open', async () => {
+		await runBrowserOpen(run('task-1'));
+		expect((await runBrowserClose(run('task-2'))).unwrapErr()).toMatchObject({kind: 'conflict'});
+		expect(backend.running()).toEqual(['browser-1']);
+		expect(updateConnectionCredential).not.toHaveBeenCalled();
+	});
+
+	test('a browser its service closed already just loses its row', async () => {
+		await runBrowserOpen(run('task-1'));
+		await backend.destroy('browser-1');
+		expect((await runBrowserClose(run('task-1'))).isOk()).toBe(true);
+		expect(updateConnectionCredential).not.toHaveBeenCalled();
+		expect(sessions.size).toBe(0);
+	});
+
+	test('the sweeper saves and closes an agent’s browser left for 5 minutes, and leaves a newer one and a person’s', async () => {
+		await runBrowserOpen(run('task-1'));
+		await sweepIdleBrowsers(new Date(Date.now() + 4 * 60_000));
+		expect(backend.running()).toEqual(['browser-1']);
+
+		await sweepIdleBrowsers(new Date(Date.now() + 6 * 60_000));
+		expect(updateConnectionCredential).toHaveBeenCalledTimes(1);
+		expect(backend.running()).toEqual([]);
+		expect(sessions.size).toBe(0);
+	});
+
+	test('moving the connection closes an agent’s browser, saving its sign-in first', async () => {
+		await runBrowserOpen(run('task-1'));
+		await closeBeforeMove({...website});
+		expect(updateConnectionCredential).toHaveBeenCalledTimes(1);
+		expect(backend.running()).toEqual([]);
+	});
+});

@@ -34,6 +34,8 @@ mock.module('@proxy/db/browser-session', () => ({
 		return Ok(true);
 	},
 	listIdleBrowserSessions: async (controller: string, before: Date) => Ok([...sessions.values()].filter((session) => session.controller === controller && session.lastUsedAt < before)),
+	holdBrowserSession: async () => Ok(false),
+	touchBrowserSession: async () => Ok(undefined),
 }));
 
 const websiteRow = {
@@ -54,10 +56,18 @@ const websiteRow = {
 
 const getConnectionWithCredential = mock(async () => Ok({...websiteRow}));
 const findAccountConnection = mock(async () => Ok(null));
-const createConnection = mock(async (data: {account: string; ownerUserId: string; sharedWithEveryone: boolean}) => Ok({...websiteRow, ...data, credential: undefined}));
+const createConnection = mock(async (data: {account: string; ownerUserId: string; sharedWithEveryone: boolean; defaults?: string[]}) =>
+	Ok({...websiteRow, ...data, defaults: (data.defaults ?? []).map((actionId) => ({actionId})), credential: undefined}),
+);
 const updateConnectionCredential = mock(async () => Ok(true));
 
-mock.module('@proxy/db/connection', () => ({getConnectionWithCredential, findAccountConnection, createConnection, updateConnectionCredential}));
+mock.module('@proxy/db/connection', () => ({
+	getConnectionWithCredential,
+	getConnectionWithCredentialById: getConnectionWithCredential,
+	findAccountConnection,
+	createConnection,
+	updateConnectionCredential,
+}));
 
 mock.module('@proxy/db/organization', () => ({listMemberNames: async () => Ok([])}));
 
@@ -166,11 +176,11 @@ beforeEach(() => {
 });
 
 describe('connecting a website', () => {
-	test('makes the connection by the site’s host, signed in to by no one yet, with nothing for agents', async () => {
+	test('makes the connection by the site’s host, signed in to by no one yet, its pages read by agents once it is', async () => {
 		const made = (await routes.handleConnectWebsiteRoute(request({url: 'https://www.Shop.example.com/orders'}))).unwrap();
 
-		expect(createConnection).toHaveBeenCalledWith({orgId: 'org-1', ownerUserId: 'user-1', sharedWithEveryone: false, integrationId: 'website', account: 'shop.example.com'});
-		expect(made).toMatchObject({integrationId: 'website', account: 'shop.example.com', signInNeeded: true, defaults: [], unavailable: []});
+		expect(createConnection).toHaveBeenCalledWith({orgId: 'org-1', ownerUserId: 'user-1', sharedWithEveryone: false, integrationId: 'website', account: 'shop.example.com', defaults: ['read']});
+		expect(made).toMatchObject({integrationId: 'website', account: 'shop.example.com', signInNeeded: true, defaults: ['read']});
 	});
 
 	test('refuses what is no website, and a site that moves money, saying which', async () => {

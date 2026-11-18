@@ -177,6 +177,34 @@ async function touchLine(
 	return true;
 }
 
+/**
+ * What a task that holds something one task at a time, a sandbox or a website's browser, is, by
+ * its id in the organization: its title, the task it is part of, and when it was active and
+ * finished. `Ok(null)` for none there.
+ */
+export function getHoldingTask(
+	orgId: string,
+	taskId: string,
+): Promise<
+	Result<
+		{
+			id: string;
+			parentId: string | null;
+			title: string;
+			lastActiveAt: Date;
+			finishedAt: Date | null;
+		} | null,
+		ApiError
+	>
+> {
+	return wrapDb(() =>
+		db.agentTask.findFirst({
+			where: {id: taskId, orgId},
+			select: {id: true, parentId: true, title: true, lastActiveAt: true, finishedAt: true},
+		}),
+	);
+}
+
 /** `Ok(null)` means the agent has no such task: unknown, or another agent's. */
 export async function getAgentTask(
 	orgId: string,

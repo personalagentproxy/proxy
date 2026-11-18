@@ -9,7 +9,8 @@ const getAgentById = mock();
 mock.module('@proxy/db/agent', () => ({getAgentById}));
 
 // A server with no sandbox backend, so no Sandboxes connection is made as the connections are listed.
-mock.module('../utils/env', () => ({env: {}}));
+const mockEnv: {APP_URL?: string} = {};
+mock.module('../utils/env', () => ({env: mockEnv}));
 
 const logAgentRequest = mock();
 
@@ -172,6 +173,7 @@ function useConnection(connection: typeof vaultConnection | typeof emailConnecti
 }
 
 beforeEach(() => {
+	delete mockEnv.APP_URL;
 	mock.clearAllMocks();
 	getAgentById.mockResolvedValue(Ok(agent));
 	getAgentTask.mockResolvedValue(Ok(task));
@@ -277,10 +279,43 @@ describe("actions the connection's sign-in didn't cover", () => {
 		expect(result.unwrapErr()).toMatchObject({
 			kind: 'validation_error',
 			message:
-				"Notion (alex@example.com · Acme) isn't signed in, so nothing was sent to it. Whoever connected it has to sign in again on its page in Personal Agent Proxy; trying again won't help until then.",
+				"Notion (alex@example.com · Acme) isn't signed in, so nothing was sent to it. Whoever connected it has to sign in again on its page in Personal Agent Proxy. Trying again won't help until then.",
 		});
 		expect(connector.list).not.toHaveBeenCalled();
 		expect(logAgentRequest.mock.calls[0]?.[0]).toMatchObject({connectionId: 'notion-1', outcome: 'denied'});
+	});
+
+	test('a website never signed in is refused saying where the person signs in, and one whose sign-in was turned down, to sign in again', async () => {
+		mockEnv.APP_URL = 'https://app.example.com';
+		const website = {
+			...notionConnection,
+			id: 'site-1',
+			integrationId: 'website',
+			account: 'shop.example.com',
+			defaults: [{actionId: 'read'}],
+			orgId: 'org-1',
+			ownerUserId: 'user-1',
+			sharedWithEveryone: false,
+			shares: [],
+			credential: null,
+		};
+		loadConnection.mockResolvedValue(Ok({connection: website, integration: integration('website')}));
+
+		const {runAgentTool} = await import('./tools');
+		expect((await runAgentTool(caller, 'site-1', 'browser_open', {url: '/account'})).unwrapErr()).toMatchObject({
+			kind: 'validation_error',
+			message:
+				"Website (shop.example.com) isn't signed in, so nothing was sent to it. Whoever connected it has to sign in to it first on its page in Personal Agent Proxy: https://app.example.com/org-1/connections/site-1. Trying again won't help until then.",
+		});
+
+		loadConnection.mockResolvedValue(Ok({connection: {...website, credential: 'v1.x.y.z', credentialRejectedAt: new Date()}, integration: integration('website')}));
+		expect((await runAgentTool(caller, 'site-1', 'browser_open', {})).unwrapErr()).toMatchObject({
+			message: expect.stringContaining('has to sign in again on its page in Personal Agent Proxy: https://app.example.com/org-1/connections/site-1.'),
+		});
+		expect(logAgentRequest.mock.calls.map(([entry]) => entry)).toMatchObject([
+			{connectionId: 'site-1', action: 'browser_open', outcome: 'denied'},
+			{connectionId: 'site-1', action: 'browser_open', outcome: 'denied'},
+		]);
 	});
 
 	test("one the agent's own setting turns off anyway is plainly forbidden", async () => {

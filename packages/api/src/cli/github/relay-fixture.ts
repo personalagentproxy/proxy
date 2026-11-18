@@ -9,6 +9,7 @@ import * as realAgent from '@proxy/db/agent';
 import * as realAudit from '@proxy/db/audit';
 import * as realConnection from '@proxy/db/connection';
 import * as realSandbox from '@proxy/db/sandbox';
+import * as realTask from '@proxy/db/task';
 
 import * as realTasks from '../../agent-side/tasks';
 import {signCliToken} from '../token';
@@ -35,7 +36,8 @@ mock.module('@proxy/db/agent', () => ({...realAgent, getSignedInAgentById, getAg
 export const getSandbox = mock();
 export const getHoldingTask = mock();
 
-mock.module('@proxy/db/sandbox', () => ({...realSandbox, getSandbox, getHoldingTask}));
+mock.module('@proxy/db/sandbox', () => ({...realSandbox, getSandbox}));
+mock.module('@proxy/db/task', () => ({...realTask, getHoldingTask}));
 
 export const requireOpenTask = mock();
 

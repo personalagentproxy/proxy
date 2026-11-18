@@ -38,6 +38,7 @@ import {parseRecordValues} from '../records/record-values';
 import {loadConnection} from '../records/target';
 import {log as serverLog} from '../observability/log';
 import {integrationOf} from '../utils/connection-actions';
+import {env} from '../utils/env';
 import {ensureSandboxConnection} from '../native/sandbox/connections';
 import type {NativeToolRun} from '../native/tool';
 import {requireOpenTask} from './tasks';
@@ -148,7 +149,7 @@ export function refreshAgentTools(signedIn: SignedInAgent, connectionId: string)
 			return $(Err(ApiErr.validationError(`${integration.name}’s tools are built in: only a custom MCP server’s can be asked for again.`)));
 		}
 		if (needsSignIn(connection)) {
-			return $(Err(signInNeededError(integration, connection.account)));
+			return $(Err(signInNeededError(integration, connection, connectionPage(signedIn.orgSlug, connection.id))));
 		}
 		const refreshed = $(await refreshCustomTools(connection));
 		const actions = actionsOf(agent, refreshed.connection, refreshed.integration, unavailableActions(refreshed.connection));
@@ -297,7 +298,7 @@ export function runAgentTool(caller: TaskCaller, connectionId: string, toolName:
 			connector: $(requirePresent(connectorFor(integration.id, collection.id), ApiErr.notFound('tool', toolName))),
 			tool,
 			actions: actionsOf(agent, connection, integration, unavailable),
-			refuse: (actionId) => actionRefusal(integration, agent, connection, unavailable, actionId),
+			refuse: (actionId) => actionRefusal(integration, agent, connection, unavailable, actionId, connectionPage(caller.agent.orgSlug, connection.id)),
 			startedAt,
 		};
 
@@ -317,15 +318,28 @@ export function runAgentTool(caller: TaskCaller, connectionId: string, toolName:
  * having none, where signing in would allow it as the agent's settings stand; else plainly
  * forbidden.
  */
-export function actionRefusal(integration: Integration, agent: AgentRow, connection: ConnectionRow & {credential: string | null}, unavailable: string[], actionId: string): ApiError {
+export function actionRefusal(
+	integration: Integration,
+	agent: AgentRow,
+	connection: ConnectionRow & {credential: string | null},
+	unavailable: string[],
+	actionId: string,
+	page: string | null,
+): ApiError {
 	if (!actionsOf(agent, connection, integration, []).includes(actionId)) {
 		return ApiErr.forbidden();
 	}
 	if (needsSignIn(connection)) {
-		return signInNeededError(integration, connection.account);
+		return signInNeededError(integration, connection, page);
 	}
 	const required = integration.actions.find((action) => action.id === actionId)?.requires;
 	return unavailableError(integration, unavailable.includes(actionId) || required === undefined ? actionId : required);
+}
+
+// The connection's page in the web app, where whoever connected it signs in; none where the server
+// has no address of its own.
+function connectionPage(orgSlug: string, connectionId: string): string | null {
+	return env.APP_URL ? `${env.APP_URL}/${orgSlug}/connections/${connectionId}` : null;
 }
 
 function searchOf(params: Record<string, string> | null): string | null {
@@ -445,7 +459,7 @@ function gate<T>(
 		const missing = [action, tool.requires].find((actionId) => actionId !== undefined && !actions.includes(actionId));
 		if (missing !== undefined && !$(await allowedAnyway(integration, tool, run))) {
 			$(await logRun('denied'));
-			return $(Err(actionRefusal(integration, agent, connection, unavailable, missing)));
+			return $(Err(actionRefusal(integration, agent, connection, unavailable, missing, connectionPage(caller.agent.orgSlug, connection.id))));
 		}
 		const done = await work(entryId);
 		if (done.isErr()) {

@@ -95,7 +95,7 @@ function firstOff(integration: Integration, actions: string[], actionId: string,
  */
 export function refusalMessage(target: GitHubTarget, actionId: string, neededFor: string): string {
 	const {integration, agent, connection, unavailable, actions} = target;
-	const refused = actionRefusal(integration, agent, connection, unavailable, actionId);
+	const refused = actionRefusal(integration, agent, connection, unavailable, actionId, null);
 	if (refused.kind !== 'forbidden' && 'message' in refused && refused.message) {
 		return refused.message;
 	}

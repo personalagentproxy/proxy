@@ -9,6 +9,7 @@ import type {Drive, DriveAt} from '../native/files/drive';
 import type {NativeToolAction, NativeToolAllowance, NativeToolRunner} from '../native/tool';
 import type {Connector} from '../records/connector';
 import type {AuthenticatedHandler, AuthenticatedResultHandler} from '../server/middleware/require-auth';
+import type {StoredConnectionRow} from './managed';
 import type {BuiltInMcp} from './mcp/built-in';
 
 /**
@@ -91,6 +92,9 @@ export type ApiIntegration = {
 	// Built on its provider's MCP server (`built-in-mcp.ts`).
 	builtInMcp?: BuiltInMcp;
 	revoke?: Revoke;
+	// What is put away before a connection moves to another organization (`route.ts`), as a
+	// website's open browser is closed; whatever comes of it, the connection then moves.
+	beforeMove?: (connection: StoredConnectionRow) => Promise<void>;
 	// The actions the connection's sign-in didn't cover, as Google's consent screen lets a person
 	// untick some (`unavailable.ts`); every other integration's sign-in covers all its actions.
 	unavailableActions?: (connection: StoredConnection) => string[];

@@ -8,7 +8,7 @@ import {getMembership} from '@proxy/db/organization';
 import {getSandbox} from '@proxy/db/sandbox';
 
 import {requireOpenTask} from '../agent-side/tasks';
-import {isHeldFor} from '../native/sandbox/lease';
+import {isHeldFor} from '../native/lease';
 import {env} from '../utils/env';
 import {verifyCliToken} from './token';
 

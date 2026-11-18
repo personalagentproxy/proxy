@@ -23,6 +23,7 @@ import {NAMED_AFTER_ORGANIZATION} from '../orgs/starter-connections';
 import {ensureSandboxConnection} from '../native/sandbox/connections';
 import {respond, respondAll} from './connection-response';
 import {beforeDisconnect} from './disconnect';
+import {apiIntegration} from './integrations';
 import {requireConnection, requireManaged} from './managed';
 import {ownership} from './ownership';
 import {refuseUnavailable, unavailableActions} from './unavailable';
@@ -145,9 +146,10 @@ export function handleSetConnectionSharingRoute(request: AuthenticatedRequest): 
 /**
  * `PUT /api/orgs/:org/connections/:connectionId/org`: moves a connection into another organization
  * the person is in, `{org}` by its slug, where it is theirs alone: who it was shared with here and
- * what agents here were set to do with it stay behind, and agents here lose it at once. Its
- * credential, its defaults, a vault's entries and a drive's files go with it. Only whoever's it is moves it; a
- * built-in connection is each member's in each organization, and stays.
+ * what agents here were set to do with it stay behind, and agents here lose it at once, a
+ * website's open browser closed first. Its credential, its defaults, a vault's entries and a
+ * drive's files go with it. Only whoever's it is moves it; a built-in connection is each member's
+ * in each organization, and stays.
  */
 export function handleMoveConnectionRoute(request: AuthenticatedRequest): Promise<Result<Connection, ApiError>> {
 	return Do(async ($) => {
@@ -165,6 +167,7 @@ export function handleMoveConnectionRoute(request: AuthenticatedRequest): Promis
 
 		// A vault and a drive are called by their organization's name, as they are when made.
 		const account = NAMED_AFTER_ORGANIZATION.includes(row.integrationId) ? target.name : row.account;
+		await apiIntegration(row.integrationId)?.beforeMove?.(row);
 		const moved = $(await moveConnection({connectionId, ownerUserId: viewer.userId, fromOrgId: viewer.orgId, toOrgId: target.id, account}));
 		if (!moved) {
 			return $(Err(ApiErr.notFound('connection', connectionId)));

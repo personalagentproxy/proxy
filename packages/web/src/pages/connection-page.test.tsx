@@ -784,7 +784,7 @@ describe('ConnectionPage', () => {
 		signInNeeded: true,
 	};
 
-	test('a website no one signed in to opens on its sign-in, for its owner, and says agents have nothing yet', async () => {
+	test('a website no one signed in to opens on its sign-in, for its owner, and offers reading its pages once signed in', async () => {
 		renderConnectionPage(
 			'/acme/connections/conn-1',
 			website,
@@ -811,9 +811,7 @@ describe('ConnectionPage', () => {
 			['Recent activity', null],
 		]);
 		fireEvent.click(tab('Permissions'));
-		expect(
-			await screen.findByText('There is nothing agents can be allowed here yet.'),
-		).toBeDefined();
+		expect(await screen.findByText('Read pages')).toBeDefined();
 	});
 
 	test('a website signed in to is signed in to again; one being signed in to shows its browser, with Done and Cancel', async () => {

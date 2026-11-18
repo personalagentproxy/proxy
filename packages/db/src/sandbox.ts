@@ -169,30 +169,6 @@ export function listIdleRunningSandboxes(
 	);
 }
 
-/** What a task that holds a sandbox is, by its id in the organization: its title, and when it was active and finished. */
-export function getHoldingTask(
-	orgId: string,
-	taskId: string,
-): Promise<
-	Result<
-		{
-			id: string;
-			parentId: string | null;
-			title: string;
-			lastActiveAt: Date;
-			finishedAt: Date | null;
-		} | null,
-		ApiError
-	>
-> {
-	return wrapDb(() =>
-		db.agentTask.findFirst({
-			where: {id: taskId, orgId},
-			select: {id: true, parentId: true, title: true, lastActiveAt: true, finishedAt: true},
-		}),
-	);
-}
-
 /**
  * The member's own Sandboxes connection in an organization, made where they have none, with
  * `defaults` and called by the organization's name, as their vault is. Once however many ask at

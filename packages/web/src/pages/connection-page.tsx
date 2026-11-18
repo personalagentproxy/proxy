@@ -315,11 +315,6 @@ function ConnectionDetail() {
 						{integration.custom && integration.actions.length === 0 && (
 							<p className="text-sm text-muted-foreground">The server lists no tools.</p>
 						)}
-						{!integration.custom && integration.actions.length === 0 && (
-							<p className="text-sm text-muted-foreground">
-								There is nothing agents can be allowed here yet.
-							</p>
-						)}
 						<AccessGrid
 							actions={integration.actions}
 							defaults={defaultActions(connection)}

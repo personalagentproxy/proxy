@@ -61,8 +61,8 @@ const SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
 export type SiteAddress =
 	{kind: 'site'; host: string} | {kind: 'refused'; host: string} | {kind: 'invalid'};
 
-// Whether `host` is the site's own, or one of its subdomains.
-function isOnSite(site: string, host: string): boolean {
+/** Whether `host` is the site's own, or one of its subdomains: where an agent may take its browser. */
+export function isOnSite(site: string, host: string): boolean {
 	return host === site || host.endsWith(`.${site}`);
 }
 

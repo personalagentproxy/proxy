@@ -9,7 +9,8 @@ import {db} from '.';
  * Browser sessions (schema.prisma BrowserSession): the browser open on a website's connection, at
  * most one a connection, kept as its backend's ref and who drives it. The api's native/browser
  * module reads and writes them; opening one is fenced on the connection having none, so two
- * requests opening one at once never both keep a browser.
+ * requests opening one at once never both keep a browser. An agent's is held by one task at a time,
+ * as a sandbox is, and taking it is fenced on the task it was held by.
  */
 
 export type BrowserSessionRow = {
@@ -50,8 +51,9 @@ export function getBrowserSession(
 }
 
 /**
- * The session's row, with the browser the backend made for it under the id it was given;
- * `Ok(null)` where the connection has one already, opened by another request meanwhile.
+ * The session's row, with the browser the backend made for it under the id it was given, and an
+ * agent's held by its task from the start; `Ok(null)` where the connection has one already, opened
+ * by another request meanwhile.
  */
 export function createBrowserSession(data: {
 	id: string;
@@ -60,15 +62,48 @@ export function createBrowserSession(data: {
 	backendId: string;
 	backendRef: string;
 	controller: BrowserController;
+	heldByTaskId?: string;
 }): Promise<Result<BrowserSessionRow | null, ApiError>> {
 	return Do(async ($) => {
+		const held = data.heldByTaskId === undefined ? {} : {heldAt: new Date()};
 		const {count} = $(
-			await wrapDb(() => db.browserSession.createMany({data, skipDuplicates: true})),
+			await wrapDb(() =>
+				db.browserSession.createMany({data: {...data, ...held}, skipDuplicates: true}),
+			),
 		);
 		if (count === 0) {
 			return null;
 		}
 		return $(await getBrowserSession(data.connectionId));
+	});
+}
+
+/**
+ * Takes an agent's session for a task: where no task holds it, or `takingOver` names the task it
+ * was held by, which has ended; `Ok(false)` where another took it meanwhile, or the person has it.
+ */
+export function holdBrowserSession(
+	sessionId: string,
+	taskId: string,
+	takingOver: string | null,
+): Promise<Result<boolean, ApiError>> {
+	return Do(async ($) => {
+		const {count} = $(
+			await wrapDb(() =>
+				db.browserSession.updateMany({
+					where: {id: sessionId, controller: 'agent', heldByTaskId: takingOver},
+					data: {heldByTaskId: taskId, heldAt: new Date(), lastUsedAt: new Date()},
+				}),
+			),
+		);
+		return count > 0;
+	});
+}
+
+/** Notes a use of the session, for the sweeper. */
+export function touchBrowserSession(sessionId: string): Promise<Result<void, ApiError>> {
+	return wrapDb(async () => {
+		await db.browserSession.updateMany({where: {id: sessionId}, data: {lastUsedAt: new Date()}});
 	});
 }
 

@@ -1,15 +1,15 @@
-import {Err} from 'ts-results-es';
+import {Err, type Result} from 'ts-results-es';
 import {z} from 'zod';
 
-import {ApiErr, Do, parseSchema, requirePresent} from '@proxy/utils';
+import {ApiErr, type ApiError, Do, parseSchema, requirePresent} from '@proxy/utils';
 import {SANDBOX_EXEC_DEFAULT_SECONDS, SANDBOX_EXEC_MAX_SECONDS} from '@proxy/integrations';
-import {getSandbox, touchSandbox} from '@proxy/db/sandbox';
+import {getSandbox, holdSandbox, touchSandbox, type SandboxRow} from '@proxy/db/sandbox';
 import type {SandboxOutput} from '@proxy/backends/sandbox/backend';
 
 import {papBundle} from '../../cli/bundle';
 import {cliCommandEnv, requireCliTokenConfig} from '../../cli/command-env';
+import {holdForTask} from '../lease';
 import type {NativeToolRunner} from '../tool';
-import {holdForTask} from './lease';
 import {requireBackend, wakeSandbox} from './machines';
 import {ensurePap, withPapOnPath} from './pap';
 import {maskSecrets, secretEnv} from './secret-values';
@@ -17,7 +17,7 @@ import {secretsFor} from './secrets';
 
 /**
  * The console, `sandbox_exec`: a command run in a sandbox of the connection's for the caller's
- * task, which takes the sandbox (lease.ts) and wakes it where it was asleep. What the command
+ * task, which takes the sandbox (../lease.ts) and wakes it where it was asleep. What the command
  * wrote and how it ended come back as text the model reads as it would a terminal. With `pap`,
  * the command is given `PAP_URL` and `PAP_TOKEN`, so code in the sandbox can call `/api/cli` as
  * the agent, for the task, while the sandbox is still the task's (cli/command-env.ts), and finds
@@ -66,6 +66,19 @@ export function describeOutput(output: SandboxOutput, timeoutSeconds: number): s
 	return parts.join('\n\n');
 }
 
+// Takes the sandbox for the task (native/lease.ts), or refuses it, naming the task that has it.
+function holdSandboxForTask(sandbox: SandboxRow, taskId: string): Promise<Result<void, ApiError>> {
+	return Do(async ($) => {
+		const holding = $(await holdForTask(sandbox, taskId, (task, takingOver) => holdSandbox(sandbox.id, task, takingOver)));
+		if (holding.kind === 'inUse') {
+			return $(Err(ApiErr.conflict(`The sandbox “${sandbox.name}” is in use by the task “${holding.holder.title}”. Make a sandbox of your own, or come back once that task is done.`)));
+		}
+		if (holding.kind === 'taken') {
+			return $(Err(ApiErr.conflict(`The sandbox “${sandbox.name}” was just taken by another task. Make a sandbox of your own, or try again in a moment.`)));
+		}
+	});
+}
+
 /** Runs the command for the caller's task, in the sandbox named, woken where asleep. */
 export const runSandboxCommand: NativeToolRunner = ({caller, connection, params}) =>
 	Do(async ($): Promise<string> => {
@@ -81,7 +94,7 @@ export const runSandboxCommand: NativeToolRunner = ({caller, connection, params}
 		const bundle = pap ? $(await papBundle()) : null;
 		const backend = $(await requireBackend());
 		const found = $(requirePresent($(await getSandbox(connection.id, sandboxId)), ApiErr.notFound('sandbox', sandboxId, `No sandbox ${sandboxId}: give its id, not its name.`)));
-		$(await holdForTask(found, caller.taskId));
+		$(await holdSandboxForTask(found, caller.taskId));
 		const running = $(await wakeSandbox(found));
 		if (bundle !== null) {
 			$(await ensurePap(backend, running, bundle));

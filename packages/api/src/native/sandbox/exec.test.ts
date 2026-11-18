@@ -31,7 +31,7 @@ const getSandbox = mock(async () => Ok(sandbox));
 const touchSandbox = mock(async () => Ok(undefined));
 const setSandboxPapVersion = mock(async () => Ok(undefined));
 
-mock.module('@proxy/db/sandbox', () => ({getSandbox, touchSandbox, setSandboxPapVersion, getHoldingTask: mock(), holdSandbox: mock()}));
+mock.module('@proxy/db/sandbox', () => ({getSandbox, touchSandbox, setSandboxPapVersion, holdSandbox: mock()}));
 
 const bundle = {code: '#!/usr/bin/env node\nconsole.log("pap")\n', version: 'v2'};
 const papBundle = mock(async (): Promise<Result<PapBundle, ApiError>> => Ok(bundle));
