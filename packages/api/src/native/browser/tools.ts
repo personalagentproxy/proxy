@@ -3,21 +3,30 @@ import {z} from 'zod';
 
 import {ApiErr, type ApiError, Do, parseSchema} from '@proxy/utils';
 
-import type {NativeToolRunner} from '../tool';
+import type {StoredConnectionRow} from '../../connections/managed';
+import type {NativeToolRefusal, NativeToolRunner} from '../tool';
+import {act, type Step} from './act';
 import {withBrowserContext} from './cdp';
 import {addressOnSite, goTo, readPage} from './page';
-import {closeForTask, openedForTask, openForTask} from './sessions';
+import {closeForTask, openedForTask, openForTask, type AgentBrowser} from './sessions';
 
 /**
  * A website's tools, each run for the caller's task on the connection's browser, which the task
  * holds while it uses it (sessions.ts): `browser_open` starts it, with the sign-in restored, or goes
  * on in it, to a page of the site; `browser_read` reads the page it is at again, or the next part
- * of a long one; `browser_close` saves the sign-in and closes it. Each answers with text, the page
- * as an outline (page.ts), and reaches the browser anew, so either api instance serves it.
+ * of a long one; `browser_close` saves the sign-in and closes it. `browser_click`, `browser_type`
+ * and `browser_select` act on the page it is at, by an element's ref (act.ts), short of paying.
+ * Each answers with text, the page as an outline (page.ts), and reaches the browser anew, so either
+ * api instance serves it.
  */
 
 const openSchema = z.object({url: z.string().optional()});
 const readSchema = z.object({part: z.number().int().positive().optional()});
+// A ref as the outline prints it, a number, or the same written as text.
+const refSchema = z.coerce.number().int().positive();
+const clickSchema = z.object({ref: refSchema});
+const typeSchema = z.object({ref: refSchema, text: z.string(), submit: z.boolean().optional()});
+const selectSchema = z.object({ref: refSchema, option: z.string()});
 
 // The params as the tool's schema has them, or what is wrong with them.
 function readParams<T>(tool: string, takes: string, schema: z.ZodType<T>, params: Record<string, unknown>): Result<T, ApiError> {
@@ -42,16 +51,54 @@ export const runBrowserOpen: NativeToolRunner = ({caller, connection, params}) =
 		return $(page);
 	});
 
+// The browser open for the task, which reading and acting need; conflict where none is.
+function requireOpened(connection: StoredConnectionRow, taskId: string): Promise<Result<AgentBrowser, ApiError>> {
+	return Do(async ($) => {
+		const opened = $(await openedForTask(connection, taskId));
+		if (opened === null) {
+			return $(Err(ApiErr.conflict(`No browser is open on ${connection.account}: open a page with browser_open first.`)));
+		}
+		return opened;
+	});
+}
+
 /** `browser_read {part?}`: the page the browser is at, the part asked for. */
 export const runBrowserRead: NativeToolRunner = ({caller, connection, params}) =>
 	Do(async ($) => {
 		const {part = 1} = $(readParams('browser_read', 'part, where wanted', readSchema, params));
-		const opened = $(await openedForTask(connection, caller.taskId));
-		if (opened === null) {
-			return $(Err(ApiErr.conflict(`No browser is open on ${connection.account}: open a page with browser_open first.`)));
-		}
+		const opened = $(await requireOpened(connection, caller.taskId));
 		const page = $(await withBrowserContext(opened.cdpUrl, (context) => readPage(context, connection.account, part)));
 		return $(page);
+	});
+
+// The step done on the page the task's browser is at, and the page after; refused where it would pay.
+function actOnPage(connection: StoredConnectionRow, taskId: string, step: Step): Promise<Result<string, ApiError | NativeToolRefusal>> {
+	return Do(async ($) => {
+		const opened = $(await requireOpened(connection, taskId));
+		const page = $(await withBrowserContext(opened.cdpUrl, (context) => act(context, connection.account, step)));
+		return $(page);
+	});
+}
+
+/** `browser_click {ref}`: the element clicked, and the page after. */
+export const runBrowserClick: NativeToolRunner = ({caller, connection, params}) =>
+	Do(async ($) => {
+		const {ref} = $(readParams('browser_click', 'ref', clickSchema, params));
+		return $(await actOnPage(connection, caller.taskId, {kind: 'click', ref}));
+	});
+
+/** `browser_type {ref, text, submit?}`: the field holding `text`, Enter pressed after with `submit`, and the page after. */
+export const runBrowserType: NativeToolRunner = ({caller, connection, params}) =>
+	Do(async ($) => {
+		const {ref, text, submit = false} = $(readParams('browser_type', 'ref and text, and submit where wanted', typeSchema, params));
+		return $(await actOnPage(connection, caller.taskId, {kind: 'type', ref, text, submit}));
+	});
+
+/** `browser_select {ref, option}`: the option chosen in the list, and the page after. */
+export const runBrowserSelect: NativeToolRunner = ({caller, connection, params}) =>
+	Do(async ($) => {
+		const {ref, option} = $(readParams('browser_select', 'ref and option', selectSchema, params));
+		return $(await actOnPage(connection, caller.taskId, {kind: 'select', ref, option}));
 	});
 
 /** `browser_close {}`: the browser closed, its sign-in saved. */

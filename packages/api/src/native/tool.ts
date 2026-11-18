@@ -22,7 +22,14 @@ import type {TaskCaller} from '../agent-side/tools';
  */
 export type NativeToolRun = {caller: TaskCaller; connection: ConnectionRow & {credential: string | null}; params: Record<string, unknown>; entryId?: string};
 
-export type NativeToolRunner = (run: NativeToolRun) => Promise<Result<string, ApiError>>;
+/**
+ * A run its tool's own rule refused before doing anything, as a website's tools refuse pressing to
+ * pay (native/browser/paying.ts): no failure, so the gate logs it as denied, as it does a run the
+ * agent lacks the action for, and answers the agent with `message`.
+ */
+export type NativeToolRefusal = {kind: 'refused'; message: string};
+
+export type NativeToolRunner = (run: NativeToolRun) => Promise<Result<string, ApiError | NativeToolRefusal>>;
 
 /**
  * A run's params read against the tool's own schema; what is wrong is said with the tool's own

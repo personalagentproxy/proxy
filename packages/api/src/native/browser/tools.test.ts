@@ -1,15 +1,19 @@
 import {beforeEach, describe, expect, mock, test} from 'bun:test';
-import {Ok, type Result} from 'ts-results-es';
+import {Err, Ok, type Result} from 'ts-results-es';
 
 import type {ApiError} from '@proxy/utils';
 import type {BrowserSessionRow} from '@proxy/db/browser-session';
 import {fakeBrowserBackend, type FakeBrowserBackend} from '@proxy/backends/browser/fake';
 
+import type {NativeToolRefusal} from '../tool';
+import type {Step} from './act';
+
 /**
  * A website's tools on the fake browser backend, with the database's rows kept in memory, the
  * browser Playwright reaches stood in for by one that keeps cookies, and the page itself (page.ts:
- * going somewhere, reading it) by one that records what it was asked, so the sessions are what is
- * tested: who may use the browser, when one is started, and what is saved when it closes.
+ * going somewhere, reading it; act.ts: acting on it) by one that records what it was asked, so the
+ * sessions are what is tested: who may use the browser, when one is started, what is saved when it
+ * closes, and what each tool asks of the page.
  */
 
 const sessions = new Map<string, BrowserSessionRow>();
@@ -134,7 +138,12 @@ const readPage = mock(async (_context: unknown, _site: string, part: number): Pr
 
 mock.module('./page', () => ({...realPage, goTo, readPage}));
 
-const {runBrowserClose, runBrowserOpen, runBrowserRead} = await import('./tools');
+// Acting on the page (act.ts): the step it was asked for, and the page after.
+const act = mock(async (_context: unknown, _site: string, _step: Step): Promise<Result<string, ApiError | NativeToolRefusal>> => Ok('Page: after'));
+
+mock.module('./act', () => ({act}));
+
+const {runBrowserClick, runBrowserClose, runBrowserOpen, runBrowserRead, runBrowserSelect, runBrowserType} = await import('./tools');
 const {sweepIdleBrowsers} = await import('./sweeper');
 const {closeBeforeMove} = await import('./sessions');
 
@@ -259,6 +268,50 @@ describe('reading the page again', () => {
 	test('refuses another task’s browser', async () => {
 		await runBrowserOpen(run('task-1'));
 		expect((await runBrowserRead(run('task-2'))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('“Find the last order”')});
+	});
+});
+
+describe('acting on the page', () => {
+	test('clicks, types and chooses on the page the task’s browser is at, by ref, answering with the page after', async () => {
+		await runBrowserOpen(run('task-1'));
+		expect((await runBrowserClick(run('task-1', {ref: 12}))).unwrap()).toBe('Page: after');
+		expect((await runBrowserType(run('task-1', {ref: '14', text: 'blue socks', submit: true}))).isOk()).toBe(true);
+		expect((await runBrowserType(run('task-1', {ref: 14, text: ''}))).isOk()).toBe(true);
+		expect((await runBrowserSelect(run('task-1', {ref: 15, option: 'Large'}))).isOk()).toBe(true);
+
+		expect(act.mock.calls.map(([, site, step]) => [site, step])).toEqual([
+			['shop.example.com', {kind: 'click', ref: 12}],
+			['shop.example.com', {kind: 'type', ref: 14, text: 'blue socks', submit: true}],
+			['shop.example.com', {kind: 'type', ref: 14, text: '', submit: false}],
+			['shop.example.com', {kind: 'select', ref: 15, option: 'Large'}],
+		]);
+		expect(backend.running()).toEqual(['browser-1']);
+	});
+
+	test('a press refused for paying is passed on as the refusal it is', async () => {
+		await runBrowserOpen(run('task-1'));
+		act.mockResolvedValueOnce(Err({kind: 'refused', message: 'Nothing was pressed: “Place order” would pay.'}));
+		expect((await runBrowserClick(run('task-1', {ref: 12}))).unwrapErr()).toEqual({kind: 'refused', message: 'Nothing was pressed: “Place order” would pay.'});
+	});
+
+	test('with no browser open, says to open one, and starts none', async () => {
+		expect((await runBrowserClick(run('task-1', {ref: 12}))).unwrapErr()).toMatchObject({kind: 'conflict', message: 'No browser is open on shop.example.com: open a page with browser_open first.'});
+		expect(backend.running()).toEqual([]);
+		expect(act).not.toHaveBeenCalled();
+	});
+
+	test('refuses what isn’t a ref, or typing without text, saying what each takes', async () => {
+		await runBrowserOpen(run('task-1'));
+		expect((await runBrowserClick(run('task-1', {ref: 'Place order'}))).unwrapErr()).toMatchObject({kind: 'validation_error', message: expect.stringContaining('browser_click takes ref')});
+		expect((await runBrowserType(run('task-1', {ref: 14}))).unwrapErr()).toMatchObject({kind: 'validation_error', message: expect.stringContaining('browser_type takes ref and text')});
+		expect((await runBrowserSelect(run('task-1', {ref: 15}))).unwrapErr()).toMatchObject({kind: 'validation_error', message: expect.stringContaining('browser_select takes ref and option')});
+		expect(act).not.toHaveBeenCalled();
+	});
+
+	test('refuses another task’s browser', async () => {
+		await runBrowserOpen(run('task-1'));
+		expect((await runBrowserClick(run('task-2', {ref: 12}))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('“Find the last order”')});
+		expect(act).not.toHaveBeenCalled();
 	});
 });
 

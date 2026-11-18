@@ -1,5 +1,6 @@
 import {describe, expect, test} from 'bun:test';
 
+import {effectiveActions} from './access';
 import {INTEGRATIONS} from './catalog';
 
 describe('catalog', () => {
@@ -39,5 +40,37 @@ describe('catalog', () => {
 			).toEqual(first?.collection.fields.map((field) => [field.key, field.type]) ?? []);
 		}
 		expect(collections.filter(({collection}) => collection.id === 'emails')).toHaveLength(2);
+	});
+});
+
+// A website's pages are read with Read pages; clicking, typing and choosing on them is Click and
+// type, which can change or submit anything the account can, so it is high risk, and counts only
+// with Read pages, since an agent acts on the page it read.
+describe('a website', () => {
+	const website = INTEGRATIONS.find((integration) => integration.id === 'website');
+
+	test('has Click and type, high risk, after Read pages, and only with it', () => {
+		expect(website?.actions.map(({id, risk, requires}) => ({id, risk, requires}))).toEqual([
+			{id: 'read', risk: 'medium', requires: undefined},
+			{id: 'act', risk: 'high', requires: 'read'},
+		]);
+		expect(website && effectiveActions(website, ['act'])).toEqual([]);
+		expect(website && effectiveActions(website, ['read', 'act'])).toEqual(['read', 'act']);
+	});
+
+	test('acts on a page with the tools that need Click and type, each taking a ref', () => {
+		const acting = (website?.tools ?? []).filter((tool) => tool.action === 'act');
+		expect(acting.map((tool) => tool.name)).toEqual([
+			'browser_click',
+			'browser_type',
+			'browser_select',
+		]);
+		for (const tool of acting) {
+			expect(tool.inputSchema.required, tool.name).toContain('ref');
+			expect(tool.readOnly, tool.name).toBeUndefined();
+			expect(tool.description, tool.name).toContain(
+				'Paying, placing an order and sending money are refused',
+			);
+		}
 	});
 });

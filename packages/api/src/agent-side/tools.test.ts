@@ -1062,6 +1062,14 @@ describe("an integration's own tools", () => {
 		expect(logAgentRequest.mock.calls[0]?.[0]).toMatchObject({action: 'entries_purge', outcome: 'denied'});
 	});
 
+	test('one the tool’s own rule refuses, nothing done, is answered with why and logged as denied, not failed', async () => {
+		countEntries.mockResolvedValue(Err({kind: 'refused', message: 'Nothing was pressed: “Place order” would pay.'}));
+		const {runAgentTool} = await import('./tools');
+
+		expect((await runAgentTool(caller, 'vault-1', 'entries_count', {})).unwrapErr()).toEqual(ApiErr.validationError('Nothing was pressed: “Place order” would pay.'));
+		expect(logAgentRequest.mock.calls.map(([logged]) => logged)).toMatchObject([{action: 'entries_count', outcome: 'denied', error: undefined}]);
+	});
+
 	test('what the runner failed with is passed on, logged as failed; a tool without a runner is not found', async () => {
 		countEntries.mockResolvedValue(Err(ApiErr.validationError('Not a type of entry')));
 		const {runAgentTool} = await import('./tools');
@@ -1071,5 +1079,44 @@ describe("an integration's own tools", () => {
 
 		apiIntegration.mockImplementation((id) => (id === 'vault' ? {...vaultModule, tools: {}} : undefined));
 		expect((await runAgentTool(caller, 'vault-1', 'entries_count', {})).unwrapErr()).toMatchObject({kind: 'not_found', resource: 'tool', id: 'entries_count'});
+	});
+});
+
+// A website's tools: reading its pages with Read pages, and clicking, typing and choosing on them
+// with Click and type, which only counts with Read pages.
+describe('a website’s tools', () => {
+	const website = {
+		...notionConnection,
+		id: 'site-1',
+		integrationId: 'website',
+		account: 'shop.example.com',
+		orgId: 'org-1',
+		ownerUserId: 'user-1',
+		sharedWithEveryone: false,
+		shares: [],
+		defaults: [{actionId: 'read'}, {actionId: 'act'}],
+		credential: 'v1.x.y.z',
+	};
+
+	test('acting on a page is the agent’s with Click and type, and Click and type only counts with Read pages', async () => {
+		const {listAgentTools} = await import('./tools');
+		const names = async () => (await listAgentTools(signedIn, 'site-1')).unwrap().map((tool) => tool.name);
+
+		loadConnection.mockResolvedValue(Ok({connection: website, integration: integration('website')}));
+		expect(await names()).toEqual(['browser_open', 'browser_read', 'browser_close', 'browser_click', 'browser_type', 'browser_select']);
+
+		loadConnection.mockResolvedValue(Ok({connection: {...website, defaults: [{actionId: 'read'}]}, integration: integration('website')}));
+		expect(await names()).toEqual(['browser_open', 'browser_read', 'browser_close']);
+
+		loadConnection.mockResolvedValue(Ok({connection: {...website, defaults: [{actionId: 'act'}]}, integration: integration('website')}));
+		expect(await names()).toEqual([]);
+	});
+
+	test('a click without Click and type is refused and logged as denied', async () => {
+		loadConnection.mockResolvedValue(Ok({connection: {...website, defaults: [{actionId: 'read'}]}, integration: integration('website')}));
+		const {runAgentTool} = await import('./tools');
+
+		expect((await runAgentTool(caller, 'site-1', 'browser_click', {ref: 12})).unwrapErr().kind).toBe('forbidden');
+		expect(logAgentRequest.mock.calls[0]?.[0]).toMatchObject({connectionId: 'site-1', collectionId: 'tools', action: 'browser_click', query: '{"ref":12}', outcome: 'denied'});
 	});
 });

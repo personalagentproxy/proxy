@@ -12,13 +12,13 @@ import {cutIntoParts, describePage, outlineLines} from './outline';
  * then a moment for the network to go quiet; reading it is its accessibility tree as an outline
  * (outline.ts). The guard is here too: an agent opens only the site's own pages, over https, its
  * subdomains included, and of a page the browser ended up at off the site, by a redirect or a
- * link's new tab, it is told only where that is.
+ * link's new tab, it is told only where that is. Acting on the page is act.ts's.
  */
 
 // How long going somewhere may take before it is given up, and how long after the document a
 // page is given to finish what it loads, which many never quite do.
-const NAVIGATION_MS = 30_000;
-const SETTLE_MS = 3_000;
+export const NAVIGATION_MS = 30_000;
+export const SETTLE_MS = 3_000;
 
 // Says it has a scheme: `https:`, `mailto:` or any other.
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
@@ -71,7 +71,8 @@ export function addressOnSite(site: string, asked: string | undefined, current: 
 	return Ok(address.href);
 }
 
-async function currentPage(context: BrowserContext): Promise<Page> {
+/** The page an agent's tools work on: the browser's last, as a tab a link opened. */
+export async function currentPage(context: BrowserContext): Promise<Page> {
 	return context.pages().at(-1) ?? (await context.newPage());
 }
 
@@ -101,7 +102,8 @@ export async function goTo(context: BrowserContext, site: string, asked: string 
 	return Ok(undefined);
 }
 
-function offSite(site: string, url: string): string {
+/** What an agent is told of a page off the site: only where it is. */
+export function offSite(site: string, url: string): string {
 	return `The browser is at ${url}, which is not a page of ${site}, so nothing of it is shown. Open a page of ${site} with browser_open to go on.`;
 }
 

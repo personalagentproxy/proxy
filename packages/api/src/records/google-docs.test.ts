@@ -8,6 +8,7 @@ import type {ApiError} from '@proxy/utils';
 import type {FileUndo} from '@proxy/db/file-undo';
 
 import type {DocumentRequest} from '../connections/google/docs-api';
+import type {NativeToolRefusal} from '../native/tool';
 
 const markCredentialRejected = mock(async () => Ok(true));
 mock.module('@proxy/db/connection', () => ({markCredentialRejected, updateConnectionCredential: mock(), getConnectionCredential: mock(async () => Ok(null))}));
@@ -48,7 +49,7 @@ mock.module('../utils/secret-crypto', () => ({
 }));
 
 // What a refusal says, its kind first.
-function refusal<T>(result: Result<T, ApiError>): string {
+function refusal<T>(result: Result<T, ApiError | NativeToolRefusal>): string {
 	if (result.isOk()) {
 		throw new Error('expected a refusal');
 	}

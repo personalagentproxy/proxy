@@ -22,8 +22,9 @@ import {browserOffered, browserView, closeBrowser, finishSignIn, startSignIn} fr
 
 const NOT_OFFERED = 'Websites are not offered here.';
 
-// What agents may do with a new website by default, once it is signed in to: read its pages.
-const DEFAULTS = ['read'];
+// What agents may do with a new website by default, once it is signed in to: read its pages, and
+// click and type on them, short of paying.
+const DEFAULTS = ['read', 'act'];
 
 // A website connection the viewer owns; forbidden for one they only use, or may change as the
 // organization's owner.
@@ -59,8 +60,8 @@ function readSite(address: string): Result<string, ApiError> {
 
 /**
  * `POST /api/orgs/:org/connections/website` with `{url, shared?}`: a new website connection, by the
- * site's host, the person's own or every member's, with no sign-in yet; agents read its pages by
- * default once it has one.
+ * site's host, the person's own or every member's, with no sign-in yet; agents read and act on its
+ * pages by default once it has one.
  */
 export function handleConnectWebsiteRoute(request: AuthenticatedRequest): Promise<Result<Connection, ApiError>> {
 	return Do(async ($) => {

@@ -176,11 +176,11 @@ beforeEach(() => {
 });
 
 describe('connecting a website', () => {
-	test('makes the connection by the site’s host, signed in to by no one yet, its pages read by agents once it is', async () => {
+	test('makes the connection by the site’s host, signed in to by no one yet, its pages read and acted on by agents once it is', async () => {
 		const made = (await routes.handleConnectWebsiteRoute(request({url: 'https://www.Shop.example.com/orders'}))).unwrap();
 
-		expect(createConnection).toHaveBeenCalledWith({orgId: 'org-1', ownerUserId: 'user-1', sharedWithEveryone: false, integrationId: 'website', account: 'shop.example.com', defaults: ['read']});
-		expect(made).toMatchObject({integrationId: 'website', account: 'shop.example.com', signInNeeded: true, defaults: ['read']});
+		expect(createConnection).toHaveBeenCalledWith({orgId: 'org-1', ownerUserId: 'user-1', sharedWithEveryone: false, integrationId: 'website', account: 'shop.example.com', defaults: ['read', 'act']});
+		expect(made).toMatchObject({integrationId: 'website', account: 'shop.example.com', signInNeeded: true, defaults: ['read', 'act']});
 	});
 
 	test('refuses what is no website, and a site that moves money, saying which', async () => {
