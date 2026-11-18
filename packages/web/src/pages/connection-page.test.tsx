@@ -802,6 +802,8 @@ describe('ConnectionPage', () => {
 		);
 
 		expect(await screen.findByRole('button', {name: 'Sign in'})).toBeDefined();
+		// Signed in to on its own tab, not disconnected and connected again.
+		expect(screen.queryByText(/Disconnect it and connect it again/)).toBeNull();
 		expect(tabs()).toEqual([
 			['Sign-in', 'page'],
 			['Permissions', null],
@@ -888,6 +890,7 @@ describe('ConnectionPage', () => {
 		);
 		expect(await screen.findByRole('button', {name: 'Permissions'})).toBeDefined();
 		expect(tabs().map(([name]) => name)).not.toContain('Sign-in');
+		expect(screen.getByText(/until Dana, who connected it, signs in again/)).toBeDefined();
 	});
 });
 

@@ -230,7 +230,8 @@ function ConnectionDetail() {
 			/>
 			<div className="flex flex-col gap-4">
 				{added && <SuccessLine>Connection added successfully</SuccessLine>}
-				{renewReason === 'needed' && (
+				{/* A website's owner signs in to it on its Sign-in tab, which says so itself. */}
+				{renewReason === 'needed' && !signsIn && (
 					<SignInAgain
 						href={renew}
 						reason={renewReason}

@@ -67,7 +67,7 @@ export function BrowserPanel({connection, browser}: Props) {
 				{saved && <SuccessLine>Signed in to {connection.account}</SuccessLine>}
 				<p className="text-sm text-muted-foreground">
 					{connection.signInNeeded
-						? `You haven’t signed in to ${connection.account} yet. You sign in yourself, in a browser shown here; what it keeps of the sign-in is saved, and your password never is.`
+						? `You haven’t signed in to ${connection.account} yet, so agents can’t use it. You sign in yourself, in a browser shown here; what it keeps of the sign-in is saved, and your password never is.`
 						: `Signed in to ${connection.account}. Should the site sign you out, sign in again here.`}
 				</p>
 				{error && <p className="text-sm text-destructive">{error}</p>}
@@ -88,42 +88,59 @@ export function BrowserPanel({connection, browser}: Props) {
 	}
 
 	return (
-		<div className="flex flex-col gap-2">
-			<p className="text-sm text-muted-foreground">
-				Sign in to {connection.account} below, then press Done. Nothing is saved until you do.
-			</p>
+		<div className="flex flex-col gap-3">
+			<div className="flex flex-wrap items-center justify-between gap-2">
+				<p className="text-sm text-muted-foreground">
+					Sign in to {connection.account} below, then press Done. Nothing is saved until you do.
+				</p>
+				<div className="flex gap-2">
+					<PillButton
+						variant="ghost"
+						disabled={pending !== null}
+						onClick={() => void act('closing', () => closeBrowser(org, connection.id))}
+					>
+						{pending === 'closing' ? 'Closing…' : 'Cancel'}
+					</PillButton>
+					<PillButton
+						disabled={pending !== null}
+						onClick={() =>
+							void act(
+								'saving',
+								() => finishBrowserSignIn(org, connection.id),
+								() => setSaved(true),
+							)
+						}
+					>
+						{pending === 'saving' ? 'Saving…' : 'Done'}
+					</PillButton>
+				</div>
+			</div>
+			{error && <p className="text-sm text-destructive">{error}</p>}
 			{isWebAddress(session.liveViewUrl) ? (
-				<iframe
-					title={`A browser open on ${connection.account}`}
-					src={session.liveViewUrl}
-					allow="clipboard-read; clipboard-write"
-					referrerPolicy="no-referrer"
-					className="h-[70vh] min-h-96 w-full rounded-xl border border-border bg-muted"
-				/>
+				<LiveView title={`A browser open on ${connection.account}`} src={session.liveViewUrl} />
 			) : (
 				<p className="text-sm text-destructive">The browser’s view is not a web address.</p>
 			)}
-			{error && <p className="text-sm text-destructive">{error}</p>}
-			<div className="flex justify-end gap-2">
-				<PillButton
-					variant="ghost"
-					disabled={pending !== null}
-					onClick={() => void act('closing', () => closeBrowser(org, connection.id))}
-				>
-					{pending === 'closing' ? 'Closing…' : 'Cancel'}
-				</PillButton>
-				<PillButton
-					disabled={pending !== null}
-					onClick={() =>
-						void act(
-							'saving',
-							() => finishBrowserSignIn(org, connection.id),
-							() => setSaved(true),
-						)
-					}
-				>
-					{pending === 'saving' ? 'Saving…' : 'Done'}
-				</PillButton>
+		</div>
+	);
+}
+
+// The live view, out of the page's column to the page's width (the page being the container,
+// `cqw`), centered on it, with a page column's own inset, and no wider than the remote browser, 1280 by 720, so a
+// page there is shown at its size where the window allows and scaled down evenly where it doesn't.
+// Its height follows its width, the browser's shape and the live view's own toolbar on top, so
+// nothing is left blank under the page; the buttons are above it, in reach without scrolling.
+function LiveView({title, src}: {title: string; src: string}) {
+	return (
+		<div className="page-column relative left-1/2 w-[100cqw] -translate-x-1/2">
+			<div className="@container mx-auto w-full max-w-[calc(1280px+2px)]">
+				<iframe
+					title={title}
+					src={src}
+					allow="clipboard-read; clipboard-write"
+					referrerPolicy="no-referrer"
+					className="block h-[calc((100cqw-2px)*9/16+28px+2px)] w-full rounded-xl border border-border bg-muted"
+				/>
 			</div>
 		</div>
 	);

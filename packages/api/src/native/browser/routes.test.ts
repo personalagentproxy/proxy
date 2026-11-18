@@ -86,27 +86,45 @@ const SAVED = {
 	origins: [{origin: 'https://shop.example.com', localStorage: [{name: 'device', value: 'd-1'}]}],
 };
 
+// A page open in the remote browser: where it is, and its origin's localStorage, null for one
+// that can't be read just now.
+type OpenPage = {url: string; storage: Array<{name: string; value: string}> | null};
+
 const browser = {
 	reachable: true,
 	connectedTo: [] as string[],
 	done: [] as string[],
 	disconnected: 0,
+	// What the person left open, and the cookies the browser has.
+	open: [] as OpenPage[],
+	cookies: [] as Array<Record<string, unknown>>,
 };
 
-function page(name: string) {
+function page(name: string, open?: OpenPage) {
 	return {
+		url: () => open?.url ?? 'about:blank',
 		route: async (pattern: string) => void browser.done.push(`${name} route ${pattern}`),
 		goto: async (url: string) => void browser.done.push(`${name} goto ${url}`),
-		evaluate: async (_run: unknown, entries: Array<{name: string; value: string}>) => void browser.done.push(`${name} set ${entries.map((entry) => `${entry.name}=${entry.value}`).join(',')}`),
+		// Reading the page's localStorage is a call without entries; restoring one sets them.
+		evaluate: async (_run: unknown, entries?: Array<{name: string; value: string}>) => {
+			if (entries === undefined) {
+				if (open?.storage === null || open === undefined) {
+					throw new Error('Execution context was destroyed');
+				}
+				return open.storage;
+			}
+			browser.done.push(`${name} set ${entries.map((entry) => `${entry.name}=${entry.value}`).join(',')}`);
+		},
 		close: async () => void browser.done.push(`${name} close`),
 	};
 }
 
+// Playwright's storage state is no part of it: on a connection just made it knows no origin.
 const context = {
-	pages: () => [page('first page')],
+	pages: () => (browser.open.length === 0 ? [page('first page')] : browser.open.map((open, index) => page(index === 0 ? 'first page' : `page ${index + 1}`, open))),
 	newPage: async () => page('new page'),
 	addCookies: async (cookies: Array<{name: string}>) => void browser.done.push(`cookies ${cookies.map((cookie) => cookie.name).join(',')}`),
-	storageState: async () => SAVED,
+	cookies: async () => browser.cookies,
 };
 
 mock.module('playwright-core', () => ({
@@ -143,6 +161,8 @@ beforeEach(() => {
 	browser.connectedTo = [];
 	browser.done = [];
 	browser.disconnected = 0;
+	browser.open = [{url: 'https://shop.example.com/account', storage: SAVED.origins[0]!.localStorage}];
+	browser.cookies = SAVED.cookies;
 });
 
 describe('connecting a website', () => {
@@ -236,6 +256,59 @@ describe('signing in', () => {
 		expect(backend?.running()).toEqual([]);
 		expect(sessions.size).toBe(0);
 		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({session: null});
+	});
+
+	test('Done reads each open page’s own localStorage, keeps partitioned cookies, and keeps what was saved of origins no page is open on', async () => {
+		websiteRow.credential = `enc:${JSON.stringify({
+			cookies: [],
+			origins: [
+				{origin: 'https://shop.example.com', localStorage: [{name: 'device', value: 'd-0'}]},
+				{origin: 'https://help.shop.example.com', localStorage: [{name: 'seen', value: 'h-1'}]},
+			],
+		})}`;
+		const chips = {
+			name: 'embed',
+			value: 'e-1',
+			domain: 'widgets.example.net',
+			path: '/',
+			expires: -1,
+			httpOnly: false,
+			secure: true,
+			sameSite: 'None' as const,
+			partitionKey: 'https://shop.example.com',
+		};
+		browser.cookies = [...SAVED.cookies, chips];
+		browser.open = [
+			{url: 'https://shop.example.com/account', storage: [{name: 'device', value: 'd-1'}]},
+			{url: 'about:blank', storage: []},
+			{url: 'https://shop.example.com/cart', storage: [{name: 'device', value: 'd-1'}]},
+			{url: 'https://login.example.org/sso', storage: null},
+		];
+		await routes.handleStartSignInRoute(request());
+		(await routes.handleFinishSignInRoute(request())).unwrap();
+
+		expect(updateConnectionCredential).toHaveBeenCalledWith({
+			connectionId: 'site-1',
+			credential: `enc:${JSON.stringify({
+				cookies: [...SAVED.cookies, chips],
+				origins: [
+					{origin: 'https://shop.example.com', localStorage: [{name: 'device', value: 'd-1'}]},
+					{origin: 'https://help.shop.example.com', localStorage: [{name: 'seen', value: 'h-1'}]},
+				],
+			})}`,
+		});
+	});
+
+	test('an origin a page is open on with nothing in its localStorage is saved as empty, not as it was', async () => {
+		websiteRow.credential = `enc:${JSON.stringify(SAVED)}`;
+		browser.open = [{url: 'https://shop.example.com/', storage: []}];
+		await routes.handleStartSignInRoute(request());
+		(await routes.handleFinishSignInRoute(request())).unwrap();
+
+		expect(updateConnectionCredential).toHaveBeenCalledWith({
+			connectionId: 'site-1',
+			credential: `enc:${JSON.stringify({cookies: SAVED.cookies, origins: [{origin: 'https://shop.example.com', localStorage: []}]})}`,
+		});
 	});
 
 	test('Done with no sign-in under way, or after the browser closed, saves nothing', async () => {

@@ -196,7 +196,8 @@ export function finishSignIn(connection: StoredConnectionRow): Promise<Result<st
 			$(await deleteBrowserSession(session.id));
 			return $(Err(ApiErr.conflict('The browser closed before the sign-in was saved. Sign in again.')));
 		}
-		const snapshot = $(await withBrowserContext($(reached).cdpUrl, takeSnapshot));
+		const kept = keptSignIn(connection);
+		const snapshot = $(await withBrowserContext($(reached).cdpUrl, (context) => takeSnapshot(context, kept)));
 		const credential = $(encryptSnapshot(snapshot));
 		$(await updateConnectionCredential({connectionId: connection.id, credential}));
 		// Saved: a browser that won't close now is closed by the sweeper later.
