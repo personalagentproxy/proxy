@@ -124,6 +124,15 @@ export const envSchema = z.object({
 		group: 'Connections',
 		description: 'What the sandbox service takes as the bearer token: the same long random string on both sides.',
 	}),
+	BROWSER_SERVICE_URL: documented(originSchema.optional(), {
+		group: 'Connections',
+		description:
+			'Turns on websites as connections, in organizations with the `browser` experiment: a person signs in to a site in a cloud browser shown in the app, and the sign-in is kept, encrypted, as the connection’s. The address of a browser service speaking the protocol in `@proxy/contracts/browser`, such as `https://browsers.example.com`, reached with `BROWSER_SERVICE_TOKEN`; hosted Personal Agent Proxy runs its own. Unset, websites are not offered.',
+	}),
+	BROWSER_SERVICE_TOKEN: documented(z.string().min(1).optional(), {
+		group: 'Connections',
+		description: 'What the browser service takes as the bearer token: the same long random string on both sides.',
+	}),
 
 	FILES_DIR: documented(z.string().min(1).optional(), {
 		group: 'Connections',

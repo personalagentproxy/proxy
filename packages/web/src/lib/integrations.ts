@@ -1,5 +1,6 @@
 import {
 	FolderIcon,
+	GlobeIcon,
 	KeyRoundIcon,
 	MailIcon,
 	MessageSquareIcon,
@@ -13,6 +14,7 @@ import {
 	type IntegrationId,
 	type McpTool,
 } from '@proxy/integrations';
+import type {SignInMethods} from '@proxy/contracts/auth';
 import {orgApi} from '@/client/request';
 
 // A brand's own logo, `public/integrations/<id>.svg`, unless `LOGOS` says otherwise: `ink` for a
@@ -24,14 +26,19 @@ export type Integration = CatalogIntegration & {
 	logo: LucideIcon | IntegrationLogoImage;
 	// What the server has to have before the integration can be connected, such as Google's client.
 	needs?: Need;
+	// What the server has to have for the integration to be offered at all: without it, the catalog
+	// leaves it out rather than saying what to set up, as websites need a browser service, which
+	// only hosted Personal Agent Proxy runs.
+	offeredWith?: keyof Configured;
 };
 
-// What an integration can need from the server, and whether it has it: the answer of
-// `/auth/methods`, since Google sign-in and Google connections share the client, a bank needs
-// the server's Plaid keys, and GitHub its GitHub App.
+// What an integration can need from the server: Google sign-in and Google connections share the
+// client, a bank needs the server's Plaid keys, and GitHub its GitHub App.
 export type Need = 'google' | 'plaid' | 'github';
 
-export type Configured = Record<Need, boolean>;
+// What the server has of what integrations need, the answer of `/auth/methods`: each need, and a
+// browser backend for websites.
+export type Configured = SignInMethods['needs'];
 
 // What each need is on the server, for a self-hoster to set up, and the docs page on it.
 export const NEEDS: Record<Need, {variables: string[]; docsUrl: string}> = {
@@ -55,18 +62,23 @@ const NEEDED_BY: Partial<Record<IntegrationId, Need>> = {
 	github: 'github',
 };
 
+const OFFERED_WITH: Partial<Record<IntegrationId, keyof Configured>> = {
+	website: 'browser',
+};
+
 const MCP_MARK = '/favicon.svg';
 
 // The integrations whose logo isn't `public/integrations/<id>.svg` as it is: an icon for those
-// that are no one brand's, the vault, the sandboxes, the files and Chat being ours and Email any mailbox, and our mark for custom
-// MCP servers until a connection has its server's site's icon (`serverLogo`); or a mark in one
-// dark color (`ink`).
+// that are no one brand's, the vault, the sandboxes, the files and Chat being ours, Email any
+// mailbox and Website any site, and our mark for custom MCP servers until a connection has its
+// server's site's icon (`serverLogo`); or a mark in one dark color (`ink`).
 const LOGOS: Partial<Record<IntegrationId, LucideIcon | IntegrationLogoImage>> = {
 	vault: KeyRoundIcon,
 	sandbox: SquareTerminalIcon,
 	files: FolderIcon,
 	chat: MessageSquareIcon,
 	email: MailIcon,
+	website: GlobeIcon,
 	mcp: {src: MCP_MARK, ink: true},
 	github: {src: '/integrations/github.svg', ink: true},
 	granola: {src: '/integrations/granola.svg', ink: true},
@@ -85,6 +97,7 @@ export const INTEGRATIONS: Integration[] = CATALOG.map((integration) => ({
 	...integration,
 	logo: logoOf(integration.id),
 	needs: NEEDED_BY[integration.id],
+	offeredWith: OFFERED_WITH[integration.id],
 }));
 
 /** The catalog's integration: for a custom MCP server, the entry with no actions, since those are a connection's own. */
@@ -194,3 +207,10 @@ export function describeDatabase(dialect: IntegrationId): {title: string; intro:
 			'Sign in with a database user made for this connection alone. The database has to be reachable from the internet; one on a private address needs Personal Agent Proxy self-hosted beside it.',
 	};
 }
+
+/** What the catalog's plus leads to for a website: the page's title and how signing in to it goes. */
+export const WEBSITE_FORM = {
+	title: 'Connect a website',
+	intro:
+		'Any site you sign in to, such as amazon.com. Once it is added, you sign in to it yourself, in a browser shown on its page; what the browser keeps of the sign-in is saved, encrypted, and your password never is. Payment apps and banks aren’t supported yet.',
+};

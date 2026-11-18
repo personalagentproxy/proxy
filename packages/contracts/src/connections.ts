@@ -262,3 +262,33 @@ export const plaidLinkTokenSchema = z.object({linkToken: z.string()});
 export const connectPlaidBodySchema = z
 	.object({publicToken: z.string().min(1)})
 	.extend(shareBodySchema.shape);
+
+/**
+ * `POST connections/website`: a website by its address as the person types it (`amazon.com`), the
+ * person's own or every member's, connected before it is signed in to.
+ */
+export const connectWebsiteBodySchema = z
+	.object({
+		url: z
+			.string()
+			.trim()
+			.min(1, 'Enter the site’s address')
+			.max(2000, 'That is too long for an address'),
+	})
+	.extend(shareBodySchema.shape);
+
+/**
+ * `connections/:id/browser`: the browser open on a website connection, if there is one: who drives
+ * it, the person signing in or an agent, and the address of the live view the person watches and
+ * uses it through, embedded in the connection's page.
+ */
+export const browserViewSchema = z.object({
+	session: z
+		.object({
+			controller: z.enum(['agent', 'person']),
+			liveViewUrl: z.string(),
+		})
+		.nullable(),
+});
+
+export type BrowserView = z.infer<typeof browserViewSchema>;

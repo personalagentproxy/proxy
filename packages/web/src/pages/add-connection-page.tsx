@@ -2,6 +2,7 @@ import {useNavigate, useSearchParams} from 'react-router';
 import {AppShell, PageTitle} from '@/components/app-shell';
 import {IntegrationCatalog, SignInFailed} from '@/components/integration-catalog';
 import {SharePicker} from '@/components/share-choice';
+import {useHuman} from '@/hooks/use-human';
 import {useLoaded} from '@/hooks/use-loaded';
 import {useShareChoice} from '@/hooks/use-share-choice';
 import type {addConnectionLoader} from '@/loaders';
@@ -25,6 +26,7 @@ function AddConnection() {
 	const {connections, configured} = useLoaded<typeof addConnectionLoader>();
 	const navigate = useNavigate();
 	const [params] = useSearchParams();
+	const websites = useHuman()?.org.websites ?? false;
 	const {shared, query} = useShareChoice();
 
 	return (
@@ -34,6 +36,7 @@ function AddConnection() {
 			<IntegrationCatalog
 				connections={connections}
 				configured={configured}
+				websites={websites}
 				shared={shared}
 				onConnectForm={(integrationId) =>
 					navigate(`/${org}/connections/new/${integrationId}${query}`)

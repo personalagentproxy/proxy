@@ -1,4 +1,7 @@
+import {type Experiment, hasExperiment} from '@proxy/utils';
+
 import type {Collection, Condition, Field, Integration} from './types';
+import {WEBSITE_INTEGRATION_ID} from './website';
 
 const INBOX: Condition = {field: 'folder', values: ['Inbox']};
 
@@ -2651,6 +2654,21 @@ const github: Integration = {
 	],
 };
 
+// A website the person signs in to by hand, in a cloud browser shown on the connection's page, a
+// connection for each site (`website.ts`); what the browser kept of the sign-in, its cookies and
+// storage, is the connection's credential, which it has none of until then. It has no actions yet,
+// so agents are given nothing on it. Offered where the organization has the experiment and the
+// server a browser backend (BROWSER_SERVICE_URL).
+const website: Integration = {
+	id: WEBSITE_INTEGRATION_ID,
+	name: 'Website',
+	description: 'Any site you sign in to, in a browser of its own',
+	form: 'website',
+	experiment: 'browser',
+	actions: [],
+	collections: [],
+};
+
 // Any MCP server, by its address: what it lists as its tools is what an agent can be allowed, one
 // by one, so the catalog's entry has no actions of its own. A server that asks for a sign-in gets
 // one as Granola's does; one that takes a token typed in, or none, is connected with that. A tool's
@@ -2781,11 +2799,20 @@ export const INTEGRATIONS: Integration[] = [
 	sandbox,
 	files,
 	chat,
+	website,
 	mcp,
 ];
 
 export function findIntegration(id: string): Integration | undefined {
 	return INTEGRATIONS.find((integration) => integration.id === id);
+}
+
+/** Whether an organization can connect the integration: it is behind no experiment, or one it has on. */
+export function isOffered(
+	integration: Pick<Integration, 'experiment'>,
+	holder: {experiments: Experiment[]},
+): boolean {
+	return !integration.experiment || hasExperiment(holder, integration.experiment);
 }
 
 export function findCollection<T extends {collections: Collection[]}>(

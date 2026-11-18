@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 
 import type {AgentLogin} from '@proxy/contracts/agents';
-import type {Connection, CustomMcpServer} from '@proxy/contracts/connections';
+import type {BrowserView, Connection, CustomMcpServer} from '@proxy/contracts/connections';
 import type {Member} from '@proxy/contracts/orgs';
 import type {DataRecord} from '@proxy/contracts/records';
 import type {DriveHistoryLoaded} from '@/components/drive-history';
@@ -83,6 +83,7 @@ function renderConnectionPage(
 	history: DriveHistoryLoaded | null = null,
 	vaultSecrets: DataRecord[] | null = vaultEntries === null ? null : [],
 	mcpServer: CustomMcpServer | null = null,
+	browser: BrowserView | null = null,
 ) {
 	const loads = {count: 0};
 	const router = createMemoryRouter(
@@ -110,6 +111,7 @@ function renderConnectionPage(
 								files,
 								history,
 								mcpServer,
+								browser,
 							};
 						}),
 						shouldRevalidate: shouldRevalidateTabs,
@@ -772,6 +774,120 @@ describe('ConnectionPage', () => {
 		fireEvent.click(tab(/Repositories/));
 		expect(await screen.findByRole('button', {name: /acme\/api/})).toBeDefined();
 		expect(screen.getByRole('link', {name: 'Add repositories'})).toBeDefined();
+	});
+
+	const website: Connection = {
+		...mailbox,
+		integrationId: 'website',
+		account: 'shop.example.com',
+		defaults: [],
+		signInNeeded: true,
+	};
+
+	test('a website no one signed in to opens on its sign-in, for its owner, and says agents have nothing yet', async () => {
+		renderConnectionPage(
+			'/acme/connections/conn-1',
+			website,
+			[claude],
+			null,
+			null,
+			null,
+			null,
+			null,
+			null,
+			null,
+			{
+				session: null,
+			},
+		);
+
+		expect(await screen.findByRole('button', {name: 'Sign in'})).toBeDefined();
+		expect(tabs()).toEqual([
+			['Sign-in', 'page'],
+			['Permissions', null],
+			['Sharing', null],
+			['Recent activity', null],
+		]);
+		fireEvent.click(tab('Permissions'));
+		expect(
+			await screen.findByText('There is nothing agents can be allowed here yet.'),
+		).toBeDefined();
+	});
+
+	test('a website signed in to is signed in to again; one being signed in to shows its browser, with Done and Cancel', async () => {
+		renderConnectionPage(
+			'/acme/connections/conn-1',
+			{...website, signInNeeded: false},
+			[claude],
+			null,
+			null,
+			null,
+			null,
+			null,
+			null,
+			null,
+			{session: null},
+		);
+		expect(await screen.findByRole('button', {name: 'Sign in again'})).toBeDefined();
+		cleanup();
+
+		renderConnectionPage(
+			'/acme/connections/conn-1',
+			website,
+			[claude],
+			null,
+			null,
+			null,
+			null,
+			null,
+			null,
+			null,
+			{
+				session: {controller: 'person', liveViewUrl: 'https://view.example.com/b1'},
+			},
+		);
+		const view = await screen.findByTitle('A browser open on shop.example.com');
+		expect(view.getAttribute('src')).toBe('https://view.example.com/b1');
+		expect(screen.getByRole('button', {name: 'Done'})).toBeDefined();
+		expect(screen.getByRole('button', {name: 'Cancel'})).toBeDefined();
+	});
+
+	test('a live view that is no web address is never framed', async () => {
+		renderConnectionPage(
+			'/acme/connections/conn-1',
+			website,
+			[claude],
+			null,
+			null,
+			null,
+			null,
+			null,
+			null,
+			null,
+			{
+				session: {controller: 'person', liveViewUrl: 'javascript:alert(1)'},
+			},
+		);
+		expect(await screen.findByText('The browser’s view is not a web address.')).toBeDefined();
+		expect(screen.queryByTitle('A browser open on shop.example.com')).toBeNull();
+	});
+
+	test('a website another member shared has no sign-in tab: it is signed in to as them', async () => {
+		renderConnectionPage(
+			'/acme/connections/conn-1',
+			{...website, ownerUserId: 'user-2', owner: 'Dana', sharedWithEveryone: true, shared: true},
+			[claude],
+			null,
+			null,
+			null,
+			null,
+			null,
+			null,
+			null,
+			{session: null},
+		);
+		expect(await screen.findByRole('button', {name: 'Permissions'})).toBeDefined();
+		expect(tabs().map(([name]) => name)).not.toContain('Sign-in');
 	});
 });
 

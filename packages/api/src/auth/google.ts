@@ -9,6 +9,7 @@ import {deleteUser, getUserByEmail, getUserFromId, updateUserFromOAuthProfile} f
 import {formatFetchError, httpRequest, parseCookieHeader} from '@proxy/utils';
 import type {SignInMethods} from '@proxy/contracts/auth';
 
+import {browserBackend} from '../backends/backends';
 import {plaidClient} from '../connections/plaid/plaid-client';
 import {githubClient} from '../connections/github/github-app';
 import {log, serializeError} from '../observability/log';
@@ -70,10 +71,11 @@ function getOAuthConfig(): OAuthConfig | null {
  * `GET /auth/methods` — the sign-in methods beside the magic link, so the login page offers only
  * those set up, and what the server has of what integrations need (`needs`), so the catalog offers
  * only the ones whose sign-in can start: a Google connection needs the client, as its start route
- * checks, and a bank connected through Plaid the server's Plaid keys.
+ * checks, a bank connected through Plaid the server's Plaid keys, and a website a browser backend.
  */
-export function handleSignInMethodsRoute(_req: Request, res: Response): void {
-	res.json({google: getOAuthConfig() !== null, needs: {google: googleOAuthClient() !== null, plaid: plaidClient() !== null, github: githubClient() !== null}} satisfies SignInMethods);
+export async function handleSignInMethodsRoute(_req: Request, res: Response): Promise<void> {
+	const browser = (await browserBackend()) !== null;
+	res.json({google: getOAuthConfig() !== null, needs: {google: googleOAuthClient() !== null, plaid: plaidClient() !== null, github: githubClient() !== null, browser}} satisfies SignInMethods);
 }
 
 const statePayloadSchema = z.object({

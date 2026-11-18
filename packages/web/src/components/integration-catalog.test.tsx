@@ -39,6 +39,9 @@ afterEach(() => {
 function renderCatalog(args: {
 	google?: boolean;
 	plaid?: boolean;
+	browser?: boolean;
+	websites?: boolean;
+	returnTo?: 'welcome';
 	connections?: Connection[];
 	name?: string;
 	onConnectForm?: (integrationId: string) => void;
@@ -52,7 +55,14 @@ function renderCatalog(args: {
 					<TooltipProvider>
 						<IntegrationCatalog
 							connections={args.connections ?? []}
-							configured={{google: args.google ?? true, plaid: args.plaid ?? true, github: true}}
+							configured={{
+								google: args.google ?? true,
+								plaid: args.plaid ?? true,
+								github: true,
+								browser: args.browser ?? false,
+							}}
+							websites={args.websites ?? false}
+							returnTo={args.returnTo}
 							onConnectForm={args.onConnectForm ?? mock()}
 							onConnected={mock()}
 						/>
@@ -131,6 +141,32 @@ describe('IntegrationCatalog', () => {
 		fireEvent.click(row.getByRole('button'));
 		expect(onConnectForm).toHaveBeenCalledWith('plaid');
 	});
+
+	test('a website, where the organization has websites, goes to its own page', () => {
+		const onConnectForm = mock();
+		const row = renderCatalog({
+			name: 'Website',
+			browser: true,
+			websites: true,
+			onConnectForm,
+		});
+
+		fireEvent.click(row.getByRole('button'));
+		expect(onConnectForm).toHaveBeenCalledWith('website');
+	});
+
+	test('a website is left out without a browser service on the server, rather than greyed out, in the welcome flow, and where the organization hasn’t websites', () => {
+		renderCatalog({browser: false, websites: true});
+		expect(screen.queryByText('Website')).toBeNull();
+		cleanup();
+
+		renderCatalog({browser: true, websites: true, returnTo: 'welcome'});
+		expect(screen.queryByText('Website')).toBeNull();
+		cleanup();
+
+		renderCatalog({browser: true});
+		expect(screen.queryByText('Website')).toBeNull();
+	});
 });
 
 describe('SignInFailed', () => {
@@ -138,7 +174,7 @@ describe('SignInFailed', () => {
 		render(
 			<SignInFailed
 				error="google-unconfigured"
-				configured={{google: false, plaid: true, github: true}}
+				configured={{google: false, plaid: true, github: true, browser: false}}
 			/>,
 		);
 
@@ -152,7 +188,7 @@ describe('SignInFailed', () => {
 		const {container} = render(
 			<SignInFailed
 				error="google-unconfigured"
-				configured={{google: true, plaid: true, github: true}}
+				configured={{google: true, plaid: true, github: true, browser: false}}
 			/>,
 		);
 
@@ -160,7 +196,12 @@ describe('SignInFailed', () => {
 	});
 
 	test('a sign-in that failed says to try again', () => {
-		render(<SignInFailed error="google" configured={{google: true, plaid: true, github: true}} />);
+		render(
+			<SignInFailed
+				error="google"
+				configured={{google: true, plaid: true, github: true, browser: false}}
+			/>,
+		);
 
 		expect(screen.getByText('Signing in to Google didn’t finish. Try again.')).toBeDefined();
 	});

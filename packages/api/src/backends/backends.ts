@@ -4,6 +4,8 @@ import {tmpdir} from 'node:os';
 import type {BlobBackend} from '@proxy/backends/blob/backend';
 import {diskBlobBackend} from '@proxy/backends/blob/disk';
 import {s3BlobBackend} from '@proxy/backends/blob/s3';
+import type {BrowserBackend} from '@proxy/backends/browser/backend';
+import {remoteBrowserBackend} from '@proxy/backends/browser/remote';
 import type {SandboxBackend} from '@proxy/backends/sandbox/backend';
 import {remoteSandboxBackend} from '@proxy/backends/sandbox/remote';
 import {tempDirSandboxBackend} from '@proxy/backends/sandbox/temp-dir';
@@ -25,12 +27,23 @@ import {getContext} from '../observability/request-context';
  * with its keys beside it, or else to a directory on this server, FILES_DIR; without either
  * there are no Files.
  *
+ * Browsers, which websites are signed in to: a service at BROWSER_SERVICE_URL that speaks the
+ * protocol, reached with BROWSER_SERVICE_TOKEN, hosted Personal Agent Proxy's own among them; no
+ * `dev` one, so without it there are no websites.
+ *
  * Chosen once, the first time anything asks; a choice that can't be made is logged and is none.
  */
 
 // Chosen once, the first time anything asks, rather than as this module loads: the environment
 // is read then, as host-check.ts reads it, which the tests of what reaches sandboxes never do.
 let chosen: Promise<SandboxBackend | null> | undefined;
+
+// The request's id, or the built-in agent's job's, so a service's lines carry it too.
+function requestIdHeader(): Record<string, string> {
+	const context = getContext();
+	const id = context?.requestId ?? context?.jobId;
+	return id === undefined ? {} : {'x-request-id': id};
+}
 
 async function chooseSandboxBackend(): Promise<SandboxBackend | null> {
 	const {env} = await import('../utils/env');
@@ -51,12 +64,7 @@ async function chooseSandboxBackend(): Promise<SandboxBackend | null> {
 	return remoteSandboxBackend({
 		url: env.SANDBOX_SERVICE_URL,
 		token: env.SANDBOX_SERVICE_TOKEN,
-		// The request's id, or the built-in agent's job's, so the service's lines carry it too.
-		headers: (): Record<string, string> => {
-			const context = getContext();
-			const id = context?.requestId ?? context?.jobId;
-			return id === undefined ? {} : {'x-request-id': id};
-		},
+		headers: requestIdHeader,
 	});
 }
 
@@ -82,4 +90,24 @@ async function chooseBlobBackend(): Promise<BlobBackend> {
 export function blobBackend(): Promise<BlobBackend> {
 	chosenBlobs ??= chooseBlobBackend();
 	return chosenBlobs;
+}
+
+let chosenBrowser: Promise<BrowserBackend | null> | undefined;
+
+async function chooseBrowserBackend(): Promise<BrowserBackend | null> {
+	const {env} = await import('../utils/env');
+	if (env.BROWSER_SERVICE_URL === undefined) {
+		return null;
+	}
+	if (!env.BROWSER_SERVICE_TOKEN) {
+		log.error('BROWSER_SERVICE_URL needs BROWSER_SERVICE_TOKEN beside it; websites are off');
+		return null;
+	}
+	return remoteBrowserBackend({url: env.BROWSER_SERVICE_URL, token: env.BROWSER_SERVICE_TOKEN, headers: requestIdHeader});
+}
+
+/** The server's browser backend, or null where websites are off. */
+export function browserBackend(): Promise<BrowserBackend | null> {
+	chosenBrowser ??= chooseBrowserBackend();
+	return chosenBrowser;
 }

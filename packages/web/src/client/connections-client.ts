@@ -1,4 +1,5 @@
 import {
+	browserViewSchema,
 	type connectDatabaseBodySchema,
 	type connectEmailBodySchema,
 	connectionListSchema,
@@ -11,6 +12,7 @@ import {
 	customMcpServerSchema,
 	type editMcpServerBodySchema,
 	type moveConnectionBodySchema,
+	type connectWebsiteBodySchema,
 	type connectWithKeyBodySchema,
 	type plaidLinkTokenBodySchema,
 	plaidLinkTokenSchema,
@@ -207,4 +209,41 @@ export function connectPlaid(org: string, publicToken: string, shared = false) {
 		publicToken,
 		...(shared ? {shared} : {}),
 	} satisfies z.input<typeof connectPlaidBodySchema>);
+}
+
+/**
+ * Connects a website by its address as typed (`amazon.com`): the new connection, signed in to by
+ * no one yet. A 400 says what is wrong with the address, or that the site isn't supported yet;
+ * 409 that the person has it connected already.
+ */
+export function connectWebsite(org: string, input: z.input<typeof connectWebsiteBodySchema>) {
+	return apiRequest('POST', `${orgApi(org)}/connections/website`, connectionSchema, input);
+}
+
+/** The browser open on a website connection, if one is, with its live view. */
+export function getBrowser(org: string, connectionId: string) {
+	return apiRequest('GET', `${orgApi(org)}/connections/${connectionId}/browser`, browserViewSchema);
+}
+
+/** Opens a browser on the website for the person to sign in with, or answers the one open already. */
+export function startBrowserSignIn(org: string, connectionId: string) {
+	return apiRequest(
+		'POST',
+		`${orgApi(org)}/connections/${connectionId}/browser/sign-in`,
+		browserViewSchema,
+	);
+}
+
+/** Saves the sign-in made in the browser as the connection's and closes the browser: the connection, signed in. */
+export function finishBrowserSignIn(org: string, connectionId: string) {
+	return apiRequest(
+		'POST',
+		`${orgApi(org)}/connections/${connectionId}/browser/done`,
+		connectionSchema,
+	);
+}
+
+/** Closes the website's browser, saving nothing. */
+export function closeBrowser(org: string, connectionId: string) {
+	return apiSend('DELETE', `${orgApi(org)}/connections/${connectionId}/browser`);
 }

@@ -9,7 +9,12 @@ import {
 	listAgents,
 	listMcpClients,
 } from '@/client/agents-client';
-import {getConnection, getMcpServer, listConnections} from '@/client/connections-client';
+import {
+	getBrowser,
+	getConnection,
+	getMcpServer,
+	listConnections,
+} from '@/client/connections-client';
 import {getDriveFileHistory, listDriveHistory} from '@/client/drive-history-client';
 import {getFile, listFiles, listTrashedFiles} from '@/client/files-client';
 import {getGitHubInstallations} from '@/client/github-client';
@@ -24,6 +29,7 @@ import {
 	SANDBOX_INTEGRATION_ID,
 	VAULT_INTEGRATION_ID,
 	VAULT_SECRETS_COLLECTION_ID,
+	WEBSITE_INTEGRATION_ID,
 } from '@proxy/integrations';
 import {desktopChallengeSchema} from '@proxy/contracts/auth';
 import {desktopAuthLink} from '@/lib/desktop';
@@ -85,7 +91,8 @@ export const connectionsLoader = later(async (args: OrgParams) => {
 
 // The catalog, with how many accounts of each integration are connected, and whether the server
 // has what each needs (`/auth/methods`); an api that doesn't answer leaves every integration on
-// offer, and a sign-in that can't start says what is missing.
+// offer but websites, which only a server with a browser service has, and a sign-in that can't
+// start says what is missing.
 export const addConnectionLoader = later(async (args: OrgParams) => {
 	const [connections, methods] = await Promise.all([
 		listConnections(orgOf(args)),
@@ -93,7 +100,9 @@ export const addConnectionLoader = later(async (args: OrgParams) => {
 	]);
 	return {
 		connections: unwrapLoaderResult(connections).connections,
-		configured: methods.map(({needs}) => needs).unwrapOr({google: true, plaid: true, github: true}),
+		configured: methods
+			.map(({needs}) => needs)
+			.unwrapOr({google: true, plaid: true, github: true, browser: false}),
 	};
 });
 
@@ -171,7 +180,16 @@ export const connectionLoader = later(
 			}
 			return (await getMcpServer(org, found.id)).unwrapOr(null);
 		};
-		const [vaultEntries, vaultSecrets, sandboxes, github, files, history, mcpServer] =
+		// A website's browser, where one is open, is the first tab of its owner's page; an api that
+		// can't say is said on the tab.
+		const opened = async () => {
+			if (found?.integrationId !== WEBSITE_INTEGRATION_ID) {
+				return null;
+			}
+			const answer = await getBrowser(org, found.id);
+			return answer.isOk() ? answer.value : {error: describeApiError(answer.error)};
+		};
+		const [vaultEntries, vaultSecrets, sandboxes, github, files, history, mcpServer, browser] =
 			await Promise.all([
 				kept(VAULT_INTEGRATION_ID, 'entries'),
 				kept(VAULT_INTEGRATION_ID, VAULT_SECRETS_COLLECTION_ID),
@@ -180,6 +198,7 @@ export const connectionLoader = later(
 				drive(),
 				driveHistory(),
 				server(),
+				opened(),
 			]);
 		return {
 			connection: found,
@@ -196,6 +215,7 @@ export const connectionLoader = later(
 			files,
 			history,
 			mcpServer,
+			browser,
 		};
 	},
 );
@@ -455,7 +475,9 @@ export async function welcomeLoader(args: OrgParams) {
 	return {
 		agents: unwrapLoaderResult(agents).agents,
 		connections: unwrapLoaderResult(connections).connections,
-		configured: methods.map(({needs}) => needs).unwrapOr({google: true, plaid: true, github: true}),
+		configured: methods
+			.map(({needs}) => needs)
+			.unwrapOr({google: true, plaid: true, github: true, browser: false}),
 	};
 }
 

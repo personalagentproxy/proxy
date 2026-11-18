@@ -98,6 +98,11 @@ services:
         value: http://proxy-internal:3100
       - key: SANDBOX_SERVICE_TOKEN
         sync: false
+      # The same service runs the browsers websites are signed in to, and takes the same token.
+      - key: BROWSER_SERVICE_URL
+        value: http://proxy-internal:3100
+      - key: BROWSER_SERVICE_TOKEN
+        sync: false
       # Where the bytes of Files and uploads are kept, which the api needs to start: a bucket, as
       # the service runs on more than one instance, which share no disk.
       - key: FILES_S3_BUCKET

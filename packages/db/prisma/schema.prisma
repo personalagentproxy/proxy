@@ -152,6 +152,7 @@ model Organization {
   alerts      AgentAlert[]
   sandboxes   Sandbox[]
   fileChanges FileChange[]
+  browserSessions BrowserSession[]
 
   @@index([ownerUserId])
 }
@@ -251,6 +252,7 @@ model Connection {
   sandboxes    Sandbox[]
   fileNodes    FileNode[]
   fileVersions FileVersion[]
+  browserSession BrowserSession?
 
   @@index([orgId])
   @@index([ownerUserId])
@@ -838,6 +840,41 @@ model Sandbox {
   @@index([connectionId, createdAt])
   @@index([orgId])
   @@index([state, lastUsedAt])
+}
+
+// Who drives a browser: an agent, through its tools, or the person, through the live view.
+enum BrowserController {
+  agent
+  person
+}
+
+// A browser open on a website's connection, run by the server's browser backend, which names it by
+// `backendRef` (@proxy/backends); at most one a connection. Nothing of the site is kept in it beyond
+// its session: what is kept of the sign-in is the connection's credential, restored into each new
+// one and saved from it when it closes. Closing it deletes the row. A person signing in to the site
+// drives it (`controller`); `reason` is why it was handed to them, where it was.
+model BrowserSession {
+  id           String            @id @default(cuid())
+  orgId        String
+  connectionId String            @unique
+  // Which backend made it, so one backend is never asked for another's, and its ref there.
+  backendId    String
+  backendRef   String
+  // The task an agent's session is held by (an AgentTask), as a sandbox is; none for a person's.
+  heldByTaskId String?
+  heldAt       DateTime?
+  controller   BrowserController
+  reason       String?
+  // When it was opened or last used: what the sweeper reads.
+  lastUsedAt   DateTime          @default(now())
+
+  createdAt DateTime @default(now())
+
+  org        Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  connection Connection   @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@index([orgId])
+  @@index([controller, lastUsedAt])
 }
 
 // A member's chat with a persona, or a thread of it. The chat, of which there is one per member and
