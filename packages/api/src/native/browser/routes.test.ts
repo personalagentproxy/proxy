@@ -35,7 +35,20 @@ mock.module('@proxy/db/browser-session', () => ({
 	},
 	listIdleBrowserSessions: async (controller: string, before: Date) => Ok([...sessions.values()].filter((session) => session.controller === controller && session.lastUsedAt < before)),
 	holdBrowserSession: async () => Ok(false),
+	handOverBrowserSession: async () => Ok(false),
+	handBackBrowserSession: async (sessionId: string) => {
+		const found = [...sessions.values()].find((session) => session.id === sessionId);
+		if (found === undefined || found.controller !== 'person' || found.heldByTaskId === null) {
+			return Ok(false);
+		}
+		sessions.set(found.connectionId, {...found, controller: 'agent', reason: null, lastUsedAt: new Date()});
+		return Ok(true);
+	},
 	touchBrowserSession: async () => Ok(undefined),
+}));
+
+mock.module('@proxy/db/task', () => ({
+	getHoldingTask: async (_orgId: string, taskId: string) => Ok(taskId === 'task-1' ? {id: 'task-1', parentId: null, title: 'Order the blue socks', lastActiveAt: new Date(), finishedAt: null} : null),
 }));
 
 const websiteRow = {
@@ -215,7 +228,7 @@ describe('signing in', () => {
 	test('opens a browser for the person on the site, and shows them its live view', async () => {
 		const view = (await routes.handleStartSignInRoute(request())).unwrap();
 
-		expect(view).toEqual({session: {controller: 'person', liveViewUrl: 'https://browsers.test/browser-1/view'}});
+		expect(view).toEqual({session: {controller: 'person', liveViewUrl: 'https://browsers.test/browser-1/view', task: null, reason: null}});
 		expect(backend?.running()).toEqual(['browser-1']);
 		expect(sessions.get('site-1')).toMatchObject({orgId: 'org-1', backendId: 'fake', backendRef: 'browser-1', controller: 'person'});
 		expect(browser.connectedTo).toEqual(['wss://browsers.test/browser-1']);
@@ -244,7 +257,7 @@ describe('signing in', () => {
 		expect(backend?.running()).toEqual(['browser-1']);
 
 		await backend?.destroy('browser-1');
-		expect((await routes.handleStartSignInRoute(request())).unwrap()).toEqual({session: {controller: 'person', liveViewUrl: 'https://browsers.test/browser-2/view'}});
+		expect((await routes.handleStartSignInRoute(request())).unwrap()).toEqual({session: {controller: 'person', liveViewUrl: 'https://browsers.test/browser-2/view', task: null, reason: null}});
 		expect(sessions.get('site-1')?.backendRef).toBe('browser-2');
 	});
 
@@ -374,12 +387,94 @@ describe('closing what was left open', () => {
 		expect(sessions.size).toBe(0);
 	});
 
-	test('the sweeper closes a sign-in left for half an hour, and leaves a newer one', async () => {
+	test('the sweeper closes a sign-in left for half an hour, saving nothing, and leaves a newer one', async () => {
 		await routes.handleStartSignInRoute(request());
 		await sweepIdleBrowsers(new Date(Date.now() + 29 * 60_000));
 		expect(backend?.running()).toEqual(['browser-1']);
 
 		await sweepIdleBrowsers(new Date(Date.now() + 31 * 60_000));
+		expect(backend?.running()).toEqual([]);
+		expect(sessions.size).toBe(0);
+		expect(updateConnectionCredential).not.toHaveBeenCalled();
+	});
+});
+
+describe('a browser an agent handed to the person', () => {
+	const REASON = 'The cart holds 2 items, $34.10 in all: place the order.';
+
+	// The agent's browser for task-1, handed over: the person's, with why, the task still holding it.
+	async function handedOver() {
+		websiteRow.credential = `enc:${JSON.stringify(SAVED)}`;
+		const ref = (await backend!.create({tenant: 'org-1', sessionId: 's-1'})).unwrap();
+		const handedAt = new Date(Date.now() - 60_000);
+		sessions.set('site-1', {
+			id: 's-1',
+			orgId: 'org-1',
+			connectionId: 'site-1',
+			backendId: 'fake',
+			backendRef: ref,
+			heldByTaskId: 'task-1',
+			heldAt: handedAt,
+			controller: 'person',
+			reason: REASON,
+			lastUsedAt: handedAt,
+			createdAt: handedAt,
+		});
+		return handedAt;
+	}
+
+	test('is shown with the task that handed it over, by its title, and why', async () => {
+		await handedOver();
+		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({
+			session: {controller: 'person', liveViewUrl: 'https://browsers.test/browser-1/view', task: 'Order the blue socks', reason: REASON},
+		});
+	});
+
+	test('an agent’s browser is shown with its task, and no reason', async () => {
+		await handedOver();
+		sessions.set('site-1', {...sessions.get('site-1')!, controller: 'agent', reason: null});
+		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toMatchObject({session: {controller: 'agent', task: 'Order the blue socks', reason: null}});
+	});
+
+	test('Done saves what the browser holds of the sign-in and gives it back to the agent, open as the person left it', async () => {
+		const handedAt = await handedOver();
+		const renewed = [{...SAVED.cookies[0]!, value: 'renewed'}];
+		browser.cookies = renewed;
+		const connection = (await routes.handleFinishSignInRoute(request())).unwrap();
+
+		expect(updateConnectionCredential).toHaveBeenCalledWith({connectionId: 'site-1', credential: `enc:${JSON.stringify({cookies: renewed, origins: SAVED.origins})}`});
+		expect(connection).toMatchObject({id: 'site-1', signInNeeded: false});
+		expect(sessions.get('site-1')).toMatchObject({controller: 'agent', reason: null, heldByTaskId: 'task-1'});
+		expect(sessions.get('site-1')!.lastUsedAt > handedAt).toBe(true);
+		expect(backend?.running()).toEqual(['browser-1']);
+		expect(browser.done).toEqual([]);
+		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toMatchObject({session: {controller: 'agent', reason: null}});
+	});
+
+	test('Done once the browser was closed by its service saves nothing, and says the agent opens another', async () => {
+		await handedOver();
+		await backend?.destroy('browser-1');
+		expect((await routes.handleFinishSignInRoute(request())).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('the agent opens another')});
+		expect(updateConnectionCredential).not.toHaveBeenCalled();
+		expect(sessions.size).toBe(0);
+	});
+
+	test('closing it saves its sign-in, as the agent’s own close does, and closes it', async () => {
+		await handedOver();
+		(await routes.handleCloseBrowserRoute(request())).unwrap();
+
+		expect(updateConnectionCredential).toHaveBeenCalledTimes(1);
+		expect(backend?.running()).toEqual([]);
+		expect(sessions.size).toBe(0);
+	});
+
+	test('the sweeper leaves it for half an hour, then saves its sign-in and closes it', async () => {
+		await handedOver();
+		await sweepIdleBrowsers(new Date(Date.now() + 28 * 60_000));
+		expect(backend?.running()).toEqual(['browser-1']);
+
+		await sweepIdleBrowsers(new Date(Date.now() + 30 * 60_000));
+		expect(updateConnectionCredential).toHaveBeenCalledTimes(1);
 		expect(backend?.running()).toEqual([]);
 		expect(sessions.size).toBe(0);
 	});

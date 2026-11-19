@@ -10,14 +10,14 @@ import {requireManagedOf, type StoredConnectionRow} from '../../connections/mana
 import {ownership} from '../../connections/ownership';
 import type {AuthenticatedRequest} from '../../server/middleware/require-auth';
 import {requireViewer, type OrgViewer} from '../../utils/user-org';
-import {browserOffered, browserView, closeBrowser, finishSignIn, startSignIn} from './sessions';
+import {browserOffered, browserView, closeForPerson, finishPersonsTurn, startSignIn} from './sessions';
 
 /**
  * Connecting a website: the connection is made from the site's address first, signed in to by no
  * one yet, and the person then signs in on its page, in a browser shown there, which is how
- * signing in again works too. A member has one connection a site: a second is refused. Only the
- * connection's owner opens, watches or closes its browser, since the site is signed in to as
- * them, however the connection is shared.
+ * signing in again works too, and where an agent hands them its browser for a step of theirs. A
+ * member has one connection a site: a second is refused. Only the connection's owner opens, watches
+ * or closes its browser, since the site is signed in to as them, however the connection is shared.
  */
 
 const NOT_OFFERED = 'Websites are not offered here.';
@@ -91,7 +91,7 @@ export function handleStartSignInRoute(request: AuthenticatedRequest): Promise<R
 	});
 }
 
-/** `GET …/connections/:connectionId/browser`: the browser open on the site, if one is: who drives it, and its live view. */
+/** `GET …/connections/:connectionId/browser`: the browser open on the site, if one is: who drives it, for which task and why, and its live view. */
 export function handleGetBrowserRoute(request: AuthenticatedRequest): Promise<Result<BrowserView, ApiError>> {
 	return Do(async ($) => {
 		const {connection} = $(await requestedWebsite(request));
@@ -99,19 +99,23 @@ export function handleGetBrowserRoute(request: AuthenticatedRequest): Promise<Re
 	});
 }
 
-/** `POST …/connections/:connectionId/browser/done`: the sign-in saved as the connection's, and the browser closed; the connection, signed in. */
+/**
+ * `POST …/connections/:connectionId/browser/done`: the person done with the browser, its sign-in
+ * saved as the connection's, and the browser closed, or given back to the agent that handed it to
+ * them; the connection, signed in.
+ */
 export function handleFinishSignInRoute(request: AuthenticatedRequest): Promise<Result<Connection, ApiError>> {
 	return Do(async ($) => {
 		const {connection} = $(await requestedWebsite(request));
-		const credential = $(await finishSignIn(connection));
+		const credential = $(await finishPersonsTurn(connection));
 		return $(await respond({...connection, credential, credentialRejectedAt: null}));
 	});
 }
 
-/** `DELETE …/connections/:connectionId/browser`: the browser closed, saving nothing. */
+/** `DELETE …/connections/:connectionId/browser`: the browser closed, a sign-in saving nothing, one an agent had saving its sign-in, as the agent's close does. */
 export function handleCloseBrowserRoute(request: AuthenticatedRequest): Promise<Result<void, ApiError>> {
 	return Do(async ($) => {
 		const {connection} = $(await requestedWebsite(request));
-		$(await closeBrowser(connection.id));
+		$(await closeForPerson(connection));
 	});
 }

@@ -91,7 +91,7 @@ export function payingPress(nodes: AxNode[], backendNodeId: number): string | nu
 	return paying === undefined ? null : textOf(paying.name);
 }
 
-/** What an agent is told of a press refused for paying, by the name of what it would press: that paying is the person's. */
+/** What an agent is told of a press refused for paying, by the name of what it would press: that paying is the person's, to hand the browser to. */
 export function payingRefusal(site: string, name: string): string {
-	return `“${name.replace(/\s+/g, ' ').trim()}” would pay, place an order or send money, which only the person does, themselves, on ${site}. Stop here and tell them what is ready for them to finish, such as what is in the cart and its total.`;
+	return `“${name.replace(/\s+/g, ' ').trim()}” would pay, place an order or send money, which only the person does, themselves, on ${site}. Stop here and hand them the browser with browser_hand_over, its reason saying what is ready for them to finish, such as what is in the cart and its total.`;
 }

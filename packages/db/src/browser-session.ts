@@ -10,7 +10,8 @@ import {db} from '.';
  * most one a connection, kept as its backend's ref and who drives it. The api's native/browser
  * module reads and writes them; opening one is fenced on the connection having none, so two
  * requests opening one at once never both keep a browser. An agent's is held by one task at a time,
- * as a sandbox is, and taking it is fenced on the task it was held by.
+ * as a sandbox is, and taking it is fenced on the task it was held by; handed to the person, it
+ * stays that task's until they give it back.
  */
 
 export type BrowserSessionRow = {
@@ -81,6 +82,7 @@ export function createBrowserSession(data: {
 /**
  * Takes an agent's session for a task: where no task holds it, or `takingOver` names the task it
  * was held by, which has ended; `Ok(false)` where another took it meanwhile, or the person has it.
+ * One handed to the person is never taken, however long its task has ended: it waits for them.
  */
 export function holdBrowserSession(
 	sessionId: string,
@@ -93,6 +95,46 @@ export function holdBrowserSession(
 				db.browserSession.updateMany({
 					where: {id: sessionId, controller: 'agent', heldByTaskId: takingOver},
 					data: {heldByTaskId: taskId, heldAt: new Date(), lastUsedAt: new Date()},
+				}),
+			),
+		);
+		return count > 0;
+	});
+}
+
+/**
+ * Hands an agent's session to the person, with why, the task holding it keeping it, so no other
+ * task takes it meanwhile; `Ok(false)` where it is no longer that task's agent's session.
+ */
+export function handOverBrowserSession(
+	sessionId: string,
+	taskId: string,
+	reason: string,
+): Promise<Result<boolean, ApiError>> {
+	return Do(async ($) => {
+		const {count} = $(
+			await wrapDb(() =>
+				db.browserSession.updateMany({
+					where: {id: sessionId, controller: 'agent', heldByTaskId: taskId},
+					data: {controller: 'person', reason, lastUsedAt: new Date()},
+				}),
+			),
+		);
+		return count > 0;
+	});
+}
+
+/**
+ * Gives a session handed to the person back to the agent, to the task that still holds it, its
+ * use noted as now; `Ok(false)` where it is no longer one handed over, closed or given back meanwhile.
+ */
+export function handBackBrowserSession(sessionId: string): Promise<Result<boolean, ApiError>> {
+	return Do(async ($) => {
+		const {count} = $(
+			await wrapDb(() =>
+				db.browserSession.updateMany({
+					where: {id: sessionId, controller: 'person', heldByTaskId: {not: null}},
+					data: {controller: 'agent', reason: null, lastUsedAt: new Date()},
 				}),
 			),
 		);

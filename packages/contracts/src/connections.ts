@@ -279,14 +279,20 @@ export const connectWebsiteBodySchema = z
 
 /**
  * `connections/:id/browser`: the browser open on a website connection, if there is one: who drives
- * it, the person signing in or an agent, and the address of the live view the person watches and
- * uses it through, embedded in the connection's page.
+ * it, the person or an agent, and the address of the live view the person watches and uses it
+ * through, embedded in the connection's page. The person drives it signing in, or once an agent
+ * handed it to them for a step of theirs, which `reason` says, until they give it back.
  */
 export const browserViewSchema = z.object({
 	session: z
 		.object({
 			controller: z.enum(['agent', 'person']),
 			liveViewUrl: z.string(),
+			// The title of the task holding it, an agent's or one that handed it over; none for a
+			// sign-in, or a task since deleted.
+			task: z.string().nullable(),
+			// Why the agent handed it to the person, in the agent's words; none but for one handed over.
+			reason: z.string().nullable(),
 		})
 		.nullable(),
 });

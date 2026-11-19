@@ -282,7 +282,7 @@ describe('the stop before paying', () => {
 		expect(result.unwrapErr()).toEqual({
 			kind: 'refused',
 			message:
-				'Nothing was pressed: “Place your order” would pay, place an order or send money, which only the person does, themselves, on shop.example.com. Stop here and tell them what is ready for them to finish, such as what is in the cart and its total.',
+				'Nothing was pressed: “Place your order” would pay, place an order or send money, which only the person does, themselves, on shop.example.com. Stop here and hand them the browser with browser_hand_over, its reason saying what is ready for them to finish, such as what is in the cart and its total.',
 		});
 		expect(input()).toEqual([]);
 		expect(readPage).not.toHaveBeenCalled();
@@ -318,7 +318,7 @@ describe('the stop before paying', () => {
 		expect(refused.unwrapErr()).toEqual({
 			kind: 'refused',
 			message:
-				'Nothing was typed: an Enter in [ref=40] may press a button of its form, and “Place order” would pay, place an order or send money, which only the person does, themselves, on shop.example.com. Stop here and tell them what is ready for them to finish, such as what is in the cart and its total. Typing into it without submit is fine.',
+				'Nothing was typed: an Enter in [ref=40] may press a button of its form, and “Place order” would pay, place an order or send money, which only the person does, themselves, on shop.example.com. Stop here and hand them the browser with browser_hand_over, its reason saying what is ready for them to finish, such as what is in the cart and its total. Typing into it without submit is fine.',
 		});
 		expect(input()).toEqual([]);
 

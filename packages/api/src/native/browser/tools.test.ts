@@ -51,6 +51,15 @@ mock.module('@proxy/db/browser-session', () => ({
 		sessions.set(found.connectionId, {...found, heldByTaskId: taskId, heldAt: new Date(), lastUsedAt: new Date()});
 		return Ok(true);
 	},
+	handOverBrowserSession: async (sessionId: string, taskId: string, reason: string) => {
+		const found = [...sessions.values()].find((session) => session.id === sessionId);
+		if (found === undefined || found.controller !== 'agent' || found.heldByTaskId !== taskId) {
+			return Ok(false);
+		}
+		sessions.set(found.connectionId, {...found, controller: 'person', reason, lastUsedAt: new Date()});
+		return Ok(true);
+	},
+	handBackBrowserSession: async () => Ok(false),
 	touchBrowserSession: async (sessionId: string) => {
 		const found = [...sessions.values()].find((session) => session.id === sessionId);
 		if (found !== undefined) {
@@ -107,13 +116,18 @@ mock.module('../../utils/secret-crypto', () => ({
 
 let backend: FakeBrowserBackend = fakeBrowserBackend();
 
+const mockEnv: {APP_URL?: string} = {};
+
+mock.module('../../utils/env', () => ({env: mockEnv}));
+
 mock.module('../../backends/backends', () => ({browserBackend: async () => backend, sandboxBackend: async () => null}));
 
-// The remote browser: the cookies it has, what was restored into it, and which browsers were reached.
-const browser = {cookies: [] as Array<Record<string, unknown>>, restored: [] as string[], connectedTo: [] as string[]};
+// The remote browser: the cookies it has, what was restored into it, which browsers were reached,
+// and how often its page was brought to the front.
+const browser = {cookies: [] as Array<Record<string, unknown>>, restored: [] as string[], connectedTo: [] as string[], broughtToFront: 0};
 
 const context = {
-	pages: () => [{url: () => 'https://shop.example.com/account', evaluate: async () => []}],
+	pages: () => [{url: () => 'https://shop.example.com/account', evaluate: async () => [], bringToFront: async () => void (browser.broughtToFront += 1)}],
 	addCookies: async (cookies: Array<{name: string}>) => {
 		browser.restored.push(...cookies.map((cookie) => cookie.name));
 		browser.cookies = cookies;
@@ -143,7 +157,7 @@ const act = mock(async (_context: unknown, _site: string, _step: Step): Promise<
 
 mock.module('./act', () => ({act}));
 
-const {runBrowserClick, runBrowserClose, runBrowserOpen, runBrowserRead, runBrowserSelect, runBrowserType} = await import('./tools');
+const {runBrowserClick, runBrowserClose, runBrowserHandOver, runBrowserOpen, runBrowserRead, runBrowserSelect, runBrowserType} = await import('./tools');
 const {sweepIdleBrowsers} = await import('./sweeper');
 const {closeBeforeMove} = await import('./sessions');
 
@@ -161,6 +175,8 @@ beforeEach(() => {
 	browser.cookies = [];
 	browser.restored = [];
 	browser.connectedTo = [];
+	browser.broughtToFront = 0;
+	delete mockEnv.APP_URL;
 });
 
 describe('opening a page', () => {
@@ -261,7 +277,10 @@ describe('reading the page again', () => {
 	});
 
 	test('with no browser open, says to open one, and starts none', async () => {
-		expect((await runBrowserRead(run('task-1'))).unwrapErr()).toMatchObject({kind: 'conflict', message: 'No browser is open on shop.example.com: open a page with browser_open first.'});
+		expect((await runBrowserRead(run('task-1'))).unwrapErr()).toMatchObject({
+			kind: 'conflict',
+			message: expect.stringContaining('No browser is open on shop.example.com: open a page with browser_open first.'),
+		});
 		expect(backend.running()).toEqual([]);
 	});
 
@@ -295,7 +314,10 @@ describe('acting on the page', () => {
 	});
 
 	test('with no browser open, says to open one, and starts none', async () => {
-		expect((await runBrowserClick(run('task-1', {ref: 12}))).unwrapErr()).toMatchObject({kind: 'conflict', message: 'No browser is open on shop.example.com: open a page with browser_open first.'});
+		expect((await runBrowserClick(run('task-1', {ref: 12}))).unwrapErr()).toMatchObject({
+			kind: 'conflict',
+			message: expect.stringContaining('No browser is open on shop.example.com: open a page with browser_open first.'),
+		});
 		expect(backend.running()).toEqual([]);
 		expect(act).not.toHaveBeenCalled();
 	});
@@ -312,6 +334,81 @@ describe('acting on the page', () => {
 		await runBrowserOpen(run('task-1'));
 		expect((await runBrowserClick(run('task-2', {ref: 12}))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('“Find the last order”')});
 		expect(act).not.toHaveBeenCalled();
+	});
+});
+
+describe('handing the browser to the person', () => {
+	const REASON = 'The cart holds 2 items, $34.10 in all: place the order.';
+
+	test('makes the task’s browser the person’s, with why, the task still holding it, its page at the front, and answers with the link to send them', async () => {
+		mockEnv.APP_URL = 'https://app.example.com';
+		await runBrowserOpen(run('task-1'));
+		const answer = (await runBrowserHandOver(run('task-1', {reason: `  ${REASON} `}))).unwrap();
+
+		expect(answer).toContain('The browser on shop.example.com is the person’s now, open on the page it was at.');
+		expect(answer).toContain('Send them this link: https://app.example.com/acme/connections/site-1, where they see what you asked');
+		expect(answer).toContain('Once they say they are done, read the page with browser_read');
+		expect(sessions.get('site-1')).toMatchObject({controller: 'person', reason: REASON, heldByTaskId: 'task-1'});
+		expect(browser.broughtToFront).toBe(1);
+		expect(backend.running()).toEqual(['browser-1']);
+	});
+
+	test('without an address of the server’s own, tells the agent where in the app the person finds it', async () => {
+		await runBrowserOpen(run('task-1'));
+		const answer = (await runBrowserHandOver(run('task-1', {reason: REASON}))).unwrap();
+		expect(answer).toContain('Tell them to open shop.example.com among their connections in Personal Agent Proxy, where they see what you asked');
+		expect(answer).not.toContain('http');
+	});
+
+	test('a sub-task hands over the browser the task above it holds, which keeps holding it', async () => {
+		await runBrowserOpen(run('task-1'));
+		expect((await runBrowserHandOver(run('sub-1', {reason: REASON}))).isOk()).toBe(true);
+		expect(sessions.get('site-1')).toMatchObject({controller: 'person', heldByTaskId: 'task-1'});
+	});
+
+	test('with no browser open, says to open one, and hands nothing over', async () => {
+		expect((await runBrowserHandOver(run('task-1', {reason: REASON}))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('No browser is open on shop.example.com')});
+		expect(sessions.size).toBe(0);
+	});
+
+	test('refuses a hand-over without a reason, or of another task’s browser', async () => {
+		await runBrowserOpen(run('task-1'));
+		expect((await runBrowserHandOver(run('task-1', {reason: ' '}))).unwrapErr()).toMatchObject({kind: 'validation_error', message: expect.stringContaining('browser_hand_over takes reason')});
+		expect((await runBrowserHandOver(run('task-2', {reason: REASON}))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('“Find the last order”')});
+		expect(sessions.get('site-1')!.controller).toBe('agent');
+	});
+
+	test('while the person has it, refuses every tool, for any task, saying who handed it over, when and why, and to wait', async () => {
+		await runBrowserOpen(run('task-1'));
+		await runBrowserHandOver(run('task-1', {reason: REASON}));
+		sessions.set('site-1', {...sessions.get('site-1')!, lastUsedAt: new Date(Date.now() - 3 * 60_000 - 5_000)});
+		const refusal = {
+			kind: 'conflict',
+			message: `The person has the browser on shop.example.com: it was handed to them by the task “Find the last order” 3 minutes ago, asking: “${REASON}” Nothing can be done in it until they give it back. Wait for them to say they are done, then read the page with browser_read and go on from it as they left it.`,
+		};
+
+		expect((await runBrowserRead(run('task-1'))).unwrapErr()).toMatchObject(refusal);
+		expect((await runBrowserOpen(run('task-1', {url: '/cart'}))).unwrapErr()).toMatchObject(refusal);
+		expect((await runBrowserClick(run('task-1', {ref: 12}))).unwrapErr()).toMatchObject(refusal);
+		expect((await runBrowserClose(run('task-1'))).unwrapErr()).toMatchObject(refusal);
+		expect((await runBrowserHandOver(run('task-1', {reason: REASON}))).unwrapErr()).toMatchObject(refusal);
+		expect((await runBrowserRead(run('task-2'))).unwrapErr()).toMatchObject(refusal);
+		expect(goTo).toHaveBeenCalledTimes(1);
+		expect(act).not.toHaveBeenCalled();
+		expect(updateConnectionCredential).not.toHaveBeenCalled();
+		expect(backend.running()).toEqual(['browser-1']);
+	});
+
+	test('the sweeper leaves a handed-over browser for half an hour, then saves its sign-in and closes it', async () => {
+		await runBrowserOpen(run('task-1'));
+		await runBrowserHandOver(run('task-1', {reason: REASON}));
+		await sweepIdleBrowsers(new Date(Date.now() + 29 * 60_000));
+		expect(backend.running()).toEqual(['browser-1']);
+
+		await sweepIdleBrowsers(new Date(Date.now() + 31 * 60_000));
+		expect(updateConnectionCredential).toHaveBeenCalledTimes(1);
+		expect(backend.running()).toEqual([]);
+		expect(sessions.size).toBe(0);
 	});
 });
 

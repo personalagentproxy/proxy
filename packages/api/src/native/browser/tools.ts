@@ -3,19 +3,21 @@ import {z} from 'zod';
 
 import {ApiErr, type ApiError, Do, parseSchema} from '@proxy/utils';
 
+import {connectionPage} from '../../connections/connection-page';
 import type {StoredConnectionRow} from '../../connections/managed';
 import type {NativeToolRefusal, NativeToolRunner} from '../tool';
 import {act, type Step} from './act';
 import {withBrowserContext} from './cdp';
 import {addressOnSite, goTo, readPage} from './page';
-import {closeForTask, openedForTask, openForTask, type AgentBrowser} from './sessions';
+import {closeForTask, handOver, openedForTask, openForTask, type AgentBrowser} from './sessions';
 
 /**
  * A website's tools, each run for the caller's task on the connection's browser, which the task
  * holds while it uses it (sessions.ts): `browser_open` starts it, with the sign-in restored, or goes
  * on in it, to a page of the site; `browser_read` reads the page it is at again, or the next part
  * of a long one; `browser_close` saves the sign-in and closes it. `browser_click`, `browser_type`
- * and `browser_select` act on the page it is at, by an element's ref (act.ts), short of paying.
+ * and `browser_select` act on the page it is at, by an element's ref (act.ts), short of paying;
+ * `browser_hand_over` gives it to the person for a step of theirs, until they give it back.
  * Each answers with text, the page as an outline (page.ts), and reaches the browser anew, so either
  * api instance serves it.
  */
@@ -27,6 +29,7 @@ const refSchema = z.coerce.number().int().positive();
 const clickSchema = z.object({ref: refSchema});
 const typeSchema = z.object({ref: refSchema, text: z.string(), submit: z.boolean().optional()});
 const selectSchema = z.object({ref: refSchema, option: z.string()});
+const handOverSchema = z.object({reason: z.string().trim().min(1, 'say what is ready and what the person is asked to do').max(1000)});
 
 // The params as the tool's schema has them, or what is wrong with them.
 function readParams<T>(tool: string, takes: string, schema: z.ZodType<T>, params: Record<string, unknown>): Result<T, ApiError> {
@@ -56,7 +59,13 @@ function requireOpened(connection: StoredConnectionRow, taskId: string): Promise
 	return Do(async ($) => {
 		const opened = $(await openedForTask(connection, taskId));
 		if (opened === null) {
-			return $(Err(ApiErr.conflict(`No browser is open on ${connection.account}: open a page with browser_open first.`)));
+			return $(
+				Err(
+					ApiErr.conflict(
+						`No browser is open on ${connection.account}: open a page with browser_open first. A browser left unused for 5 minutes is closed, and one handed to the person may have been closed by them; its sign-in is kept either way.`,
+					),
+				),
+			);
 		}
 		return opened;
 	});
@@ -99,6 +108,18 @@ export const runBrowserSelect: NativeToolRunner = ({caller, connection, params})
 	Do(async ($) => {
 		const {ref, option} = $(readParams('browser_select', 'ref and option', selectSchema, params));
 		return $(await actOnPage(connection, caller.taskId, {kind: 'select', ref, option}));
+	});
+
+/** `browser_hand_over {reason}`: the task's browser the person's, for a step of theirs, and the address of the page they take it on. */
+export const runBrowserHandOver: NativeToolRunner = ({caller, connection, params}) =>
+	Do(async ($) => {
+		const {reason} = $(readParams('browser_hand_over', 'reason', handOverSchema, params));
+		const site = connection.account;
+		const opened = $(await requireOpened(connection, caller.taskId));
+		$(await handOver(connection, opened, reason));
+		const page = connectionPage(caller.agent.orgSlug, connection.id);
+		const where = page === null ? `Tell them to open ${site} among their connections in Personal Agent Proxy` : `Send them this link: ${page}`;
+		return `The browser on ${site} is the person’s now, open on the page it was at. ${where}, where they see what you asked and do it in the browser. Nothing can be done in it until they give it back, and one not given back in 30 minutes is closed, its sign-in kept. Once they say they are done, read the page with browser_read and go on from it as they left it.`;
 	});
 
 /** `browser_close {}`: the browser closed, its sign-in saved. */

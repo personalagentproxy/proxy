@@ -26,6 +26,7 @@ import {
 	TOOLS_COLLECTION_ID,
 } from '@proxy/integrations';
 
+import {connectionPage} from '../connections/connection-page';
 import {callCustomTool} from '../connections/custom/custom-mcp';
 import {listsOwnTools, refreshCustomTools, unlessToolGone, withFreshTools, withToolListed} from '../connections/custom/refresh-tools';
 import {apiIntegration} from '../connections/integrations';
@@ -38,7 +39,6 @@ import {parseRecordValues} from '../records/record-values';
 import {loadConnection} from '../records/target';
 import {log as serverLog} from '../observability/log';
 import {integrationOf} from '../utils/connection-actions';
-import {env} from '../utils/env';
 import {ensureSandboxConnection} from '../native/sandbox/connections';
 import type {NativeToolRefusal, NativeToolRun} from '../native/tool';
 import {requireOpenTask} from './tasks';
@@ -334,12 +334,6 @@ export function actionRefusal(
 	}
 	const required = integration.actions.find((action) => action.id === actionId)?.requires;
 	return unavailableError(integration, unavailable.includes(actionId) || required === undefined ? actionId : required);
-}
-
-// The connection's page in the web app, where whoever connected it signs in; none where the server
-// has no address of its own.
-function connectionPage(orgSlug: string, connectionId: string): string | null {
-	return env.APP_URL ? `${env.APP_URL}/${orgSlug}/connections/${connectionId}` : null;
 }
 
 function searchOf(params: Record<string, string> | null): string | null {

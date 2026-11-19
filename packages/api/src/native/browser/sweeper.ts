@@ -11,18 +11,19 @@ import {closeBrowserSession, saveAndClose} from './sessions';
 /**
  * Closes the browsers left unused, a few at a time every minute, so one walked away from stops
  * costing a browser: an agent's after 5 minutes, saving what it holds of the sign-in first, as the
- * agent closing it would; a person's sign-in after half an hour, saving nothing, since they never
- * said they were done. Each api instance sweeps; two closing one browser at once is harmless, the
- * second finding it gone.
+ * agent closing it would; a person's after half an hour, a sign-in saving nothing, since they never
+ * said they were done, and one an agent handed them saving its sign-in, as the agent's would be.
+ * Each api instance sweeps; two closing one browser at once is harmless, the second finding it gone.
  */
 
 const SWEEP_MS = 60_000;
 const AGENT_IDLE_MS = 5 * 60_000;
-const SIGN_IN_IDLE_MS = 30 * 60_000;
+const PERSON_IDLE_MS = 30 * 60_000;
 const BATCH = 20;
 
-// An agent's browser closed as the agent would close it; one whose connection is gone, just closed.
-function closeAgents(session: BrowserSessionRow): Promise<Result<void, ApiError>> {
+// A browser a task holds, the agent's or handed to the person, closed as the agent would close it;
+// one whose connection is gone, just closed.
+function closeHeld(session: BrowserSessionRow): Promise<Result<void, ApiError>> {
 	return Do(async ($) => {
 		const connection = $(await getConnectionWithCredentialById(session.connectionId));
 		if (connection === null) {
@@ -30,6 +31,14 @@ function closeAgents(session: BrowserSessionRow): Promise<Result<void, ApiError>
 		}
 		return $(await saveAndClose(session, connection));
 	});
+}
+
+// A person's browser: a sign-in closed saving nothing; one an agent handed them, as the agent would.
+function closePersons(session: BrowserSessionRow): Promise<Result<void, ApiError>> {
+	if (session.heldByTaskId === null) {
+		return closeBrowserSession(session);
+	}
+	return closeHeld(session);
 }
 
 async function sweep(controller: BrowserSessionRow['controller'], idleMs: number, close: (session: BrowserSessionRow) => Promise<Result<void, ApiError>>, now: Date): Promise<void> {
@@ -47,8 +56,8 @@ async function sweep(controller: BrowserSessionRow['controller'], idleMs: number
 }
 
 export async function sweepIdleBrowsers(now = new Date()): Promise<void> {
-	await sweep('agent', AGENT_IDLE_MS, closeAgents, now);
-	await sweep('person', SIGN_IN_IDLE_MS, closeBrowserSession, now);
+	await sweep('agent', AGENT_IDLE_MS, closeHeld, now);
+	await sweep('person', PERSON_IDLE_MS, closePersons, now);
 }
 
 /** Starts the sweeper, where the server has a browser backend. */

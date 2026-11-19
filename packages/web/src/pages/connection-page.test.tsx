@@ -805,7 +805,7 @@ describe('ConnectionPage', () => {
 		// Signed in to on its own tab, not disconnected and connected again.
 		expect(screen.queryByText(/Disconnect it and connect it again/)).toBeNull();
 		expect(tabs()).toEqual([
-			['Sign-in', 'page'],
+			['Browser', 'page'],
 			['Permissions', null],
 			['Sharing', null],
 			['Recent activity', null],
@@ -843,13 +843,84 @@ describe('ConnectionPage', () => {
 			null,
 			null,
 			{
-				session: {controller: 'person', liveViewUrl: 'https://view.example.com/b1'},
+				session: {
+					controller: 'person',
+					liveViewUrl: 'https://view.example.com/b1',
+					task: null,
+					reason: null,
+				},
 			},
 		);
 		const view = await screen.findByTitle('A browser open on shop.example.com');
 		expect(view.getAttribute('src')).toBe('https://view.example.com/b1');
 		expect(screen.getByRole('button', {name: 'Done'})).toBeDefined();
 		expect(screen.getByRole('button', {name: 'Cancel'})).toBeDefined();
+		expect(screen.queryByText(/handed you the browser/)).toBeNull();
+	});
+
+	test('a browser an agent handed over says which task and why, shows its live view, and offers giving it back or closing it', async () => {
+		renderConnectionPage(
+			'/acme/connections/conn-1',
+			{...website, signInNeeded: false},
+			[claude],
+			null,
+			null,
+			null,
+			null,
+			null,
+			null,
+			null,
+			{
+				session: {
+					controller: 'person',
+					liveViewUrl: 'https://view.example.com/b1',
+					task: 'Order the blue socks',
+					reason: 'The cart holds 2 items, $34.10 in all: place the order.',
+				},
+			},
+		);
+		expect(
+			await screen.findByText(/The task “Order the blue socks” handed you the browser:/),
+		).toBeDefined();
+		expect(
+			screen.getByText('The cart holds 2 items, $34.10 in all: place the order.'),
+		).toBeDefined();
+		expect(screen.getByTitle('A browser open on shop.example.com').getAttribute('src')).toBe(
+			'https://view.example.com/b1',
+		);
+		expect(screen.getByRole('button', {name: 'Give it back'})).toBeDefined();
+		expect(screen.getByRole('button', {name: 'Close it'})).toBeDefined();
+		expect(screen.queryByRole('button', {name: 'Done'})).toBeNull();
+		expect(tabs()[0]).toEqual(['Browser', 'page']);
+	});
+
+	test('a browser an agent has says which task has it, with no live view, and can be looked at again', async () => {
+		renderConnectionPage(
+			'/acme/connections/conn-1',
+			{...website, signInNeeded: false},
+			[claude],
+			null,
+			null,
+			null,
+			null,
+			null,
+			null,
+			null,
+			{
+				session: {
+					controller: 'agent',
+					liveViewUrl: 'https://view.example.com/b1',
+					task: 'Order the blue socks',
+					reason: null,
+				},
+			},
+		);
+		expect(
+			await screen.findByText(/The task “Order the blue socks” is using the browser now/),
+		).toBeDefined();
+		expect(screen.getByRole('button', {name: 'Refresh'})).toBeDefined();
+		expect(screen.queryByTitle('A browser open on shop.example.com')).toBeNull();
+		expect(screen.queryByRole('button', {name: /Sign in/})).toBeNull();
 	});
 
 	test('a live view that is no web address is never framed', async () => {
@@ -865,14 +936,19 @@ describe('ConnectionPage', () => {
 			null,
 			null,
 			{
-				session: {controller: 'person', liveViewUrl: 'javascript:alert(1)'},
+				session: {
+					controller: 'person',
+					liveViewUrl: 'javascript:alert(1)',
+					task: null,
+					reason: null,
+				},
 			},
 		);
 		expect(await screen.findByText('The browser’s view is not a web address.')).toBeDefined();
 		expect(screen.queryByTitle('A browser open on shop.example.com')).toBeNull();
 	});
 
-	test('a website another member shared has no sign-in tab: it is signed in to as them', async () => {
+	test('a website another member shared has no browser tab: it is signed in to as them', async () => {
 		renderConnectionPage(
 			'/acme/connections/conn-1',
 			{...website, ownerUserId: 'user-2', owner: 'Dana', sharedWithEveryone: true, shared: true},
@@ -887,7 +963,7 @@ describe('ConnectionPage', () => {
 			{session: null},
 		);
 		expect(await screen.findByRole('button', {name: 'Permissions'})).toBeDefined();
-		expect(tabs().map(([name]) => name)).not.toContain('Sign-in');
+		expect(tabs().map(([name]) => name)).not.toContain('Browser');
 		expect(screen.getByText(/until Dana, who connected it, signs in again/)).toBeDefined();
 	});
 });

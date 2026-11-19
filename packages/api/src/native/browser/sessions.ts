@@ -4,8 +4,18 @@ import {Err, Ok, Result} from 'ts-results-es';
 
 import {ApiErr, type ApiError, Do, hasExperiment, requirePresent, type Experiment} from '@proxy/utils';
 import type {BrowserBackend} from '@proxy/backends/browser/backend';
-import {createBrowserSession, deleteBrowserSession, getBrowserSession, holdBrowserSession, touchBrowserSession, type BrowserSessionRow} from '@proxy/db/browser-session';
+import {
+	createBrowserSession,
+	deleteBrowserSession,
+	getBrowserSession,
+	handBackBrowserSession,
+	handOverBrowserSession,
+	holdBrowserSession,
+	touchBrowserSession,
+	type BrowserSessionRow,
+} from '@proxy/db/browser-session';
 import {updateConnectionCredential} from '@proxy/db/connection';
+import {getHoldingTask} from '@proxy/db/task';
 import type {BrowserView} from '@proxy/contracts/connections';
 
 import {browserBackend} from '../../backends/backends';
@@ -13,6 +23,7 @@ import type {StoredConnectionRow} from '../../connections/managed';
 import {log, serializeError} from '../../observability/log';
 import {holdForTask} from '../lease';
 import {withBrowserContext} from './cdp';
+import {currentPage} from './page';
 import {decryptSnapshot, encryptSnapshot, restoreSnapshot, takeSnapshot, type Snapshot} from './snapshot';
 
 /**
@@ -22,8 +33,11 @@ import {decryptSnapshot, encryptSnapshot, restoreSnapshot, takeSnapshot, type Sn
  * the person is done, what the browser holds of the site is saved as the connection's credential
  * and the browser closed. An agent's is one task's at a time (../lease.ts), opened with the sign-in
  * restored, and closed by the agent or once left unused, saving what it holds of the sign-in first,
- * since the site may have renewed it. Every step reaches the browser anew (`reach`), so either api
- * instance serves it.
+ * since the site may have renewed it. An agent that reaches a step only the person can do, paying,
+ * a sign-in or a code the site asks for, hands its browser to them with why: it is the person's,
+ * shown on the connection's page, while the task keeps holding it, until they give it back, saving
+ * the sign-in, for the agent to go on from the page as they left it. Every step reaches the browser
+ * anew (`reach`), so either api instance serves it.
  */
 
 const NOT_SET_UP = 'Websites are not set up on this server: there is no browser backend.';
@@ -72,8 +86,24 @@ export function closeBrowserSession(session: BrowserSessionRow): Promise<Result<
 	});
 }
 
-// What the person is shown of an open session: who drives it, and its live view; none where its
-// browser is gone, as when its service closed it, whose row then goes too.
+/** Whether the session is an agent's the person has been handed: theirs to drive, its task still holding it. */
+export function isHandedOver(session: BrowserSessionRow): boolean {
+	return session.controller === 'person' && session.heldByTaskId !== null;
+}
+
+// The title of the task holding the session, none for a sign-in or a task since deleted.
+function holdingTitle(session: BrowserSessionRow): Promise<Result<string | null, ApiError>> {
+	return Do(async ($) => {
+		if (session.heldByTaskId === null) {
+			return null;
+		}
+		const task = $(await getHoldingTask(session.orgId, session.heldByTaskId));
+		return task?.title ?? null;
+	});
+}
+
+// What the person is shown of an open session: who drives it, for which task and why, and its live
+// view; none where its browser is gone, as when its service closed it, whose row then goes too.
 function viewOf(session: BrowserSessionRow): Promise<Result<BrowserView, ApiError>> {
 	return Do(async ($) => {
 		const backend = $(await requireBackendOf(session));
@@ -82,7 +112,8 @@ function viewOf(session: BrowserSessionRow): Promise<Result<BrowserView, ApiErro
 			$(await deleteBrowserSession(session.id));
 			return {session: null};
 		}
-		return {session: {controller: session.controller, liveViewUrl: $(reached).liveViewUrl}};
+		const {liveViewUrl} = $(reached);
+		return {session: {controller: session.controller, liveViewUrl, task: $(await holdingTitle(session)), reason: session.reason}};
 	});
 }
 
@@ -128,14 +159,14 @@ function openSession(backend: BrowserBackend, ref: string, connection: StoredCon
 	return Do(async ($) => {
 		const {cdpUrl, liveViewUrl} = $(await backend.reach(ref));
 		$(await openSite(cdpUrl, connection.account, keptSignIn(connection)));
-		return {session: {controller: 'person' as const, liveViewUrl}};
+		return {session: {controller: 'person' as const, liveViewUrl, task: null, reason: null}};
 	});
 }
 
 /**
  * The person signing in to the website: a new browser, open on the site with what was kept of
- * its sign-in, driven by them through its live view; the one open already where it is theirs and
- * still running. Conflict while an agent drives it.
+ * its sign-in, driven by them through its live view; the one open already where it is theirs, as
+ * one an agent handed them is, and still running. Conflict while an agent drives it.
  */
 export function startSignIn(connection: StoredConnectionRow): Promise<Result<BrowserView, ApiError>> {
 	return Do(async ($) => {
@@ -175,41 +206,70 @@ async function closeQuietly(session: BrowserSessionRow): Promise<void> {
 	}
 }
 
-// The session the person is signing in with; none open, or an agent's, is no sign-in.
-function requireSignIn(connectionId: string): Promise<Result<BrowserSessionRow, ApiError>> {
+// The session the person drives, signing in or handed it; none open, or an agent's, is not theirs.
+function requirePersons(connectionId: string): Promise<Result<BrowserSessionRow, ApiError>> {
 	return Do(async ($) => {
 		const session = $(await getBrowserSession(connectionId));
-		if (session === null || session.controller !== 'person') {
-			return $(Err(ApiErr.conflict('No sign-in is under way: start one with Sign in.')));
+		if (session === null) {
+			return $(Err(ApiErr.conflict('No browser is open any more: it was closed meanwhile.')));
+		}
+		if (session.controller !== 'person') {
+			return $(Err(ApiErr.conflict('An agent has the browser just now, so there is nothing of yours to finish.')));
 		}
 		return session;
 	});
 }
 
 /**
- * The person is done signing in: what the browser holds is saved as the connection's credential,
- * encrypted, and the browser closed. The credential saved, answered with.
+ * The person is done with the browser: what it holds of the sign-in is saved as the connection's
+ * credential, encrypted, since they may just have signed in, or again; then a sign-in's browser is
+ * closed, and one an agent handed them is the agent's again, open on the page as they left it. The
+ * credential saved, answered with.
  */
-export function finishSignIn(connection: StoredConnectionRow): Promise<Result<string, ApiError>> {
+export function finishPersonsTurn(connection: StoredConnectionRow): Promise<Result<string, ApiError>> {
 	return Do(async ($) => {
-		const session = $(await requireSignIn(connection.id));
+		const session = $(await requirePersons(connection.id));
 		const backend = $(await requireBackendOf(session));
 		const reached = await backend.reach(session.backendRef);
 		if (reached.isErr() && reached.error.kind === 'not_found') {
 			$(await deleteBrowserSession(session.id));
-			return $(Err(ApiErr.conflict('The browser closed before the sign-in was saved. Sign in again.')));
+			const lost = isHandedOver(session) ? 'The browser closed before you were done; the agent opens another when it goes on.' : 'The browser closed before the sign-in was saved. Sign in again.';
+			return $(Err(ApiErr.conflict(lost)));
 		}
 		const kept = keptSignIn(connection);
 		const snapshot = $(await withBrowserContext($(reached).cdpUrl, (context) => takeSnapshot(context, kept)));
 		const credential = $(encryptSnapshot(snapshot));
 		$(await updateConnectionCredential({connectionId: connection.id, credential}));
+		if (isHandedOver(session)) {
+			// Closed meanwhile, as by the sweeper, it is given back to no one: the agent opens another.
+			$(await handBackBrowserSession(session.id));
+			return credential;
+		}
 		// Saved: a browser that won't close now is closed by the sweeper later.
 		await closeQuietly(session);
 		return credential;
 	});
 }
 
-/** The connection's browser closed, saving nothing, where one is open: the person stopping signing in, or the connection deleted. */
+/**
+ * The person closing the connection's browser, where one is open: a sign-in saving nothing, since
+ * they never said they were done; one a task holds, handed to them or the agent's, saving its
+ * sign-in first, as the agent's own close does, it having been signed in all along.
+ */
+export function closeForPerson(connection: StoredConnectionRow): Promise<Result<void, ApiError>> {
+	return Do(async ($) => {
+		const session = $(await getBrowserSession(connection.id));
+		if (session === null) {
+			return;
+		}
+		if (session.heldByTaskId === null) {
+			return $(await closeBrowserSession(session));
+		}
+		$(await saveAndClose(session, connection));
+	});
+}
+
+/** The connection's browser closed, saving nothing, where one is open: the connection deleted. */
 export function closeBrowser(connectionId: string): Promise<Result<void, ApiError>> {
 	return Do(async ($) => {
 		const session = $(await getBrowserSession(connectionId));
@@ -240,8 +300,8 @@ export function saveAndClose(session: BrowserSessionRow, connection: StoredConne
 }
 
 /**
- * Closes the connection's browser before it moves to another organization, an agent's saving its
- * sign-in first; one that won't close is left to close on its own, its row moving with the
+ * Closes the connection's browser before it moves to another organization, one a task holds saving
+ * its sign-in first; one that won't close is left to close on its own, its row moving with the
  * connection, so the move goes ahead.
  */
 export async function closeBeforeMove(connection: StoredConnectionRow): Promise<void> {
@@ -250,7 +310,7 @@ export async function closeBeforeMove(connection: StoredConnectionRow): Promise<
 		return;
 	}
 	const open = session.value;
-	const closed = open.controller === 'agent' ? await saveAndClose(open, connection) : await closeBrowserSession(open);
+	const closed = open.heldByTaskId === null ? await closeBrowserSession(open) : await saveAndClose(open, connection);
 	if (closed.isErr()) {
 		log.warn('A browser could not be closed before its connection moved', {sessionId: open.id, ...serializeError(closed.error)});
 	}
@@ -259,16 +319,41 @@ export async function closeBeforeMove(connection: StoredConnectionRow): Promise<
 /** The browser a tool call works on, held by the call's task, and where it is reached. */
 export type AgentBrowser = {session: BrowserSessionRow; cdpUrl: string};
 
-// The refusal of an agent's tools while the person has the browser.
-function personHasIt(site: string): ApiError {
-	return ApiErr.conflict(`The person is signing in to ${site} in its browser just now, so it can’t be used. Try again in a few minutes.`);
+// How long ago `since` was, in words.
+function ago(since: Date, now: Date): string {
+	const minutes = Math.floor((now.getTime() - since.getTime()) / 60_000);
+	if (minutes < 1) {
+		return 'just now';
+	}
+	if (minutes === 1) {
+		return 'a minute ago';
+	}
+	return `${minutes} minutes ago`;
+}
+
+// The refusal of an agent's tools while the person has the browser: signing in, or handed it by a
+// task, which is named, with when and why, so the agent waits for them.
+function personHasIt(session: BrowserSessionRow, site: string, now = new Date()): Promise<Result<ApiError, ApiError>> {
+	return Do(async ($) => {
+		if (!isHandedOver(session)) {
+			return ApiErr.conflict(`The person is signing in to ${site} in its browser just now, so it can’t be used. Try again in a few minutes.`);
+		}
+		const title = $(await holdingTitle(session));
+		const by = title === null ? '' : ` by the task “${title}”`;
+		const reason = session.reason ?? '';
+		// The reason is the agent's own words: a sentence of its own, ended where it isn't.
+		const ended = /[.!?]$/.test(reason) ? reason : `${reason}.`;
+		return ApiErr.conflict(
+			`The person has the browser on ${site}: it was handed to them${by} ${ago(session.lastUsedAt, now)}, asking: “${ended}” Nothing can be done in it until they give it back. Wait for them to say they are done, then read the page with browser_read and go on from it as they left it.`,
+		);
+	});
 }
 
 // Takes the session for the task, or refuses it, naming the task that has it.
 function holdSession(session: BrowserSessionRow, site: string, taskId: string): Promise<Result<void, ApiError>> {
 	return Do(async ($) => {
 		if (session.controller === 'person') {
-			return $(Err(personHasIt(site)));
+			return $(Err($(await personHasIt(session, site))));
 		}
 		const holding = $(await holdForTask(session, taskId, (task, takingOver) => holdBrowserSession(session.id, task, takingOver)));
 		if (holding.kind === 'inUse') {
@@ -367,6 +452,22 @@ export function openedForTask(connection: StoredConnectionRow, taskId: string): 
 			return null;
 		}
 		return $(await useSession(open, connection.account, taskId));
+	});
+}
+
+/**
+ * Hands the task's browser to the person, with why, on the page it is at, brought to the front so
+ * the live view shows it; the task keeps holding it, so no other takes it while it is theirs.
+ */
+export function handOver(connection: StoredConnectionRow, opened: AgentBrowser, reason: string): Promise<Result<void, ApiError>> {
+	return Do(async ($) => {
+		$(await withBrowserContext(opened.cdpUrl, async (context) => (await currentPage(context)).bringToFront()));
+		// Read again for the task holding it now, which taking it may just have made the caller's.
+		const now = $(await getBrowserSession(connection.id));
+		const handed = now !== null && now.id === opened.session.id && now.heldByTaskId !== null && $(await handOverBrowserSession(now.id, now.heldByTaskId, reason));
+		if (!handed) {
+			return $(Err(ApiErr.conflict(`The browser on ${connection.account} was closed or taken meanwhile, so nothing was handed over. Open the page again with browser_open.`)));
+		}
 	});
 }
 

@@ -156,8 +156,8 @@ describe('what a press at a node would press', () => {
 	});
 });
 
-test('a refusal says nothing was pressed by the agent, that paying is the person’s, and to tell them what is ready', () => {
+test('a refusal says paying is the person’s, and to hand them the browser, saying what is ready', () => {
 	expect(payingRefusal('shop.example.com', ' Place  order ')).toBe(
-		'“Place order” would pay, place an order or send money, which only the person does, themselves, on shop.example.com. Stop here and tell them what is ready for them to finish, such as what is in the cart and its total.',
+		'“Place order” would pay, place an order or send money, which only the person does, themselves, on shop.example.com. Stop here and hand them the browser with browser_hand_over, its reason saying what is ready for them to finish, such as what is in the cart and its total.',
 	);
 });
