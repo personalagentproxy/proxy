@@ -35,6 +35,8 @@ type FakeElement = {
 
 let elements = new Map<number, FakeElement>();
 let at = 'https://shop.example.com/cart';
+// The page's headings, as the accessibility tree has them.
+let headings: string[] = [];
 // What a press starts: nothing, a page in the tab, or a new tab.
 let starts: 'none' | 'navigation' | 'tab' = 'none';
 const sent: Array<[string, Record<string, unknown>]> = [];
@@ -126,6 +128,12 @@ function answer(method: string, params: Record<string, unknown>): Record<string,
 	if (method === 'Accessibility.getPartialAXTree') {
 		return {nodes: chainOf(params.objectId === undefined ? Number(params.backendNodeId) : refOf(params.objectId))};
 	}
+	if (method === 'DOM.getDocument') {
+		return {root: {nodeId: 1}};
+	}
+	if (method === 'Accessibility.queryAXTree') {
+		return {nodes: headings.map((name, index) => ({nodeId: `h-${index}`, ignored: false, role: {type: 'role', value: 'heading'}, name: {type: 'computedString', value: name}}))};
+	}
 	return {};
 }
 
@@ -177,6 +185,7 @@ function message(result: Result<string, ApiError | {kind: 'refused'; message: st
 beforeEach(() => {
 	mock.clearAllMocks();
 	at = 'https://shop.example.com/cart';
+	headings = [];
 	starts = 'none';
 	sent.length = 0;
 	waited.length = 0;
@@ -303,6 +312,43 @@ describe('the stop before paying', () => {
 
 		expect((await act(context, SITE, {kind: 'click', ref: 10})).unwrapErr()).toMatchObject({kind: 'refused', message: expect.stringContaining('“Pay $45.00” would pay')});
 		expect(input()).toEqual([]);
+	});
+
+	test('refuses a bare Confirm on a page about paying, by its address or its headings, and lets it be pressed elsewhere', async () => {
+		// A page whose own name and form say nothing of paying.
+		elements.set(1, {role: 'RootWebArea', name: 'Shop'});
+		elements.set(30, {role: 'button', name: 'Confirm', parent: 1});
+		elements.set(31, {role: 'button', name: 'Check payment', parent: 1});
+
+		at = 'https://shop.example.com/checkout';
+		headings = ['Payment'];
+		expect((await act(context, SITE, {kind: 'click', ref: 31})).isOk()).toBe(true);
+		const refused = await act(context, SITE, {kind: 'click', ref: 30});
+		expect(refused.unwrapErr()).toMatchObject({kind: 'refused', message: expect.stringContaining('Nothing was pressed: “Confirm”, on a page about paying, may pay')});
+
+		at = 'https://shop.example.com/step/4';
+		expect((await act(context, SITE, {kind: 'click', ref: 30})).unwrapErr()).toMatchObject({kind: 'refused'});
+
+		headings = ['Change your email'];
+		expect((await act(context, SITE, {kind: 'click', ref: 30})).isOk()).toBe(true);
+		expect(input()).toHaveLength(6);
+	});
+
+	test('refuses Enter in a field on a page about paying whose form a bare Confirm submits', async () => {
+		elements.set(1, {role: 'RootWebArea', name: 'Shop'});
+		elements.set(2, {role: 'form', name: 'Your details', parent: 1});
+		elements.set(40, {role: 'textbox', name: 'Card holder', parent: 2, field: true, submitButtons: [41]});
+		elements.set(41, {role: 'button', name: 'Confirm', parent: 2});
+
+		at = 'https://shop.example.com/checkout';
+		expect((await act(context, SITE, {kind: 'type', ref: 40, text: 'Dana', submit: true})).unwrapErr()).toMatchObject({
+			kind: 'refused',
+			message: expect.stringContaining('“Confirm”, on a page about paying'),
+		});
+		expect(input()).toEqual([]);
+
+		at = 'https://shop.example.com/account';
+		expect((await act(context, SITE, {kind: 'type', ref: 40, text: 'Dana', submit: true})).isOk()).toBe(true);
 	});
 
 	test('lets what leads on to paying be clicked', async () => {

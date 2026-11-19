@@ -7,7 +7,7 @@ import {ApiErr, type ApiError, Do, requirePresent} from '@proxy/utils';
 import type {NativeToolRefusal} from '../tool';
 import type {AxNode} from './outline';
 import {currentPage, isSitePage, NAVIGATION_MS, offSite, readPage, SETTLE_MS} from './page';
-import {isPayingName, payingPress, payingRefusal} from './paying';
+import {payingName, payingPress, payingRefusal, type PressPlace} from './paying';
 
 /**
  * An agent acting on the page it read: a click, typing into a field, a choice in a list, each on an
@@ -16,8 +16,9 @@ import {isPayingName, payingPress, payingRefusal} from './paying';
  * scrolled into view and clicked in its middle with the mouse, a field focused, emptied and typed
  * into, a list's option chosen with the events a choice fires; nothing is added to the site's page.
  * A press that would pay is refused before anything is done (paying.ts): what a click would land on
- * is found where it would land, and it and everything it is in are checked by their names, so a
- * click on what holds a pay button is refused too; an Enter, by the buttons of the field's form.
+ * is found where it would land, and it and everything it is in are checked by their names, and
+ * the page by its address and headings, so a click on what holds a pay button is refused too, and
+ * a bare Confirm on a checkout; an Enter, by the buttons of the field's form.
  * Off the site nothing is done. The answer is the page after, as reading answers it, once a page
  * the step opened, in the tab or a new one, has its document.
  */
@@ -237,6 +238,22 @@ function namesAround(cdp: CDPSession, backendNodeId: number): Promise<Result<AxN
 	});
 }
 
+// The names of the page's headings, which say what the page is for (Payment, Review your order),
+// for telling a page about paying; none where the browser can't say, the address still telling.
+async function headingsOf(cdp: CDPSession): Promise<string[]> {
+	const headings = await Result.wrapAsync(async () => {
+		const {root} = await cdp.send('DOM.getDocument', {depth: 0});
+		const {nodes} = await cdp.send('Accessibility.queryAXTree', {nodeId: root.nodeId, role: 'heading'});
+		return nodes.map((node) => String(node.name?.value ?? ''));
+	});
+	return headings.unwrapOr([]);
+}
+
+// Where a press on the page is, for telling whether the page is about paying: its address and headings.
+async function placeOf(cdp: CDPSession, page: Page): Promise<PressPlace> {
+	return {url: page.url(), names: await headingsOf(cdp)};
+}
+
 // What is over the element where it would be clicked, as the outline would write it: its role and
 // name, of it or of the nearest thing it is in that has one.
 function coveredBy(nodes: AxNode[], backendNodeId: number): string {
@@ -350,7 +367,7 @@ function click(cdp: CDPSession, context: BrowserContext, page: Page, site: strin
 		const at = $(await middleOf(cdp, ref));
 		const landed = $(await landedOn(cdp, at));
 		const nodes = $(await namesAround(cdp, landed.backendNodeId));
-		const paying = payingPress(nodes, landed.backendNodeId);
+		const paying = payingPress(nodes, landed.backendNodeId, await placeOf(cdp, page));
 		if (paying !== null) {
 			return $(Err({kind: 'refused' as const, message: `Nothing was pressed: ${payingRefusal(site, paying)}`}));
 		}
@@ -391,6 +408,15 @@ function submitNames(cdp: CDPSession, objectId: string): Promise<Result<string[]
 	});
 }
 
+// Where an Enter in the field is: the page's address and headings, and the names of what the field is in.
+function fieldPlace(cdp: CDPSession, page: Page, ref: number): Promise<Result<PressPlace, ApiError>> {
+	return Do(async ($) => {
+		const around = $(await namesAround(cdp, ref));
+		const {url, names} = await placeOf(cdp, page);
+		return {url, names: [...names, ...around.map((node) => String(node.name?.value ?? ''))]};
+	});
+}
+
 // Types into the field, replacing what it holds, and presses Enter after with `submit`, unless an
 // Enter there may press a button of its form that pays.
 function type(cdp: CDPSession, context: BrowserContext, page: Page, site: string, step: {ref: number; text: string; submit: boolean}): Promise<Result<void, ApiError | NativeToolRefusal>> {
@@ -406,8 +432,8 @@ function type(cdp: CDPSession, context: BrowserContext, page: Page, site: string
 		if (described.readOnly) {
 			return $(Err(ApiErr.validationError(`[ref=${ref}] is read-only: the page doesn’t let it be typed into.`)));
 		}
-		const paying = submit ? $(await submitNames(cdp, objectId)).find(isPayingName) : undefined;
-		if (paying !== undefined) {
+		const paying = submit ? payingName($(await submitNames(cdp, objectId)), $(await fieldPlace(cdp, page, ref))) : null;
+		if (paying !== null) {
 			return $(
 				Err({
 					kind: 'refused' as const,
