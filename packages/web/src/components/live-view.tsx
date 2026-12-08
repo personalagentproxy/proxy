@@ -121,7 +121,7 @@ function typedBy(event: KeyboardEvent): string | undefined {
 	return undefined;
 }
 
-// A website's browser as the api streams it (`@proxy/contracts/live-view`): its pictures drawn
+// A browser profile's browser as the api streams it (`@proxy/contracts/live-view`): its pictures drawn
 // on a canvas at the browser's own size, scaled to the page's width, with what the person does on
 // it, pointer, wheel and keys, sent back at the browser's pixels, and pasting and composed text
 // put in whole. Keys go to a hidden text area that the view focuses when clicked, so typing reaches
@@ -449,6 +449,7 @@ export function LiveView({org, connectionId, title, onEnded}: Props) {
 					<form className="min-w-0 flex-1" onSubmit={go}>
 						<Input
 							aria-label="Address"
+							placeholder="Type an address, such as example.com"
 							className="h-8"
 							value={address}
 							disabled={!open}

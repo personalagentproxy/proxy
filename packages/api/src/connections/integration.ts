@@ -3,7 +3,7 @@ import type {z} from 'zod';
 
 import type {ApiError} from '@proxy/utils';
 import type {IntegrationId} from '@proxy/integrations';
-import type {BrowserView, Connection, plaidLinkTokenSchema} from '@proxy/contracts/connections';
+import type {Connection, plaidLinkTokenSchema} from '@proxy/contracts/connections';
 
 import type {Drive, DriveAt} from '../native/files/drive';
 import type {NativeToolAction, NativeToolAllowance, NativeToolRunner} from '../native/tool';
@@ -39,27 +39,13 @@ export type StoredConnection = {id: string; integrationId: string; credential: s
  *   `/api/orgs/:org/connections/<id>`, with Link's token from `…/<id>/link-token`.
  * - `server`: a custom MCP server by its address, at `/api/orgs/:org/connections/<id>`, which
  *   connects it or begins its sign-in, coming back to `/api/connections/<id>/callback`.
- * - `website`: a website by its address, at `/api/orgs/:org/connections/<id>`, signed in to
- *   afterwards in a browser on the connection's page, at `…/connections/:connectionId/browser`:
- *   `/sign-in` opens it, a GET says what is open, `/done` saves the sign-in, a DELETE closes it.
  * `name` is the provider's in the routes' names, as the logs show them: "Start Google sign-in route".
  */
 export type ConnectRoutes =
 	| {kind: 'signIn'; name: string; routes: () => {handleStart: AuthenticatedHandler; handleCallback: AuthenticatedHandler; handleKey?: AuthenticatedResultHandler<Connection>}}
 	| {kind: 'form'; name: string; routes: () => {handleConnect: AuthenticatedResultHandler<Connection>; handleTest: AuthenticatedResultHandler<void>}}
 	| {kind: 'bank'; name: string; routes: () => {handleConnect: AuthenticatedResultHandler<Connection>; handleLinkToken: AuthenticatedResultHandler<z.infer<typeof plaidLinkTokenSchema>>}}
-	| {kind: 'server'; name: string; routes: () => {handleConnect: AuthenticatedHandler; handleCallback: AuthenticatedHandler}}
-	| {
-			kind: 'website';
-			name: string;
-			routes: () => {
-				handleConnect: AuthenticatedResultHandler<Connection>;
-				handleStartSignIn: AuthenticatedResultHandler<BrowserView>;
-				handleGetBrowser: AuthenticatedResultHandler<BrowserView>;
-				handleFinishSignIn: AuthenticatedResultHandler<Connection>;
-				handleCloseBrowser: AuthenticatedResultHandler<void>;
-			};
-	  };
+	| {kind: 'server'; name: string; routes: () => {handleConnect: AuthenticatedHandler; handleCallback: AuthenticatedHandler}};
 
 /**
  * What is undone at the provider before a connection is deleted (`disconnect.ts`): `going` are the
@@ -93,7 +79,7 @@ export type ApiIntegration = {
 	builtInMcp?: BuiltInMcp;
 	revoke?: Revoke;
 	// What is put away before a connection moves to another organization (`route.ts`), as a
-	// website's open browser is closed; whatever comes of it, the connection then moves.
+	// browser profile's open browser is closed; whatever comes of it, the connection then moves.
 	beforeMove?: (connection: StoredConnectionRow) => Promise<void>;
 	// The actions the connection's sign-in didn't cover, as Google's consent screen lets a person
 	// untick some (`unavailable.ts`); every other integration's sign-in covers all its actions.

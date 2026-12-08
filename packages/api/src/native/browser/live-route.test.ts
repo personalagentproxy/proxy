@@ -28,15 +28,18 @@ mock.module('../../utils/user-org', () => ({
 	requireViewerOf: async (_userId: string, slug: string) => (slug === 'acme' ? Ok(viewer) : Err(ApiErr.notFound('organization', slug))),
 }));
 
-// The person's own website is site-1; site-2 is another member's.
+// The person's own profile is profile-1; profile-2 is another member's.
 mock.module('./routes', () => ({
-	requireOwnWebsite: async (_viewer: typeof viewer, connectionId: string) => (connectionId === 'site-1' ? Ok({id: 'site-1'}) : Err(ApiErr.forbidden())),
+	NOT_OFFERED: 'Browser profiles are not offered here.',
+	requireOwnProfile: async (_viewer: typeof viewer, connectionId: string) => (connectionId === 'profile-1' ? Ok({id: 'profile-1'}) : Err(ApiErr.forbidden())),
 }));
 
-const session = {id: 'session-1', connectionId: 'site-1', controller: 'person'} as BrowserSessionRow;
+let offered = true;
+mock.module('./profiles', () => ({browserOffered: async () => offered}));
+
+const session = {id: 'session-1', connectionId: 'profile-1', controller: 'person'} as BrowserSessionRow;
 let reached: Result<{session: BrowserSessionRow; cdpUrl: string}, ApiError> = Ok({session, cdpUrl: 'wss://browsers.test/b1'});
 mock.module('./sessions', () => ({
-	browserOffered: async () => true,
 	reachPersons: async () => reached,
 	noLongerPersons: async () => Ok(null),
 }));
@@ -65,6 +68,7 @@ afterAll(() => {
 
 beforeEach(() => {
 	reached = Ok({session, cdpUrl: 'wss://browsers.test/b1'});
+	offered = true;
 	runLiveView.mockClear();
 });
 
@@ -88,13 +92,13 @@ function openView(path: string, headers: Record<string, string> = {origin: APP, 
 	});
 }
 
-const LIVE = '/api/orgs/acme/connections/site-1/browser/live';
+const LIVE = '/api/orgs/acme/connections/profile-1/browser/live';
 
 describe('the live view’s socket', () => {
-	test('shows the person’s own website’s browser, as it is reached', async () => {
+	test('shows the browser of the person’s own profile, as it is reached', async () => {
 		expect(await openView(LIVE)).toEqual({kind: 'message', message: JSON.stringify({type: 'page', url: 'https://shop.example.com/'})});
 		expect(runLiveView).toHaveBeenCalledTimes(1);
-		expect(runLiveView.mock.calls[0]?.[1]).toMatchObject({cdpUrl: 'wss://browsers.test/b1', describe: {connectionId: 'site-1', sessionId: 'session-1'}});
+		expect(runLiveView.mock.calls[0]?.[1]).toMatchObject({cdpUrl: 'wss://browsers.test/b1', describe: {connectionId: 'profile-1', sessionId: 'session-1'}});
 	});
 
 	test('says why where the browser isn’t the person’s to see', async () => {
@@ -108,14 +112,20 @@ describe('the live view’s socket', () => {
 		expect(await openView(LIVE, signedIn)).toEqual({kind: 'refused', status: 403});
 	});
 
-	test('is refused to someone not signed in, outside the organization, or not the website’s owner', async () => {
+	test('is refused to someone not signed in, outside the organization, or not the profile’s owner', async () => {
 		expect(await openView(LIVE, {origin: APP})).toEqual({kind: 'refused', status: 401});
-		expect(await openView('/api/orgs/other/connections/site-1/browser/live')).toEqual({kind: 'refused', status: 404});
-		expect(await openView('/api/orgs/acme/connections/site-2/browser/live')).toEqual({kind: 'refused', status: 403});
+		expect(await openView('/api/orgs/other/connections/profile-1/browser/live')).toEqual({kind: 'refused', status: 404});
+		expect(await openView('/api/orgs/acme/connections/profile-2/browser/live')).toEqual({kind: 'refused', status: 403});
+		expect(runLiveView).not.toHaveBeenCalled();
+	});
+
+	test('is refused where browser profiles are not offered', async () => {
+		offered = false;
+		expect(await openView(LIVE)).toEqual({kind: 'refused', status: 503});
 		expect(runLiveView).not.toHaveBeenCalled();
 	});
 
 	test('is the only socket: any other address is refused', async () => {
-		expect(await openView('/api/orgs/acme/connections/site-1/browser')).toEqual({kind: 'refused', status: 404});
+		expect(await openView('/api/orgs/acme/connections/profile-1/browser')).toEqual({kind: 'refused', status: 404});
 	});
 });

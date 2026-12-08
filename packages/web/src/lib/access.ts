@@ -5,6 +5,7 @@ import type {Member} from '@proxy/contracts/orgs';
 import type {DataRecord} from '@proxy/contracts/records';
 import {
 	API_REQUESTS_ID,
+	BROWSER_INTEGRATION_ID,
 	effectiveActions,
 	FILES_INTEGRATION_ID,
 	findCollection,
@@ -24,16 +25,18 @@ import {integrationOf, type Integration} from '@/lib/integrations';
 
 export {integrationOf};
 
-// What the person's built-in vault and drive are called: neither has a name of its own, and
-// "Vault" or "Files" alone would say nothing beside those members made, each called by its name.
+// What the person's built-in vault, drive and browser profile are called: none has a name of its
+// own, and "Vault", "Files" or "Browser" alone would say nothing beside those members made, each
+// called by its name.
 const OWN: Record<string, string> = {
 	[VAULT_INTEGRATION_ID]: 'My vault',
 	[FILES_INTEGRATION_ID]: 'My files',
+	[BROWSER_INTEGRATION_ID]: 'My browser',
 };
 
 /**
- * What a connection is called: the name the person gave it, their built-in vault "My vault" and
- * drive "My files", else its integration.
+ * What a connection is called: the name the person gave it, their built-in vault "My vault",
+ * drive "My files" and browser profile "My browser", else its integration.
  */
 export function connectionTitle(connection: Connection): string {
 	if (connection.name !== null) {

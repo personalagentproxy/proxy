@@ -5,7 +5,7 @@ import type {SandboxRow} from '@proxy/db/sandbox';
 import type {BrowserSessionRow} from '@proxy/db/browser-session';
 
 /**
- * One task at a time, by the same rule for a sandbox and a website's browser: the tasks are kept
+ * One task at a time, by the same rule for a sandbox and a browser profile's browser: the tasks are kept
  * here, each with its parent and when it was active and finished, and taking a row is a function
  * that says whether it was free to take.
  */

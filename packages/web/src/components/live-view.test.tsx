@@ -77,7 +77,7 @@ function renderView(onEnded = () => {}) {
 	return socket;
 }
 
-describe('a website’s live view', () => {
+describe('a browser profile’s live view', () => {
 	test('opens the connection’s socket, and shows the address of the page the browser is on', () => {
 		const socket = renderView();
 		expect(socket.url).toBe('ws://localhost/api/orgs/acme/connections/conn-1/browser/live');

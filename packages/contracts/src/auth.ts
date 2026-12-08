@@ -19,16 +19,11 @@ export type MagicLinkResponse = z.infer<typeof magicLinkResponseSchema>;
  * `GET /auth/methods`: the sign-in methods beside the magic link, which always is, so the login
  * page offers only those set up, and what the server has of what integrations need (`needs`), so
  * the catalog offers only the ones whose sign-in can start: a Google connection needs the client,
- * a bank connected through Plaid the server's Plaid keys, and a website a browser backend.
+ * and a bank connected through Plaid the server's Plaid keys.
  */
 export const signInMethodsSchema = z.object({
 	google: z.boolean(),
-	needs: z.object({
-		google: z.boolean(),
-		plaid: z.boolean(),
-		github: z.boolean(),
-		browser: z.boolean(),
-	}),
+	needs: z.object({google: z.boolean(), plaid: z.boolean(), github: z.boolean()}),
 });
 
 export type SignInMethods = z.infer<typeof signInMethodsSchema>;

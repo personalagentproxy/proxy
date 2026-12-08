@@ -24,6 +24,7 @@
 		"./instance-meta": "./src/instance-meta.ts",
 		"./oauth": "./src/oauth.ts",
 		"./organization": "./src/organization.ts",
+		"./own-connection": "./src/own-connection.ts",
 		"./sandbox": "./src/sandbox.ts",
 		"./task": "./src/task.ts",
 		"./user": "./src/user.ts",

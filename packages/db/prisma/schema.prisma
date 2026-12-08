@@ -848,12 +848,12 @@ enum BrowserController {
   person
 }
 
-// A browser open on a website's connection, run by the server's browser backend, which names it by
-// `backendRef` (@proxy/backends); at most one a connection. Nothing of the site is kept in it beyond
-// its session: what is kept of the sign-in is the connection's credential, restored into each new
-// one and saved from it when it closes. Closing it deletes the row. A person signing in to the site
-// drives it (`controller`), and so do they an agent's handed to them, `reason` saying why, until
-// they give it back.
+// A browser open on a browser profile's connection, run by the server's browser backend, which names
+// it by `backendRef` (@proxy/backends); at most one a profile. Nothing of the sites it opened is kept
+// in it beyond its session: what is kept of their sign-ins is the connection's credential, restored
+// into each new one and saved from it when it closes. Closing it deletes the row. A person who
+// opened it to sign in to sites drives it (`controller`), and so do they an agent's handed to them,
+// `reason` saying why, until they give it back.
 model BrowserSession {
   id           String            @id @default(cuid())
   orgId        String
@@ -862,7 +862,7 @@ model BrowserSession {
   backendId    String
   backendRef   String
   // The task an agent's session is held by (an AgentTask), as a sandbox is, still while it is
-  // handed to the person; none for a person's sign-in.
+  // handed to the person; none for one the person opened.
   heldByTaskId String?
   heldAt       DateTime?
   controller   BrowserController

@@ -12,9 +12,10 @@ export const EXPERIMENTS = {
 	// More sandboxes running at once: 10 rather than the sandbox backend's own limit, which is 2 on
 	// hosted Personal Agent Proxy's.
 	moreSandboxes: 'More sandboxes running',
-	// Websites: a site the person signs in to by hand in a cloud browser, run by the browser backend
-	// the server is set up with, its sign-in kept as the connection's.
-	browser: 'Websites',
+	// Browser profiles: a cloud browser's own, run by the browser backend the server is set up with,
+	// that the person signs in to sites in by hand and agents browse in, its sign-ins kept as the
+	// connection's.
+	browser: 'Browser profiles',
 } as const satisfies Record<string, string>;
 
 export type Experiment = keyof typeof EXPERIMENTS;

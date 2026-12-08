@@ -1,6 +1,8 @@
 export {applies, effectiveActions, requiredAction} from './access';
 export type {OwnSettings} from './access';
 export {
+	BROWSER_DEFAULT_ACTIONS,
+	BROWSER_INTEGRATION_ID,
 	BROWSER_PAGE_CHARACTERS,
 	CHAT_BUILT_IN_ACTIONS,
 	CHAT_INTEGRATION_ID,
@@ -45,7 +47,7 @@ export {
 } from './mcp-tools';
 export type {McpInputSchema, McpSchemaProperty, McpTool} from './mcp-tools';
 export {API_REQUESTS_ID, GIT_REQUESTS_ID} from './relayed';
-export {isOnSite, readSiteAddress, WEBSITE_INTEGRATION_ID} from './website';
+export {isOnSite} from './site';
 export type {
 	Action,
 	Collection,

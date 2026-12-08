@@ -6,8 +6,9 @@ import type {BrowserSessionRow} from '@proxy/db/browser-session';
 import {fakeBrowserBackend, type FakeBrowserBackend} from '@proxy/backends/browser/fake';
 
 /**
- * Connecting a website and signing in to it, on the fake browser backend, with the database's
- * rows kept in memory and Playwright stood in for by a browser that records what was done in it.
+ * Making a browser profile and opening its browser to sign in to sites in it, on the fake browser
+ * backend, with the database's rows kept in memory and Playwright stood in for by a browser that
+ * records what was done in it.
  */
 
 // The database: the connection, and the browser sessions by connection.
@@ -51,33 +52,31 @@ mock.module('@proxy/db/task', () => ({
 	getHoldingTask: async (_orgId: string, taskId: string) => Ok(taskId === 'task-1' ? {id: 'task-1', parentId: null, title: 'Order the blue socks', lastActiveAt: new Date(), finishedAt: null} : null),
 }));
 
-const websiteRow = {
-	id: 'site-1',
-	integrationId: 'website',
+const profileRow = {
+	id: 'profile-1',
+	integrationId: 'browser',
 	orgId: 'org-1',
 	ownerUserId: 'user-1',
 	sharedWithEveryone: false,
 	shares: [],
-	account: 'shop.example.com',
+	account: 'Workspace',
 	createdAt: new Date('2026-11-01T00:00:00Z'),
 	tools: null,
-	name: null,
+	name: 'Shopping' as string | null,
 	defaults: [],
 	credential: null as string | null,
 	credentialRejectedAt: null as Date | null,
 };
 
-const getConnectionWithCredential = mock(async () => Ok({...websiteRow}));
-const findAccountConnection = mock(async () => Ok(null));
-const createConnection = mock(async (data: {account: string; ownerUserId: string; sharedWithEveryone: boolean; defaults?: string[]}) =>
-	Ok({...websiteRow, ...data, defaults: (data.defaults ?? []).map((actionId) => ({actionId})), credential: undefined}),
+const getConnectionWithCredential = mock(async () => Ok({...profileRow}));
+const createConnection = mock(async (data: {account: string; ownerUserId: string; sharedWithEveryone: boolean; name?: string; defaults?: string[]}) =>
+	Ok({...profileRow, ...data, defaults: (data.defaults ?? []).map((actionId) => ({actionId})), credential: undefined}),
 );
 const updateConnectionCredential = mock(async () => Ok(true));
 
 mock.module('@proxy/db/connection', () => ({
 	getConnectionWithCredential,
 	getConnectionWithCredentialById: getConnectionWithCredential,
-	findAccountConnection,
 	createConnection,
 	updateConnectionCredential,
 }));
@@ -101,7 +100,7 @@ mock.module('../../utils/env', () => ({env: {}}));
 
 let backend: FakeBrowserBackend | null = fakeBrowserBackend();
 
-// No blob is made here: the store is there only as what the website's tools import.
+// No blob is made here: the store is there only as what the profile's tools import.
 mock.module('../../backends/backends', () => ({
 	browserBackend: async () => backend,
 	sandboxBackend: async () => null,
@@ -123,8 +122,11 @@ const browser = {
 	connectedTo: [] as string[],
 	done: [] as string[],
 	disconnected: 0,
-	// What the person left open, and the cookies the browser has.
+	// What the person left open, and the cookies the browser has; with no page at all, how many
+	// were opened.
 	open: [] as OpenPage[],
+	pageless: false,
+	opened: 0,
 	cookies: [] as Array<Record<string, unknown>>,
 };
 
@@ -149,8 +151,16 @@ function page(name: string, open?: OpenPage) {
 
 // Playwright's storage state is no part of it: on a connection just made it knows no origin.
 const context = {
-	pages: () => (browser.open.length === 0 ? [page('first page')] : browser.open.map((open, index) => page(index === 0 ? 'first page' : `page ${index + 1}`, open))),
-	newPage: async () => page('new page'),
+	pages: () => {
+		if (browser.pageless) {
+			return [];
+		}
+		return browser.open.length === 0 ? [page('first page')] : browser.open.map((open, index) => page(index === 0 ? 'first page' : `page ${index + 1}`, open));
+	},
+	newPage: async () => {
+		browser.opened += 1;
+		return page('new page');
+	},
 	addCookies: async (cookies: Array<{name: string}>) => void browser.done.push(`cookies ${cookies.map((cookie) => cookie.name).join(',')}`),
 	cookies: async () => browser.cookies,
 };
@@ -169,9 +179,9 @@ mock.module('playwright-core', () => ({
 
 const routes = await import('./routes');
 const {sweepIdleBrowsers} = await import('./sweeper');
-const {WEBSITE_INTEGRATION} = await import('./integration');
+const {BROWSER_INTEGRATION} = await import('./integration');
 
-function request(body: unknown = {}, connectionId = 'site-1') {
+function request(body: unknown = {}, connectionId = 'profile-1') {
 	return {user: {userId: 'user-1', email: 'alex@example.com', experiments: []}, params: {org: 'org-1', connectionId}, body} as never;
 }
 
@@ -181,109 +191,123 @@ beforeEach(() => {
 	backend = fakeBrowserBackend();
 	viewer.experiments = ['browser'];
 	viewer.role = 'member';
-	websiteRow.ownerUserId = 'user-1';
-	websiteRow.sharedWithEveryone = false;
-	websiteRow.credential = null;
-	websiteRow.credentialRejectedAt = null;
+	profileRow.ownerUserId = 'user-1';
+	profileRow.sharedWithEveryone = false;
+	profileRow.credential = null;
+	profileRow.credentialRejectedAt = null;
 	browser.reachable = true;
 	browser.connectedTo = [];
 	browser.done = [];
 	browser.disconnected = 0;
+	browser.pageless = false;
+	browser.opened = 0;
 	browser.open = [{url: 'https://shop.example.com/account', storage: SAVED.origins[0]!.localStorage}];
 	browser.cookies = SAVED.cookies;
 });
 
-describe('connecting a website', () => {
-	test('makes the connection by the site’s host, signed in to by no one yet, its pages read and acted on by agents once it is', async () => {
-		const made = (await routes.handleConnectWebsiteRoute(request({url: 'https://www.Shop.example.com/orders'}))).unwrap();
+describe('making a profile', () => {
+	test('makes one by the name given, the person’s own, called by the organization’s name, signed in nowhere, its pages read and acted on by agents', async () => {
+		const made = (await routes.handleCreateProfileRoute(request({name: ' Shopping '}))).unwrap();
 
-		expect(createConnection).toHaveBeenCalledWith({orgId: 'org-1', ownerUserId: 'user-1', sharedWithEveryone: false, integrationId: 'website', account: 'shop.example.com', defaults: ['read', 'act']});
-		expect(made).toMatchObject({integrationId: 'website', account: 'shop.example.com', signInNeeded: true, defaults: ['read', 'act']});
+		expect(createConnection).toHaveBeenCalledWith({
+			orgId: 'org-1',
+			ownerUserId: 'user-1',
+			sharedWithEveryone: false,
+			integrationId: 'browser',
+			account: 'Workspace',
+			name: 'Shopping',
+			defaults: ['read', 'act'],
+		});
+		expect(made).toMatchObject({integrationId: 'browser', name: 'Shopping', signInNeeded: false, builtIn: false, defaults: ['read', 'act']});
 	});
 
-	test('refuses what is no website, saying what one is', async () => {
-		expect((await routes.handleConnectWebsiteRoute(request({url: 'localhost:3000'}))).unwrapErr()).toMatchObject({kind: 'validation_error', message: expect.stringContaining('such as amazon.com')});
+	test('makes one every member’s, shared', async () => {
+		(await routes.handleCreateProfileRoute(request({name: 'Team', shared: true}))).unwrap();
+		expect(createConnection).toHaveBeenCalledWith(expect.objectContaining({sharedWithEveryone: true, name: 'Team'}));
+	});
+
+	test('needs a name', async () => {
+		expect((await routes.handleCreateProfileRoute(request({name: '  '}))).unwrapErr()).toMatchObject({kind: 'parse_error'});
 		expect(createConnection).not.toHaveBeenCalled();
-	});
-
-	test('refuses a second connection of a site the person has, but not one another member shared', async () => {
-		findAccountConnection.mockResolvedValueOnce(Ok({...websiteRow}) as never);
-		expect((await routes.handleConnectWebsiteRoute(request({url: 'shop.example.com'}))).unwrapErr()).toMatchObject({kind: 'conflict'});
-
-		findAccountConnection.mockResolvedValueOnce(Ok({...websiteRow, ownerUserId: 'user-2', sharedWithEveryone: true}) as never);
-		expect((await routes.handleConnectWebsiteRoute(request({url: 'shop.example.com'}))).isOk()).toBe(true);
 	});
 
 	test('is not offered without the experiment, or without a browser backend', async () => {
 		viewer.experiments = [];
-		expect((await routes.handleConnectWebsiteRoute(request({url: 'shop.example.com'}))).unwrapErr()).toMatchObject({kind: 'unavailable'});
+		expect((await routes.handleCreateProfileRoute(request({name: 'Shopping'}))).unwrapErr()).toMatchObject({kind: 'unavailable'});
 
 		viewer.experiments = ['browser'];
 		backend = null;
-		expect((await routes.handleConnectWebsiteRoute(request({url: 'shop.example.com'}))).unwrapErr()).toMatchObject({kind: 'unavailable'});
+		expect((await routes.handleCreateProfileRoute(request({name: 'Shopping'}))).unwrapErr()).toMatchObject({kind: 'unavailable'});
 		expect(createConnection).not.toHaveBeenCalled();
 	});
 });
 
-describe('signing in', () => {
-	test('opens a browser for the person on the site, and shows them its live view', async () => {
-		const view = (await routes.handleStartSignInRoute(request())).unwrap();
+describe('the person’s browser', () => {
+	test('opens a browser for the person on its blank page, going nowhere, and shows them its live view', async () => {
+		const view = (await routes.handleOpenBrowserRoute(request())).unwrap();
 
 		expect(view).toEqual({session: {controller: 'person', task: null, reason: null}});
 		expect(backend?.running()).toEqual(['browser-1']);
-		expect(sessions.get('site-1')).toMatchObject({orgId: 'org-1', backendId: 'fake', backendRef: 'browser-1', controller: 'person'});
+		expect(sessions.get('profile-1')).toMatchObject({orgId: 'org-1', backendId: 'fake', backendRef: 'browser-1', controller: 'person'});
 		expect(browser.connectedTo).toEqual(['wss://browsers.test/browser-1']);
-		expect(browser.done).toEqual(['first page goto https://shop.example.com/']);
+		expect(browser.done).toEqual([]);
+		expect(browser.opened).toBe(0);
 		expect(browser.disconnected).toBe(1);
 		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual(view);
 	});
 
-	test('signing in again restores what was kept, the cookies and each origin’s storage from a page that loads nothing, before going to the site', async () => {
-		websiteRow.credential = `enc:${JSON.stringify(SAVED)}`;
-		await routes.handleStartSignInRoute(request());
+	test('a browser with no page is given a blank one, for the live view to show', async () => {
+		browser.pageless = true;
+		(await routes.handleOpenBrowserRoute(request())).unwrap();
+		expect(browser.opened).toBe(1);
+		expect(browser.done).toEqual([]);
+	});
 
-		expect(browser.done).toEqual([
-			'cookies session',
-			'new page route **/*',
-			'new page goto https://shop.example.com',
-			'new page set device=d-1',
-			'new page close',
-			'first page goto https://shop.example.com/',
-		]);
+	test('opening it again restores what was kept, the cookies and each origin’s storage from a page that loads nothing, and goes nowhere', async () => {
+		profileRow.credential = `enc:${JSON.stringify(SAVED)}`;
+		await routes.handleOpenBrowserRoute(request());
+
+		expect(browser.done).toEqual(['cookies session', 'new page route **/*', 'new page goto https://shop.example.com', 'new page set device=d-1', 'new page close']);
+	});
+
+	test('a profile whose sign-ins can’t be read any more opens empty', async () => {
+		profileRow.credential = 'enc:not json';
+		expect((await routes.handleOpenBrowserRoute(request())).isOk()).toBe(true);
+		expect(browser.done).toEqual([]);
 	});
 
 	test('reuses the browser open already, and opens another where that one was closed by its service', async () => {
-		await routes.handleStartSignInRoute(request());
-		await routes.handleStartSignInRoute(request());
+		await routes.handleOpenBrowserRoute(request());
+		await routes.handleOpenBrowserRoute(request());
 		expect(backend?.running()).toEqual(['browser-1']);
 
 		await backend?.destroy('browser-1');
-		expect((await routes.handleStartSignInRoute(request())).unwrap()).toEqual({session: {controller: 'person', task: null, reason: null}});
-		expect(sessions.get('site-1')?.backendRef).toBe('browser-2');
+		expect((await routes.handleOpenBrowserRoute(request())).unwrap()).toEqual({session: {controller: 'person', task: null, reason: null}});
+		expect(sessions.get('profile-1')?.backendRef).toBe('browser-2');
 	});
 
 	test('a browser that can’t be reached is closed, and the sign-in reported out of reach', async () => {
 		browser.reachable = false;
-		expect((await routes.handleStartSignInRoute(request())).unwrapErr()).toMatchObject({kind: 'provider_unreachable'});
+		expect((await routes.handleOpenBrowserRoute(request())).unwrapErr()).toMatchObject({kind: 'provider_unreachable'});
 		expect(backend?.running()).toEqual([]);
 		expect(sessions.size).toBe(0);
 	});
 
 	test('Done saves what the browser holds as the connection’s credential, encrypted, and closes the browser', async () => {
-		websiteRow.credential = `enc:${JSON.stringify(SAVED)}`;
-		websiteRow.credentialRejectedAt = new Date('2026-11-10T00:00:00Z');
-		await routes.handleStartSignInRoute(request());
-		const connection = (await routes.handleFinishSignInRoute(request())).unwrap();
+		profileRow.credential = `enc:${JSON.stringify(SAVED)}`;
+		profileRow.credentialRejectedAt = new Date('2026-11-10T00:00:00Z');
+		await routes.handleOpenBrowserRoute(request());
+		const connection = (await routes.handleFinishBrowserRoute(request())).unwrap();
 
-		expect(updateConnectionCredential).toHaveBeenCalledWith({connectionId: 'site-1', credential: `enc:${JSON.stringify(SAVED)}`});
-		expect(connection).toMatchObject({id: 'site-1', signInNeeded: false});
+		expect(updateConnectionCredential).toHaveBeenCalledWith({connectionId: 'profile-1', credential: `enc:${JSON.stringify(SAVED)}`});
+		expect(connection).toMatchObject({id: 'profile-1', signInNeeded: false});
 		expect(backend?.running()).toEqual([]);
 		expect(sessions.size).toBe(0);
 		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({session: null});
 	});
 
 	test('Done reads each open page’s own localStorage, keeps partitioned cookies, and keeps what was saved of origins no page is open on', async () => {
-		websiteRow.credential = `enc:${JSON.stringify({
+		profileRow.credential = `enc:${JSON.stringify({
 			cookies: [],
 			origins: [
 				{origin: 'https://shop.example.com', localStorage: [{name: 'device', value: 'd-0'}]},
@@ -308,11 +332,11 @@ describe('signing in', () => {
 			{url: 'https://shop.example.com/cart', storage: [{name: 'device', value: 'd-1'}]},
 			{url: 'https://login.example.org/sso', storage: null},
 		];
-		await routes.handleStartSignInRoute(request());
-		(await routes.handleFinishSignInRoute(request())).unwrap();
+		await routes.handleOpenBrowserRoute(request());
+		(await routes.handleFinishBrowserRoute(request())).unwrap();
 
 		expect(updateConnectionCredential).toHaveBeenCalledWith({
-			connectionId: 'site-1',
+			connectionId: 'profile-1',
 			credential: `enc:${JSON.stringify({
 				cookies: [...SAVED.cookies, chips],
 				origins: [
@@ -324,79 +348,81 @@ describe('signing in', () => {
 	});
 
 	test('an origin a page is open on with nothing in its localStorage is saved as empty, not as it was', async () => {
-		websiteRow.credential = `enc:${JSON.stringify(SAVED)}`;
+		profileRow.credential = `enc:${JSON.stringify(SAVED)}`;
 		browser.open = [{url: 'https://shop.example.com/', storage: []}];
-		await routes.handleStartSignInRoute(request());
-		(await routes.handleFinishSignInRoute(request())).unwrap();
+		await routes.handleOpenBrowserRoute(request());
+		(await routes.handleFinishBrowserRoute(request())).unwrap();
 
 		expect(updateConnectionCredential).toHaveBeenCalledWith({
-			connectionId: 'site-1',
+			connectionId: 'profile-1',
 			credential: `enc:${JSON.stringify({cookies: SAVED.cookies, origins: [{origin: 'https://shop.example.com', localStorage: []}]})}`,
 		});
 	});
 
-	test('Done with no sign-in under way, or after the browser closed, saves nothing', async () => {
-		expect((await routes.handleFinishSignInRoute(request())).unwrapErr()).toMatchObject({kind: 'conflict'});
+	test('Done with no browser open, or after it closed, saves nothing', async () => {
+		expect((await routes.handleFinishBrowserRoute(request())).unwrapErr()).toMatchObject({kind: 'conflict'});
 
-		await routes.handleStartSignInRoute(request());
+		await routes.handleOpenBrowserRoute(request());
 		await backend?.destroy('browser-1');
-		expect((await routes.handleFinishSignInRoute(request())).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('Sign in again')});
+		expect((await routes.handleFinishBrowserRoute(request())).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('Open it again')});
 		expect(updateConnectionCredential).not.toHaveBeenCalled();
 		expect(sessions.size).toBe(0);
 	});
 
-	test('Cancel closes the browser and saves nothing', async () => {
-		await routes.handleStartSignInRoute(request());
+	test('closing the browser the person opened saves what it holds, as every close does', async () => {
+		profileRow.credential = `enc:${JSON.stringify(SAVED)}`;
+		await routes.handleOpenBrowserRoute(request());
 		(await routes.handleCloseBrowserRoute(request())).unwrap();
 
+		expect(updateConnectionCredential).toHaveBeenCalledWith({connectionId: 'profile-1', credential: `enc:${JSON.stringify(SAVED)}`});
 		expect(backend?.running()).toEqual([]);
 		expect(sessions.size).toBe(0);
-		expect(updateConnectionCredential).not.toHaveBeenCalled();
 		expect((await routes.handleCloseBrowserRoute(request())).isOk()).toBe(true);
 	});
 
-	test('a session an agent drives is not the person’s to sign in with', async () => {
-		await routes.handleStartSignInRoute(request());
-		sessions.set('site-1', {...sessions.get('site-1')!, controller: 'agent'});
+	test('a session an agent drives is not the person’s to open', async () => {
+		await routes.handleOpenBrowserRoute(request());
+		sessions.set('profile-1', {...sessions.get('profile-1')!, controller: 'agent'});
 
-		expect((await routes.handleStartSignInRoute(request())).unwrapErr()).toMatchObject({kind: 'conflict'});
-		expect((await routes.handleFinishSignInRoute(request())).unwrapErr()).toMatchObject({kind: 'conflict'});
+		expect((await routes.handleOpenBrowserRoute(request())).unwrapErr()).toMatchObject({kind: 'conflict'});
+		expect((await routes.handleFinishBrowserRoute(request())).unwrapErr()).toMatchObject({kind: 'conflict'});
 	});
 
 	test('only the connection’s owner opens its browser, not the organization’s owner of one shared with everyone', async () => {
-		websiteRow.ownerUserId = 'user-2';
-		websiteRow.sharedWithEveryone = true;
+		profileRow.ownerUserId = 'user-2';
+		profileRow.sharedWithEveryone = true;
 		viewer.role = 'owner';
 
-		expect((await routes.handleStartSignInRoute(request())).unwrapErr()).toMatchObject({kind: 'forbidden'});
+		expect((await routes.handleOpenBrowserRoute(request())).unwrapErr()).toMatchObject({kind: 'forbidden'});
 		expect((await routes.handleGetBrowserRoute(request())).unwrapErr()).toMatchObject({kind: 'forbidden'});
 		expect(backend?.running()).toEqual([]);
 	});
 
 	test('a connection of another integration is not found', async () => {
-		getConnectionWithCredential.mockResolvedValueOnce(Ok({...websiteRow, integrationId: 'email'}));
-		expect((await routes.handleStartSignInRoute(request())).unwrapErr()).toMatchObject({kind: 'not_found'});
+		getConnectionWithCredential.mockResolvedValueOnce(Ok({...profileRow, integrationId: 'email'}));
+		expect((await routes.handleOpenBrowserRoute(request())).unwrapErr()).toMatchObject({kind: 'not_found'});
 	});
 });
 
 describe('closing what was left open', () => {
 	test('deleting the connection closes its browser', async () => {
-		await routes.handleStartSignInRoute(request());
-		(await WEBSITE_INTEGRATION.revoke!.run({id: 'site-1', integrationId: 'website', account: 'shop.example.com', credential: null}, ['site-1'])).unwrap();
+		await routes.handleOpenBrowserRoute(request());
+		(await BROWSER_INTEGRATION.revoke!.run({id: 'profile-1', integrationId: 'browser', account: 'Workspace', credential: null}, ['profile-1'])).unwrap();
 
 		expect(backend?.running()).toEqual([]);
 		expect(sessions.size).toBe(0);
 	});
 
-	test('the sweeper closes a sign-in left for half an hour, saving nothing, and leaves a newer one', async () => {
-		await routes.handleStartSignInRoute(request());
+	test('the sweeper closes a browser the person left for half an hour, saving what it holds, and leaves a newer one', async () => {
+		profileRow.credential = `enc:${JSON.stringify(SAVED)}`;
+		await routes.handleOpenBrowserRoute(request());
 		await sweepIdleBrowsers(new Date(Date.now() + 29 * 60_000));
 		expect(backend?.running()).toEqual(['browser-1']);
 
 		await sweepIdleBrowsers(new Date(Date.now() + 31 * 60_000));
 		expect(backend?.running()).toEqual([]);
 		expect(sessions.size).toBe(0);
-		expect(updateConnectionCredential).not.toHaveBeenCalled();
+		expect(updateConnectionCredential).toHaveBeenCalledWith({connectionId: 'profile-1', credential: `enc:${JSON.stringify(SAVED)}`});
 	});
 });
 
@@ -405,13 +431,13 @@ describe('a browser an agent handed to the person', () => {
 
 	// The agent's browser for task-1, handed over: the person's, with why, the task still holding it.
 	async function handedOver() {
-		websiteRow.credential = `enc:${JSON.stringify(SAVED)}`;
+		profileRow.credential = `enc:${JSON.stringify(SAVED)}`;
 		const ref = (await backend!.create({tenant: 'org-1', sessionId: 's-1'})).unwrap();
 		const handedAt = new Date(Date.now() - 60_000);
-		sessions.set('site-1', {
+		sessions.set('profile-1', {
 			id: 's-1',
 			orgId: 'org-1',
-			connectionId: 'site-1',
+			connectionId: 'profile-1',
 			backendId: 'fake',
 			backendRef: ref,
 			heldByTaskId: 'task-1',
@@ -433,20 +459,20 @@ describe('a browser an agent handed to the person', () => {
 
 	test('an agent’s browser is shown with its task, and no reason', async () => {
 		await handedOver();
-		sessions.set('site-1', {...sessions.get('site-1')!, controller: 'agent', reason: null});
+		sessions.set('profile-1', {...sessions.get('profile-1')!, controller: 'agent', reason: null});
 		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toMatchObject({session: {controller: 'agent', task: 'Order the blue socks', reason: null}});
 	});
 
-	test('Done saves what the browser holds of the sign-in and gives it back to the agent, open as the person left it', async () => {
+	test('Done saves what the browser holds and gives it back to the agent, open as the person left it', async () => {
 		const handedAt = await handedOver();
 		const renewed = [{...SAVED.cookies[0]!, value: 'renewed'}];
 		browser.cookies = renewed;
-		const connection = (await routes.handleFinishSignInRoute(request())).unwrap();
+		const connection = (await routes.handleFinishBrowserRoute(request())).unwrap();
 
-		expect(updateConnectionCredential).toHaveBeenCalledWith({connectionId: 'site-1', credential: `enc:${JSON.stringify({cookies: renewed, origins: SAVED.origins})}`});
-		expect(connection).toMatchObject({id: 'site-1', signInNeeded: false});
-		expect(sessions.get('site-1')).toMatchObject({controller: 'agent', reason: null, heldByTaskId: 'task-1'});
-		expect(sessions.get('site-1')!.lastUsedAt > handedAt).toBe(true);
+		expect(updateConnectionCredential).toHaveBeenCalledWith({connectionId: 'profile-1', credential: `enc:${JSON.stringify({cookies: renewed, origins: SAVED.origins})}`});
+		expect(connection).toMatchObject({id: 'profile-1', signInNeeded: false});
+		expect(sessions.get('profile-1')).toMatchObject({controller: 'agent', reason: null, heldByTaskId: 'task-1'});
+		expect(sessions.get('profile-1')!.lastUsedAt > handedAt).toBe(true);
 		expect(backend?.running()).toEqual(['browser-1']);
 		expect(browser.done).toEqual([]);
 		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toMatchObject({session: {controller: 'agent', reason: null}});
@@ -455,12 +481,12 @@ describe('a browser an agent handed to the person', () => {
 	test('Done once the browser was closed by its service saves nothing, and says the agent opens another', async () => {
 		await handedOver();
 		await backend?.destroy('browser-1');
-		expect((await routes.handleFinishSignInRoute(request())).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('the agent opens another')});
+		expect((await routes.handleFinishBrowserRoute(request())).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('the agent opens another')});
 		expect(updateConnectionCredential).not.toHaveBeenCalled();
 		expect(sessions.size).toBe(0);
 	});
 
-	test('closing it saves its sign-in, as the agent’s own close does, and closes it', async () => {
+	test('closing it saves what it holds, as the agent’s own close does, and closes it', async () => {
 		await handedOver();
 		(await routes.handleCloseBrowserRoute(request())).unwrap();
 
@@ -469,7 +495,7 @@ describe('a browser an agent handed to the person', () => {
 		expect(sessions.size).toBe(0);
 	});
 
-	test('the sweeper leaves it for half an hour, then saves its sign-in and closes it', async () => {
+	test('the sweeper leaves it for half an hour, then saves what it holds and closes it', async () => {
 		await handedOver();
 		await sweepIdleBrowsers(new Date(Date.now() + 28 * 60_000));
 		expect(backend?.running()).toEqual(['browser-1']);

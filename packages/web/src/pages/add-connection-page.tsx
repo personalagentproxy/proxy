@@ -26,7 +26,7 @@ function AddConnection() {
 	const {connections, configured} = useLoaded<typeof addConnectionLoader>();
 	const navigate = useNavigate();
 	const [params] = useSearchParams();
-	const websites = useHuman()?.org.websites ?? false;
+	const browser = useHuman()?.org.browser ?? false;
 	const {shared, query} = useShareChoice();
 
 	return (
@@ -36,7 +36,7 @@ function AddConnection() {
 			<IntegrationCatalog
 				connections={connections}
 				configured={configured}
-				websites={websites}
+				browser={browser}
 				shared={shared}
 				onConnectForm={(integrationId) =>
 					navigate(`/${org}/connections/new/${integrationId}${query}`)

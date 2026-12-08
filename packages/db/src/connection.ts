@@ -241,7 +241,7 @@ export async function moveConnection(data: {
 			await tx.connectionShare.deleteMany({where: {connectionId}});
 			await tx.agentGrant.deleteMany({where: {connectionId}});
 			await tx.writeTarget.deleteMany({where: {connectionId, userId: {not: ownerUserId}}});
-			// A website's browser is closed before it moves (the api's native/browser); one opened
+			// A browser profile's browser is closed before it moves (the api's native/browser); one opened
 			// meanwhile goes with it, so it is never left in the organization it was in.
 			await tx.browserSession.updateMany({where: {connectionId}, data: {orgId: toOrgId}});
 			return true;

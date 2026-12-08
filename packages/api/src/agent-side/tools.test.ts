@@ -8,9 +8,17 @@ const getAgentById = mock();
 
 mock.module('@proxy/db/agent', () => ({getAgentById}));
 
-// A server with no sandbox backend, so no Sandboxes connection is made as the connections are listed.
 const mockEnv: {APP_URL?: string} = {};
 mock.module('../utils/env', () => ({env: mockEnv}));
+
+// A server with no sandbox backend, so no Sandboxes connection is made as the connections are
+// listed, and a browser backend only where `browserHere` says: browser profiles are offered where
+// it is and the agent has their experiment, the agent's own made then as the connections are listed.
+let browserHere = false;
+const realBackends = await import('../backends/backends');
+mock.module('../backends/backends', () => ({...realBackends, sandboxBackend: async () => null, browserBackend: async () => (browserHere ? {} : null)}));
+const createMissingOwnConnection = mock<typeof import('@proxy/db/own-connection').createMissingOwnConnection>(async () => Ok(undefined));
+mock.module('@proxy/db/own-connection', () => ({createMissingOwnConnection}));
 
 const logAgentRequest = mock();
 
@@ -174,6 +182,7 @@ function useConnection(connection: typeof vaultConnection | typeof emailConnecti
 
 beforeEach(() => {
 	delete mockEnv.APP_URL;
+	browserHere = false;
 	mock.clearAllMocks();
 	getAgentById.mockResolvedValue(Ok(agent));
 	getAgentTask.mockResolvedValue(Ok(task));
@@ -285,37 +294,16 @@ describe("actions the connection's sign-in didn't cover", () => {
 		expect(logAgentRequest.mock.calls[0]?.[0]).toMatchObject({connectionId: 'notion-1', outcome: 'denied'});
 	});
 
-	test('a website never signed in is refused saying where the person signs in, and one whose sign-in was turned down, to sign in again', async () => {
+	test('one whose sign-in was turned down is refused with the link to its page, where the server knows its own address', async () => {
 		mockEnv.APP_URL = 'https://app.example.com';
-		const website = {
-			...notionConnection,
-			id: 'site-1',
-			integrationId: 'website',
-			account: 'shop.example.com',
-			defaults: [{actionId: 'read'}],
-			orgId: 'org-1',
-			ownerUserId: 'user-1',
-			sharedWithEveryone: false,
-			shares: [],
-			credential: null,
-		};
-		loadConnection.mockResolvedValue(Ok({connection: website, integration: integration('website')}));
+		const rejected = {...notionConnection, orgId: 'org-1', ownerUserId: 'user-1', sharedWithEveryone: false, shares: [], credential: 'v1.x.y.z', credentialRejectedAt: new Date()};
+		loadConnection.mockResolvedValue(Ok({connection: rejected, integration: integration('notion')}));
 
 		const {runAgentTool} = await import('./tools');
-		expect((await runAgentTool(caller, 'site-1', 'browser_open', {url: '/account'})).unwrapErr()).toMatchObject({
-			kind: 'validation_error',
-			message:
-				"Website (shop.example.com) isn't signed in, so nothing was sent to it. Whoever connected it has to sign in to it first on its page in Personal Agent Proxy: https://app.example.com/org-1/connections/site-1. Trying again won't help until then.",
+		expect((await runAgentTool(caller, 'notion-1', 'pages_list', {})).unwrapErr()).toMatchObject({
+			message: expect.stringContaining('has to sign in again on its page in Personal Agent Proxy: https://app.example.com/org-1/connections/notion-1. Trying again'),
 		});
-
-		loadConnection.mockResolvedValue(Ok({connection: {...website, credential: 'v1.x.y.z', credentialRejectedAt: new Date()}, integration: integration('website')}));
-		expect((await runAgentTool(caller, 'site-1', 'browser_open', {})).unwrapErr()).toMatchObject({
-			message: expect.stringContaining('has to sign in again on its page in Personal Agent Proxy: https://app.example.com/org-1/connections/site-1.'),
-		});
-		expect(logAgentRequest.mock.calls.map(([entry]) => entry)).toMatchObject([
-			{connectionId: 'site-1', action: 'browser_open', outcome: 'denied'},
-			{connectionId: 'site-1', action: 'browser_open', outcome: 'denied'},
-		]);
+		expect(connector.list).not.toHaveBeenCalled();
 	});
 
 	test("one the agent's own setting turns off anyway is plainly forbidden", async () => {
@@ -1074,41 +1062,85 @@ describe("an integration's own tools", () => {
 	});
 });
 
-// A website's tools: reading its pages with Read pages, and clicking, typing and choosing on them
-// with Click and type, which only counts with Read pages.
-describe('a website’s tools', () => {
-	const website = {
+// A browser profile's tools: reading pages with Read pages, and clicking, typing and choosing on
+// them with Click and type, which only counts with Read pages. A profile is never signed in to as
+// a service is: one never used is listed with everything it allows, never as needing a sign-in.
+// Profiles are the agent's where they are offered, the experiment on and a browser backend here.
+describe('a browser profile’s tools', () => {
+	const withProfiles = {...signedIn, experiments: ['browser' as const]};
+	const profileCaller = {...caller, agent: withProfiles};
+
+	beforeEach(() => {
+		browserHere = true;
+	});
+
+	const profile = {
 		...notionConnection,
-		id: 'site-1',
-		integrationId: 'website',
-		account: 'shop.example.com',
+		id: 'profile-1',
+		integrationId: 'browser',
+		account: 'Acme',
 		orgId: 'org-1',
 		ownerUserId: 'user-1',
 		sharedWithEveryone: false,
 		shares: [],
 		defaults: [{actionId: 'read'}, {actionId: 'act'}],
-		credential: 'v1.x.y.z',
+		credential: null,
 	};
 
 	test('acting on a page is the agent’s with Click and type, and Click and type only counts with Read pages', async () => {
 		const {listAgentTools} = await import('./tools');
-		const names = async () => (await listAgentTools(signedIn, 'site-1')).unwrap().map((tool) => tool.name);
+		const names = async () => (await listAgentTools(withProfiles, 'profile-1')).unwrap().map((tool) => tool.name);
 
-		loadConnection.mockResolvedValue(Ok({connection: website, integration: integration('website')}));
+		loadConnection.mockResolvedValue(Ok({connection: profile, integration: integration('browser')}));
 		expect(await names()).toEqual(['browser_open', 'browser_read', 'browser_screenshot', 'browser_close', 'browser_hand_over', 'browser_click', 'browser_type', 'browser_select']);
 
-		loadConnection.mockResolvedValue(Ok({connection: {...website, defaults: [{actionId: 'read'}]}, integration: integration('website')}));
+		loadConnection.mockResolvedValue(Ok({connection: {...profile, defaults: [{actionId: 'read'}]}, integration: integration('browser')}));
 		expect(await names()).toEqual(['browser_open', 'browser_read', 'browser_screenshot', 'browser_close', 'browser_hand_over']);
 
-		loadConnection.mockResolvedValue(Ok({connection: {...website, defaults: [{actionId: 'act'}]}, integration: integration('website')}));
+		loadConnection.mockResolvedValue(Ok({connection: {...profile, defaults: [{actionId: 'act'}]}, integration: integration('browser')}));
 		expect(await names()).toEqual([]);
 	});
 
 	test('a click without Click and type is refused and logged as denied', async () => {
-		loadConnection.mockResolvedValue(Ok({connection: {...website, defaults: [{actionId: 'read'}]}, integration: integration('website')}));
+		loadConnection.mockResolvedValue(Ok({connection: {...profile, defaults: [{actionId: 'read'}]}, integration: integration('browser')}));
 		const {runAgentTool} = await import('./tools');
 
-		expect((await runAgentTool(caller, 'site-1', 'browser_click', {ref: 12})).unwrapErr().kind).toBe('forbidden');
-		expect(logAgentRequest.mock.calls[0]?.[0]).toMatchObject({connectionId: 'site-1', collectionId: 'tools', action: 'browser_click', query: '{"ref":12}', outcome: 'denied'});
+		expect((await runAgentTool(profileCaller, 'profile-1', 'browser_click', {ref: 12})).unwrapErr().kind).toBe('forbidden');
+		expect(logAgentRequest.mock.calls[0]?.[0]).toMatchObject({connectionId: 'profile-1', collectionId: 'tools', action: 'browser_click', query: '{"ref":12}', outcome: 'denied'});
+	});
+
+	test('one never used is listed with what it allows, needing no sign-in', async () => {
+		listConnectionsWithCredential.mockResolvedValue(Ok([{...profile, tools: null}]));
+		const {listAgentConnections} = await import('./tools');
+
+		expect((await listAgentConnections(withProfiles)).unwrap().connections).toEqual([
+			{id: 'profile-1', integrationId: 'browser', account: 'Acme', shared: false, actions: ['read', 'act'], name: null, signInNeeded: false},
+		]);
+	});
+
+	test('listing the connections makes the agent’s person’s own profile where they have none, and a shared agent none', async () => {
+		const {listAgentConnections} = await import('./tools');
+		(await listAgentConnections(withProfiles)).unwrap();
+		(await listAgentConnections({...withProfiles, ownerUserId: null})).unwrap();
+
+		expect(createMissingOwnConnection.mock.calls).toEqual([[{orgId: 'org-1', userId: 'user-1', integrationId: 'browser', defaults: ['read', 'act']}]]);
+	});
+
+	test('once profiles are no longer offered, with the experiment off or no browser backend, a profile kept is left out, and not found to use, and none is made', async () => {
+		listConnectionsWithCredential.mockResolvedValue(Ok([vaultConnection, {...profile, tools: null}]));
+		loadConnection.mockResolvedValue(Ok({connection: profile, integration: integration('browser')}));
+		const {listAgentConnections, listAgentTools, runAgentTool} = await import('./tools');
+
+		for (const [agent, backend] of [
+			[signedIn, true],
+			[withProfiles, false],
+		] as const) {
+			browserHere = backend;
+			expect((await listAgentConnections(agent)).unwrap().connections.map((connection) => connection.id)).toEqual(['vault-1']);
+			expect((await listAgentTools(agent, 'profile-1')).unwrapErr().kind).toBe('not_found');
+			expect((await runAgentTool({...caller, agent}, 'profile-1', 'browser_open', {url: 'https://example.org'})).unwrapErr().kind).toBe('not_found');
+		}
+		expect(createMissingOwnConnection).not.toHaveBeenCalled();
+		expect(logAgentRequest).not.toHaveBeenCalled();
 	});
 });

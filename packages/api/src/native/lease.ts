@@ -5,7 +5,7 @@ import {taskEndedAt} from '@proxy/utils/tasks';
 import {getHoldingTask} from '@proxy/db/task';
 
 /**
- * What an agent works on is one task's at a time, as a sandbox and a website's browser are: taken
+ * What an agent works on is one task's at a time, as a sandbox and a browser profile's browser are: taken
  * by the first call a task makes on it, kept while that task is under way, and free again once it
  * is finished or left open (@proxy/utils/tasks), so two agents never work on one at once, while
  * coming back to it later is the rule. A sub-task of the task holding it, at any depth, works on it

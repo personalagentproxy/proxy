@@ -127,7 +127,7 @@ export const envSchema = z.object({
 	BROWSER_SERVICE_URL: documented(originSchema.optional(), {
 		group: 'Connections',
 		description:
-			'Turns on websites as connections, in organizations with the `browser` experiment: a person signs in to a site in a cloud browser shown in the app, and the sign-in is kept, encrypted, as the connection’s. The address of a browser service speaking the protocol in `@proxy/contracts/browser`, such as `https://browsers.example.com`, reached with `BROWSER_SERVICE_TOKEN`; hosted Personal Agent Proxy runs its own. Unset, websites are not offered.',
+			'Turns on browser profiles, in organizations with the `browser` experiment: a cloud browser of each profile’s, which a person signs in to sites in, shown in the app, and agents browse in as them, its sign-ins kept, encrypted, as the profile’s. The address of a browser service speaking the protocol in `@proxy/contracts/browser`, such as `https://browsers.example.com`, reached with `BROWSER_SERVICE_TOKEN`; hosted Personal Agent Proxy runs its own. Unset, browser profiles are not offered.',
 	}),
 	BROWSER_SERVICE_TOKEN: documented(z.string().min(1).optional(), {
 		group: 'Connections',

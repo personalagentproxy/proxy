@@ -49,7 +49,7 @@ import {shouldRevalidateTabs} from '@/lib/page-tabs';
 import {AddMcpPage} from '@/pages/add-mcp-page';
 import {AddDrivePage} from '@/pages/add-drive-page';
 import {AddVaultPage} from '@/pages/add-vault-page';
-import {AddWebsitePage} from '@/pages/add-website-page';
+import {AddProfilePage} from '@/pages/add-profile-page';
 import {AccountPage} from '@/pages/account-page';
 import {AgentPage} from '@/pages/agent-page';
 import {AgentSetupPage} from '@/pages/agent-setup-page';
@@ -176,10 +176,7 @@ async function humanLoader({
 async function loginLoader({request}: {request: Request}): Promise<SignInMethods> {
 	const [me, methods] = await Promise.all([getMe(), getSignInMethods()]);
 	if (me.isErr()) {
-		return methods.unwrapOr({
-			google: true,
-			needs: {google: true, plaid: true, github: true, browser: false},
-		});
+		return methods.unwrapOr({google: true, needs: {google: true, plaid: true, github: true}});
 	}
 
 	const callbackUrl = sanitizeCallbackUrl(new URL(request.url).searchParams.get('callbackUrl'));
@@ -287,7 +284,7 @@ const routes: RouteObject[] = [
 			{path: '/:org/connections/new/mcp', element: <AddMcpPage />},
 			{path: '/:org/connections/new/vault', element: <AddVaultPage />},
 			{path: '/:org/connections/new/files', element: <AddDrivePage />},
-			{path: '/:org/connections/new/website', element: <AddWebsitePage />},
+			{path: '/:org/connections/new/browser', element: <AddProfilePage />},
 			// The vault's page and the Sandboxes' before each was a tab of its connection's.
 			{path: '/:org/connections/vault', loader: vaultLoader, element: null},
 			{path: '/:org/connections/vault/:id', loader: vaultLoader, element: null},

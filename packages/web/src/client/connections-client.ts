@@ -8,11 +8,11 @@ import {
 	connectMcpSchema,
 	type connectPlaidBodySchema,
 	type createDriveBodySchema,
+	type createProfileBodySchema,
 	type createVaultBodySchema,
 	customMcpServerSchema,
 	type editMcpServerBodySchema,
 	type moveConnectionBodySchema,
-	type connectWebsiteBodySchema,
 	type connectWithKeyBodySchema,
 	type plaidLinkTokenBodySchema,
 	plaidLinkTokenSchema,
@@ -56,6 +56,11 @@ export function createVault(org: string, input: z.input<typeof createVaultBodySc
 /** Makes a drive under the name given, beside the person's own: theirs, or, `shared`, every member's too. */
 export function createDrive(org: string, input: z.input<typeof createDriveBodySchema>) {
 	return apiRequest('POST', `${orgApi(org)}/connections/files`, connectionSchema, input);
+}
+
+/** Makes a browser profile under the name given, beside the person's own: theirs, or, `shared`, every member's too. */
+export function createProfile(org: string, input: z.input<typeof createProfileBodySchema>) {
+	return apiRequest('POST', `${orgApi(org)}/connections/browser`, connectionSchema, input);
 }
 
 export function getConnection(org: string, connectionId: string) {
@@ -211,31 +216,22 @@ export function connectPlaid(org: string, publicToken: string, shared = false) {
 	} satisfies z.input<typeof connectPlaidBodySchema>);
 }
 
-/**
- * Connects a website by its address as typed (`amazon.com`): the new connection, signed in to by
- * no one yet. A 400 says what is wrong with the address, or that the site isn't supported yet;
- * 409 that the person has it connected already.
- */
-export function connectWebsite(org: string, input: z.input<typeof connectWebsiteBodySchema>) {
-	return apiRequest('POST', `${orgApi(org)}/connections/website`, connectionSchema, input);
-}
-
-/** The browser open on a website connection, if one is, with its live view. */
+/** The browser open on a browser profile, if one is, with its live view. */
 export function getBrowser(org: string, connectionId: string) {
 	return apiRequest('GET', `${orgApi(org)}/connections/${connectionId}/browser`, browserViewSchema);
 }
 
-/** Opens a browser on the website for the person to sign in with, or answers the one open already. */
-export function startBrowserSignIn(org: string, connectionId: string) {
+/** Opens the profile's browser, on a blank page, for the person to sign in to sites with, or answers the one open already. */
+export function openBrowser(org: string, connectionId: string) {
 	return apiRequest(
 		'POST',
-		`${orgApi(org)}/connections/${connectionId}/browser/sign-in`,
+		`${orgApi(org)}/connections/${connectionId}/browser/open`,
 		browserViewSchema,
 	);
 }
 
-/** Saves the sign-in made in the browser as the connection's and closes the browser: the connection, signed in. */
-export function finishBrowserSignIn(org: string, connectionId: string) {
+/** Saves what the browser holds as the profile's and closes it, or gives one an agent handed over back: the connection. */
+export function finishBrowser(org: string, connectionId: string) {
 	return apiRequest(
 		'POST',
 		`${orgApi(org)}/connections/${connectionId}/browser/done`,
@@ -243,7 +239,7 @@ export function finishBrowserSignIn(org: string, connectionId: string) {
 	);
 }
 
-/** Closes the website's browser, saving nothing. */
+/** Closes the profile's browser, saving what it holds first, as every close does. */
 export function closeBrowser(org: string, connectionId: string) {
 	return apiSend('DELETE', `${orgApi(org)}/connections/${connectionId}/browser`);
 }

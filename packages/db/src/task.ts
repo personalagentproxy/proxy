@@ -178,7 +178,7 @@ async function touchLine(
 }
 
 /**
- * What a task that holds something one task at a time, a sandbox or a website's browser, is, by
+ * What a task that holds something one task at a time, a sandbox or a browser profile's browser, is, by
  * its id in the organization: its title, the task it is part of, and when it was active and
  * finished. `Ok(null)` for none there.
  */

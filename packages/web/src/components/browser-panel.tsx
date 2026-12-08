@@ -3,7 +3,7 @@ import type {FetchError} from '@proxy/utils';
 import {useEffect, useState} from 'react';
 import type {Result} from 'ts-results-es';
 import {PillButton} from '@proxy/ui/components/pill-button';
-import {closeBrowser, finishBrowserSignIn, startBrowserSignIn} from '@/client/connections-client';
+import {closeBrowser, finishBrowser, openBrowser} from '@/client/connections-client';
 import {LiveView} from '@/components/live-view';
 import {SuccessLine} from '@/components/success-line';
 import {useOrgSlug} from '@/hooks/use-org';
@@ -11,7 +11,7 @@ import {useReload} from '@/hooks/use-reload';
 import {describeApiError} from '@/lib/loader-utils';
 
 type Props = {
-	// The person's own website connection.
+	// The person's own browser profile.
 	connection: Connection;
 	// The browser open on it, or what kept it from being asked for.
 	browser: BrowserView | {error: string};
@@ -20,18 +20,18 @@ type Props = {
 type Step = 'opening' | 'saving' | 'closing' | 'refreshing';
 
 // What the person's last step came to, said once it did.
-type Outcome = 'signedIn' | 'givenBack' | 'closed';
+type Outcome = 'closed' | 'givenBack';
 
-// The browser part of a website connection's page, the first of its tabs, for the person whose
-// connection it is: signing in to the site, the first time or again, in a browser of its own shown
-// here, its live view taking clicks and typing as any page does, and taking a step an agent handed
-// them the browser for, signing in or a code, as its reason says. Done saves what the browser holds
-// of the sign-in as the connection's and closes it, or gives a handed-over one back to the agent,
-// open on the page as the person left it; Cancel closes a sign-in, saving nothing, and Close one
-// handed over, keeping its sign-in. Nothing is asked of the browser while it is shown: the person's
-// own clicks are all it gets. The page doesn't poll: it is loaded again after each step, when it
-// comes back into view, and with Refresh while an agent has the browser, which is how a hand-over,
-// or the agent being done, shows.
+// The browser part of a browser profile's page, the first of its tabs, for the person whose
+// profile it is: opening the profile's browser, on a blank page, to sign in to sites in it, going
+// to each with its address bar, its live view taking clicks and typing as any page does; and
+// taking a step an agent handed them the browser for, signing in or a code, as its reason says.
+// Every close saves what the browser holds as the profile's, since it holds the sign-ins of every
+// site in it: Close one they opened, or Close it one handed over; Give it back saves too, and
+// gives the browser to the agent, open on the page as the person left it. Nothing is asked of the
+// browser while it is shown: the person's own clicks are all it gets. The page doesn't poll: it is
+// loaded again after each step, when it comes back into view, and with Refresh while an agent has
+// the browser, which is how a hand-over, or the agent being done, shows.
 export function BrowserPanel({connection, browser}: Props) {
 	const org = useOrgSlug();
 	const reload = useReload();
@@ -82,7 +82,7 @@ export function BrowserPanel({connection, browser}: Props) {
 	}
 
 	const session = browser.session;
-	const said = outcome && <SuccessLine>{OUTCOMES[outcome](connection.account)}</SuccessLine>;
+	const said = outcome && <SuccessLine>{OUTCOMES[outcome]}</SuccessLine>;
 	if (session?.controller === 'agent') {
 		return (
 			<div className="flex flex-col gap-2">
@@ -108,21 +108,18 @@ export function BrowserPanel({connection, browser}: Props) {
 			<div className="flex flex-col gap-2">
 				{said}
 				<p className="text-sm text-muted-foreground">
-					{connection.signInNeeded
-						? `You haven’t signed in to ${connection.account} yet, so agents can’t use it. You sign in yourself, in a browser shown here; what it keeps of the sign-in is saved, and your password never is.`
-						: `Signed in to ${connection.account}. Should the site sign you out, sign in again here.`}
+					Agents browse in this profile signed in as you wherever you signed in in it. Open its
+					browser to sign in to a site, or again where one signed you out: you go to each with its
+					address bar, and what the browser keeps of each sign-in is saved, encrypted, as it closes.
+					Your passwords never are.
 				</p>
 				{error && <p className="text-sm text-destructive">{error}</p>}
 				<div>
 					<PillButton
 						disabled={pending !== null}
-						onClick={() => void act('opening', () => startBrowserSignIn(org, connection.id))}
+						onClick={() => void act('opening', () => openBrowser(org, connection.id))}
 					>
-						{pending === 'opening'
-							? 'Opening the browser…'
-							: connection.signInNeeded
-								? 'Sign in'
-								: 'Sign in again'}
+						{pending === 'opening' ? 'Opening the browser…' : 'Open the browser'}
 					</PillButton>
 				</div>
 			</div>
@@ -130,14 +127,15 @@ export function BrowserPanel({connection, browser}: Props) {
 	}
 
 	const handedOver = session.reason !== null;
+	// A browser the person opened is closed by saving it, which says so where it closed before it
+	// could be; one handed over is closed as the agent's own close would, saving too.
 	const close = () =>
-		void act('closing', () => closeBrowser(org, connection.id), handedOver ? 'closed' : undefined);
-	const finish = () =>
 		void act(
-			'saving',
-			() => finishBrowserSignIn(org, connection.id),
-			handedOver ? 'givenBack' : 'signedIn',
+			'closing',
+			() => (handedOver ? closeBrowser(org, connection.id) : finishBrowser(org, connection.id)),
+			'closed',
 		);
+	const giveBack = () => void act('saving', () => finishBrowser(org, connection.id), 'givenBack');
 	return (
 		<div className="flex flex-col gap-3">
 			<div className="flex flex-wrap items-center justify-between gap-2">
@@ -151,36 +149,42 @@ export function BrowserPanel({connection, browser}: Props) {
 						</p>
 						<p className="text-sm text-muted-foreground">
 							Do it below, then give the browser back: the agent goes on from the page as you leave
-							it. Your sign-in is kept either way.
+							it. Your sign-ins are saved either way.
 						</p>
 					</div>
 				) : (
 					<p className="text-sm text-muted-foreground">
-						Sign in to {connection.account} below, then press Done. Nothing is saved until you do.
+						Go to a site with the address bar below and sign in, to as many as you like, then close
+						the browser: your sign-ins are saved as it closes.
 					</p>
 				)}
-				<div className="flex gap-2">
-					<PillButton variant="ghost" disabled={pending !== null} onClick={close}>
-						{pending === 'closing' ? 'Closing…' : handedOver ? 'Close it' : 'Cancel'}
+				{handedOver ? (
+					<div className="flex gap-2">
+						<PillButton variant="ghost" disabled={pending !== null} onClick={close}>
+							{pending === 'closing' ? 'Closing…' : 'Close it'}
+						</PillButton>
+						<PillButton disabled={pending !== null} onClick={giveBack}>
+							{pending === 'saving' ? 'Saving…' : 'Give it back'}
+						</PillButton>
+					</div>
+				) : (
+					<PillButton disabled={pending !== null} onClick={close}>
+						{pending === 'closing' ? 'Saving…' : 'Close'}
 					</PillButton>
-					<PillButton disabled={pending !== null} onClick={finish}>
-						{pending === 'saving' ? 'Saving…' : handedOver ? 'Give it back' : 'Done'}
-					</PillButton>
-				</div>
+				)}
 			</div>
 			{error && <p className="text-sm text-destructive">{error}</p>}
 			<LiveView
 				org={org}
 				connectionId={connection.id}
-				title={`A browser open on ${connection.account}`}
+				title="The profile’s browser"
 				onEnded={() => void reload()}
 			/>
 		</div>
 	);
 }
 
-const OUTCOMES: Record<Outcome, (site: string) => string> = {
-	signedIn: (site) => `Signed in to ${site}`,
-	givenBack: () => 'Gave the browser back to the agent',
-	closed: () => 'Closed the browser, keeping your sign-in',
+const OUTCOMES: Record<Outcome, string> = {
+	closed: 'Closed the browser, saving your sign-ins',
+	givenBack: 'Gave the browser back to the agent, saving your sign-ins',
 };

@@ -27,9 +27,9 @@ import {getContext} from '../observability/request-context';
  * with its keys beside it, or else to a directory on this server, FILES_DIR; without either
  * there are no Files.
  *
- * Browsers, which websites are signed in to: a service at BROWSER_SERVICE_URL that speaks the
+ * Browsers, which browser profiles open: a service at BROWSER_SERVICE_URL that speaks the
  * protocol, reached with BROWSER_SERVICE_TOKEN, hosted Personal Agent Proxy's own among them; no
- * `dev` one, so without it there are no websites.
+ * `dev` one, so without it there are no browser profiles.
  *
  * Chosen once, the first time anything asks; a choice that can't be made is logged and is none.
  */
@@ -100,13 +100,13 @@ async function chooseBrowserBackend(): Promise<BrowserBackend | null> {
 		return null;
 	}
 	if (!env.BROWSER_SERVICE_TOKEN) {
-		log.error('BROWSER_SERVICE_URL needs BROWSER_SERVICE_TOKEN beside it; websites are off');
+		log.error('BROWSER_SERVICE_URL needs BROWSER_SERVICE_TOKEN beside it; browser profiles are off');
 		return null;
 	}
 	return remoteBrowserBackend({url: env.BROWSER_SERVICE_URL, token: env.BROWSER_SERVICE_TOKEN, headers: requestIdHeader});
 }
 
-/** The server's browser backend, or null where websites are off. */
+/** The server's browser backend, or null where browser profiles are off. */
 export function browserBackend(): Promise<BrowserBackend | null> {
 	chosenBrowser ??= chooseBrowserBackend();
 	return chosenBrowser;

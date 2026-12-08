@@ -9,7 +9,7 @@ export const testOrg: Org = {
 	name: 'Acme',
 	role: 'owner',
 	onboarded: true,
-	websites: false,
+	browser: false,
 	memberCount: 1,
 	invitationCount: 0,
 };

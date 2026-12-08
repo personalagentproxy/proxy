@@ -9,7 +9,7 @@ import {log, serializeError} from '../../observability/log';
 import {currentPage} from './page';
 
 /**
- * A website's browser shown to the person in the web app (`@proxy/contracts/live-view`): the api
+ * A browser profile's browser shown to the person in the web app (`@proxy/contracts/live-view`): the api
  * connects to it over the Chrome DevTools Protocol, as it does to drive it, and streams pictures
  * of its page to the person's socket as the page changes, putting what they do into it in turn,
  * so the view is the web app's own, the same whichever backend runs the browser and whatever the

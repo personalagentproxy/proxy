@@ -36,15 +36,13 @@ export function unavailableActions(connection: StoredConnection): string[] {
 
 /**
  * The refusal of every action of a connection that has no sign-in: nothing was sent to its
- * service, and only whoever connected it can give it one, on its page (`page`, where the server
- * knows its own address), so trying again won't help. A website before its first sign-in is signed
- * in to first; any other, whose sign-in was turned down or is gone, again.
+ * service, and only whoever connected it can give it one again, on its page (`page`, where the
+ * server knows its own address), so trying again won't help.
  */
-export function signInNeededError(integration: Integration, connection: {account: string; credential: string | null}, page: string | null): ApiError {
-	const how = integration.form === 'website' && connection.credential === null ? 'sign in to it first' : 'sign in again';
+export function signInNeededError(integration: Integration, account: string, page: string | null): ApiError {
 	const where = page === null ? '' : `: ${page}`;
 	return ApiErr.validationError(
-		`${integration.name} (${connection.account}) isn't signed in, so nothing was sent to it. Whoever connected it has to ${how} on its page in Personal Agent Proxy${where}. Trying again won't help until then.`,
+		`${integration.name} (${account}) isn't signed in, so nothing was sent to it. Whoever connected it has to sign in again on its page in Personal Agent Proxy${where}. Trying again won't help until then.`,
 	);
 }
 

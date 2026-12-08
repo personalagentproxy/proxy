@@ -25,11 +25,11 @@ import {getAuthorizationRequest} from '@/client/oauth-client';
 import {getInvitation, getOrg, listMembers, listOrgs} from '@/client/orgs-client';
 import {listRecords} from '@/client/records-client';
 import {
+	BROWSER_INTEGRATION_ID,
 	FILES_INTEGRATION_ID,
 	SANDBOX_INTEGRATION_ID,
 	VAULT_INTEGRATION_ID,
 	VAULT_SECRETS_COLLECTION_ID,
-	WEBSITE_INTEGRATION_ID,
 } from '@proxy/integrations';
 import {desktopChallengeSchema} from '@proxy/contracts/auth';
 import {desktopAuthLink} from '@/lib/desktop';
@@ -91,8 +91,7 @@ export const connectionsLoader = later(async (args: OrgParams) => {
 
 // The catalog, with how many accounts of each integration are connected, and whether the server
 // has what each needs (`/auth/methods`); an api that doesn't answer leaves every integration on
-// offer but websites, which only a server with a browser service has, and a sign-in that can't
-// start says what is missing.
+// offer, and a sign-in that can't start says what is missing.
 export const addConnectionLoader = later(async (args: OrgParams) => {
 	const [connections, methods] = await Promise.all([
 		listConnections(orgOf(args)),
@@ -100,9 +99,7 @@ export const addConnectionLoader = later(async (args: OrgParams) => {
 	]);
 	return {
 		connections: unwrapLoaderResult(connections).connections,
-		configured: methods
-			.map(({needs}) => needs)
-			.unwrapOr({google: true, plaid: true, github: true, browser: false}),
+		configured: methods.map(({needs}) => needs).unwrapOr({google: true, plaid: true, github: true}),
 	};
 });
 
@@ -180,10 +177,10 @@ export const connectionLoader = later(
 			}
 			return (await getMcpServer(org, found.id)).unwrapOr(null);
 		};
-		// A website's browser, where one is open, is the first tab of its owner's page; an api that
-		// can't say is said on the tab.
+		// A browser profile's browser, where one is open, is the first tab of its owner's page; an
+		// api that can't say is said on the tab.
 		const opened = async () => {
-			if (found?.integrationId !== WEBSITE_INTEGRATION_ID) {
+			if (found?.integrationId !== BROWSER_INTEGRATION_ID) {
 				return null;
 			}
 			const answer = await getBrowser(org, found.id);
@@ -475,9 +472,7 @@ export async function welcomeLoader(args: OrgParams) {
 	return {
 		agents: unwrapLoaderResult(agents).agents,
 		connections: unwrapLoaderResult(connections).connections,
-		configured: methods
-			.map(({needs}) => needs)
-			.unwrapOr({google: true, plaid: true, github: true, browser: false}),
+		configured: methods.map(({needs}) => needs).unwrapOr({google: true, plaid: true, github: true}),
 	};
 }
 

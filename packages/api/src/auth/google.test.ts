@@ -176,13 +176,13 @@ describe('handleSignInMethodsRoute', () => {
 		const {handleSignInMethodsRoute} = await importRoutes();
 
 		const configured = makeRes();
-		await handleSignInMethodsRoute({} as never, configured as never);
-		expect(configured.json).toHaveBeenCalledWith({google: true, needs: {google: true, plaid: false, github: false, browser: false}});
+		handleSignInMethodsRoute({} as never, configured as never);
+		expect(configured.json).toHaveBeenCalledWith({google: true, needs: {google: true, plaid: false, github: false}});
 
 		mockEnv.GOOGLE_CLIENT_ID = undefined;
 		const unconfigured = makeRes();
-		await handleSignInMethodsRoute({} as never, unconfigured as never);
-		expect(unconfigured.json).toHaveBeenCalledWith({google: false, needs: {google: false, plaid: false, github: false, browser: false}});
+		handleSignInMethodsRoute({} as never, unconfigured as never);
+		expect(unconfigured.json).toHaveBeenCalledWith({google: false, needs: {google: false, plaid: false, github: false}});
 	});
 
 	test('says a Google connection can start with the client alone, as its start route does', async () => {
@@ -190,8 +190,8 @@ describe('handleSignInMethodsRoute', () => {
 		mockEnv.APP_URL = undefined;
 
 		const res = makeRes();
-		await handleSignInMethodsRoute({} as never, res as never);
-		expect(res.json).toHaveBeenCalledWith({google: false, needs: {google: true, plaid: false, github: false, browser: false}});
+		handleSignInMethodsRoute({} as never, res as never);
+		expect(res.json).toHaveBeenCalledWith({google: false, needs: {google: true, plaid: false, github: false}});
 	});
 
 	test('says a bank can be connected once the server has its Plaid keys', async () => {
@@ -199,8 +199,8 @@ describe('handleSignInMethodsRoute', () => {
 		mockEnv.PLAID_CLIENT_ID = 'plaid-client-id';
 
 		const res = makeRes();
-		await handleSignInMethodsRoute({} as never, res as never);
-		expect(res.json).toHaveBeenCalledWith({google: true, needs: {google: true, plaid: true, github: false, browser: false}});
+		handleSignInMethodsRoute({} as never, res as never);
+		expect(res.json).toHaveBeenCalledWith({google: true, needs: {google: true, plaid: true, github: false}});
 	});
 });
 

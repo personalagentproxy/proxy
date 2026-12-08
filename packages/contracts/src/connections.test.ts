@@ -2,9 +2,9 @@ import {describe, expect, test} from 'bun:test';
 
 import {browserViewSchema, type BrowserView} from './connections';
 
-// A website's browser as the web app is told of it: none open; the person signing in; an agent's,
-// by its task; and one an agent handed the person, by its task and why.
-describe('a website’s browser', () => {
+// A profile's browser as the web app is told of it: none open; the person's own; an agent's, by
+// its task; and one an agent handed the person, by its task and why.
+describe('a profile’s browser', () => {
 	test('reads each way it can be', () => {
 		const views: BrowserView[] = [
 			{session: null},

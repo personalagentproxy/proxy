@@ -12,15 +12,16 @@ import {getAllowedOrigin} from '../../server/middleware/allowed-origin';
 import {authenticateApiRequest} from '../../utils/auth';
 import {requireViewerOf} from '../../utils/user-org';
 import {runLiveView} from './live-view';
-import {requireOwnWebsite} from './routes';
-import {browserOffered, noLongerPersons, reachPersons} from './sessions';
+import {browserOffered} from './profiles';
+import {NOT_OFFERED, requireOwnProfile} from './routes';
+import {noLongerPersons, reachPersons} from './sessions';
 
 /**
  * The live view's socket (`@proxy/contracts/live-view`), the api's one WebSocket: an upgrade of
  * `GET /api/orgs/:org/connections/:connectionId/browser/live`, taken on the server itself, since
  * express sees no upgrades. It is the browser routes' guards over again: the web app's own origin
- * (a page elsewhere can open a socket with the person's cookie), signed in, and the website
- * connection their own. Refused, the upgrade is answered with the error's status and closed; once
+ * (a page elsewhere can open a socket with the person's cookie), signed in, and the browser
+ * profile their own. Refused, the upgrade is answered with the error's status and closed; once
  * open, what keeps the view from starting, as the browser not being the person's, is said in an
  * `ended` event, which the web app shows.
  */
@@ -55,9 +56,9 @@ function authorize(request: IncomingMessage, asked: Asked): Promise<Result<strin
 		const {userId} = $(await authenticateApiRequest(request.headers));
 		const viewer = $(await requireViewerOf(userId, asked.org));
 		if (!(await browserOffered(viewer))) {
-			return $(Err(ApiErr.unavailable('Websites are not offered here.')));
+			return $(Err(ApiErr.unavailable(NOT_OFFERED)));
 		}
-		const connection = $(await requireOwnWebsite(viewer, asked.connectionId));
+		const connection = $(await requireOwnProfile(viewer, asked.connectionId));
 		return connection.id;
 	});
 }

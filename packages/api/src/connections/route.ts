@@ -17,10 +17,12 @@ import {getMemberOrganization, listMembers} from '@proxy/db/organization';
 import {FILES_DEFAULT_ACTIONS, FILES_INTEGRATION_ID, VAULT_DEFAULT_ACTIONS, VAULT_INTEGRATION_ID} from '@proxy/integrations';
 
 import type {AuthenticatedRequest} from '../server/middleware/require-auth';
-import {isBuiltIn, parseActionChanges, requireIntegration} from '../utils/connection-actions';
+import {integrationOf, isBuiltIn, parseActionChanges, requireIntegration} from '../utils/connection-actions';
 import {requireViewer} from '../utils/user-org';
 import {NAMED_AFTER_ORGANIZATION} from '../orgs/starter-connections';
 import {ensureSandboxConnection} from '../native/sandbox/connections';
+import {ensureBrowserProfile} from '../native/browser/profiles';
+import {offeredHere} from './offered';
 import {respond, respondAll} from './connection-response';
 import {beforeDisconnect} from './disconnect';
 import {apiIntegration} from './integrations';
@@ -33,7 +35,13 @@ export function handleListConnectionsRoute(request: AuthenticatedRequest): Promi
 	return Do(async ($) => {
 		const viewer = $(await requireViewer(request));
 		$(await ensureSandboxConnection(viewer));
-		return {connections: $(await respondAll($(await listConnectionsWithCredential(viewer))))};
+		$(await ensureBrowserProfile(viewer));
+		const offered = await offeredHere(viewer);
+		const rows = $(await listConnectionsWithCredential(viewer)).filter((row) => {
+			const integration = integrationOf(row);
+			return integration === undefined || offered(integration);
+		});
+		return {connections: $(await respondAll(rows))};
 	});
 }
 
@@ -147,7 +155,7 @@ export function handleSetConnectionSharingRoute(request: AuthenticatedRequest): 
  * `PUT /api/orgs/:org/connections/:connectionId/org`: moves a connection into another organization
  * the person is in, `{org}` by its slug, where it is theirs alone: who it was shared with here and
  * what agents here were set to do with it stay behind, and agents here lose it at once, a
- * website's open browser closed first. Its credential, its defaults, a vault's entries and a
+ * browser profile's open browser closed first. Its credential, its defaults, a vault's entries and a
  * drive's files go with it. Only whoever's it is moves it; a built-in connection is each member's
  * in each organization, and stays.
  */
@@ -165,7 +173,7 @@ export function handleMoveConnectionRoute(request: AuthenticatedRequest): Promis
 			return $(Err(ApiErr.validationError(`The connection is in ${target.name} already`)));
 		}
 
-		// A vault and a drive are called by their organization's name, as they are when made.
+		// A vault, a drive and a browser profile are called by their organization's name, as they are when made.
 		const account = NAMED_AFTER_ORGANIZATION.includes(row.integrationId) ? target.name : row.account;
 		await apiIntegration(row.integrationId)?.beforeMove?.(row);
 		const moved = $(await moveConnection({connectionId, ownerUserId: viewer.userId, fromOrgId: viewer.orgId, toOrgId: target.id, account}));

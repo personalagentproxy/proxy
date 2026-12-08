@@ -98,7 +98,7 @@ services:
         value: http://proxy-internal:3100
       - key: SANDBOX_SERVICE_TOKEN
         sync: false
-      # The same service runs the browsers websites are signed in to, and takes the same token.
+      # The same service runs browser profiles' browsers, and takes the same token.
       - key: BROWSER_SERVICE_URL
         value: http://proxy-internal:3100
       - key: BROWSER_SERVICE_TOKEN

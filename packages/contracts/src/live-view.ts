@@ -1,7 +1,7 @@
 import {z} from 'zod';
 
 /**
- * A website connection's live view: the browser the person drives, shown in the web app as the
+ * A browser profile's live view: the browser the person drives, shown in the web app as the
  * api streams it, over a WebSocket at `/api/orgs/:org/connections/:connectionId/browser/live`,
  * open to the connection's owner while the browser is theirs. The api sends each picture of the
  * page as a binary message, a JPEG at the browser's own size, and what else changes as JSON
@@ -74,7 +74,7 @@ export const liveViewEventSchema = z.discriminatedUnion('type', [
 
 export type LiveViewEvent = z.infer<typeof liveViewEventSchema>;
 
-/** Where an organization's website connection's live view is, under the api's origin. */
+/** Where an organization's browser profile's live view is, under the api's origin. */
 export function liveViewPath(org: string, connectionId: string): string {
 	return `/api/orgs/${encodeURIComponent(org)}/connections/${encodeURIComponent(connectionId)}/browser/live`;
 }

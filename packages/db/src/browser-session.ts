@@ -6,8 +6,8 @@ import {type ApiError, Do, wrapDb} from '@proxy/utils';
 import {db} from '.';
 
 /**
- * Browser sessions (schema.prisma BrowserSession): the browser open on a website's connection, at
- * most one a connection, kept as its backend's ref and who drives it. The api's native/browser
+ * Browser sessions (schema.prisma BrowserSession): the browser open on a browser profile, at most
+ * one a profile, kept as its backend's ref and who drives it. The api's native/browser
  * module reads and writes them; opening one is fenced on the connection having none, so two
  * requests opening one at once never both keep a browser. An agent's is held by one task at a time,
  * as a sandbox is, and taking it is fenced on the task it was held by; handed to the person, it

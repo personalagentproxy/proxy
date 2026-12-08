@@ -1,7 +1,7 @@
 import {describe, expect, test} from 'bun:test';
 
 import {effectiveActions} from './access';
-import {INTEGRATIONS} from './catalog';
+import {BROWSER_DEFAULT_ACTIONS, INTEGRATIONS} from './catalog';
 
 describe('catalog', () => {
 	test('lists high-risk actions last in every group of every integration, as every page shows them in this order', () => {
@@ -43,23 +43,36 @@ describe('catalog', () => {
 	});
 });
 
-// A website's pages are read with Read pages; clicking, typing and choosing on them is Click and
-// type, which can change or submit anything the account can, so it is high risk, and counts only
-// with Read pages, since an agent acts on the page it read.
-describe('a website', () => {
-	const website = INTEGRATIONS.find((integration) => integration.id === 'website');
+// A profile's pages are read with Read pages; clicking, typing and choosing on them is Click and
+// type, which can change or submit anything the person's accounts can, so it is high risk, and
+// counts only with Read pages, since an agent acts on the page it read. A profile is made, as a
+// vault is: each member's own, and more beside it, behind the experiment.
+describe('a browser profile', () => {
+	const browser = INTEGRATIONS.find((integration) => integration.id === 'browser');
+
+	test('is native and made, called a profile holding sign-ins, behind the browser experiment, connected on no form', () => {
+		expect(browser).toMatchObject({
+			name: 'Browser',
+			native: true,
+			made: {one: 'profile', holds: 'sign-ins'},
+			experiment: 'browser',
+		});
+		expect(browser?.form).toBeUndefined();
+		expect(browser?.signIn).toBeUndefined();
+		expect(BROWSER_DEFAULT_ACTIONS).toEqual(['read', 'act']);
+	});
 
 	test('has Click and type, high risk, after Read pages, and only with it', () => {
-		expect(website?.actions.map(({id, risk, requires}) => ({id, risk, requires}))).toEqual([
+		expect(browser?.actions.map(({id, risk, requires}) => ({id, risk, requires}))).toEqual([
 			{id: 'read', risk: 'medium', requires: undefined},
 			{id: 'act', risk: 'high', requires: 'read'},
 		]);
-		expect(website && effectiveActions(website, ['act'])).toEqual([]);
-		expect(website && effectiveActions(website, ['read', 'act'])).toEqual(['read', 'act']);
+		expect(browser && effectiveActions(browser, ['act'])).toEqual([]);
+		expect(browser && effectiveActions(browser, ['read', 'act'])).toEqual(['read', 'act']);
 	});
 
 	test('acts on a page with the tools that need Click and type, each taking a ref', () => {
-		const acting = (website?.tools ?? []).filter((tool) => tool.action === 'act');
+		const acting = (browser?.tools ?? []).filter((tool) => tool.action === 'act');
 		expect(acting.map((tool) => tool.name)).toEqual([
 			'browser_click',
 			'browser_type',
@@ -69,6 +82,18 @@ describe('a website', () => {
 			expect(tool.inputSchema.required, tool.name).toContain('ref');
 			expect(tool.readOnly, tool.name).toBeUndefined();
 			expect(tool.description, tool.name).toContain('An element is given by its ref');
+		}
+	});
+
+	test('says nothing of one site: its tools and actions are of any page, in the profile', () => {
+		const said = [
+			browser?.description ?? '',
+			...(browser?.actions ?? []).map((action) => action.description),
+			...(browser?.tools ?? []).map((tool) => JSON.stringify(tool)),
+		].map((text) => text.toLowerCase());
+		for (const text of said) {
+			expect(text).not.toMatch(/\bthe site\b/);
+			expect(text).not.toContain('website');
 		}
 	});
 });

@@ -36,10 +36,12 @@ import {needsSignIn, signInNeededError, unavailableActions, unavailableError} fr
 import {isRecordStore, type Connector, type DataRecord, type RecordStore, type RecordTarget, type RecordValues} from '../records/connector';
 import {connectorFor} from '../records/connectors';
 import {parseRecordValues} from '../records/record-values';
-import {loadConnection} from '../records/target';
+import {loadConnection, type LoadedConnection} from '../records/target';
 import {log as serverLog} from '../observability/log';
 import {integrationOf} from '../utils/connection-actions';
 import {ensureSandboxConnection} from '../native/sandbox/connections';
+import {ensureBrowserProfile} from '../native/browser/profiles';
+import {offeredHere} from '../connections/offered';
 import type {NativeToolRun} from '../native/tool';
 import {requireOpenTask} from './tasks';
 import {isPlainObject, parseToolParams} from './tool-params';
@@ -81,17 +83,34 @@ export function requireAgent(signedIn: SignedInAgent): Promise<Result<AgentRow, 
 }
 
 /**
- * Who the agent is and what it can do with each connection it reaches; connections it can't use
- * are left out, but for one with no sign-in that it could use once signed in to again, listed with
+ * A connection the agent reaches, with its integration: one whose integration isn't offered here,
+ * as browser profiles once their experiment is off, is not found, as it isn't listed.
+ */
+export function loadAgentConnection(signedIn: SignedInAgent, connectionId: string): Promise<Result<LoadedConnection, ApiError>> {
+	return Do(async ($) => {
+		const [loaded, offered] = await Promise.all([loadConnection(agentViewer(signedIn), connectionId), offeredHere(signedIn)]);
+		const found = $(loaded);
+		if (!offered(found.integration)) {
+			return $(Err(ApiErr.notFound('connection', connectionId)));
+		}
+		return found;
+	});
+}
+
+/**
+ * Who the agent is and what it can do with each connection it reaches; connections it can't use,
+ * or whose integration isn't offered here, are left out, but for one with no sign-in that it could use once signed in to again, listed with
  * nothing it can do (`signInNeeded`), so the agent can tell the person.
  */
 export function listAgentConnections(signedIn: SignedInAgent): Promise<Result<z.infer<typeof agentAccessSchema>, ApiError>> {
 	return Do(async ($) => {
 		const agent = $(await requireAgent(signedIn));
 		$(await ensureSandboxConnection(agentViewer(signedIn)));
+		$(await ensureBrowserProfile({...agentViewer(signedIn), experiments: signedIn.experiments}));
+		const offered = await offeredHere(signedIn);
 		const connections = $(await listConnectionsWithCredential(agentViewer(signedIn))).flatMap((connection) => {
 			const integration = integrationOf(connection);
-			if (!integration) {
+			if (!integration || !offered(integration)) {
 				return [];
 			}
 			const actions = actionsOf(agent, connection, integration, unavailableActions(connection));
@@ -124,7 +143,7 @@ export function listAgentConnections(signedIn: SignedInAgent): Promise<Result<z.
 export function listAgentTools(signedIn: SignedInAgent, connectionId: string): Promise<Result<Tool[], ApiError>> {
 	return Do(async ($) => {
 		const agent = $(await requireAgent(signedIn));
-		const {connection, integration} = await withFreshTools($(await loadConnection(agentViewer(signedIn), connectionId)));
+		const {connection, integration} = await withFreshTools($(await loadAgentConnection(signedIn, connectionId)));
 		return allowedTools(integration, actionsOf(agent, connection, integration, unavailableActions(connection)));
 	});
 }
@@ -141,7 +160,7 @@ export type RefreshedTools = {tools: Tool[]; notAllowed: string[]};
 export function refreshAgentTools(signedIn: SignedInAgent, connectionId: string): Promise<Result<RefreshedTools, ApiError>> {
 	return Do(async ($) => {
 		const agent = $(await requireAgent(signedIn));
-		const {connection, integration} = $(await loadConnection(agentViewer(signedIn), connectionId));
+		const {connection, integration} = $(await loadAgentConnection(signedIn, connectionId));
 		if (actionsOf(agent, connection, integration, []).length === 0) {
 			return $(Err(ApiErr.notFound('connection', connectionId)));
 		}
@@ -149,7 +168,7 @@ export function refreshAgentTools(signedIn: SignedInAgent, connectionId: string)
 			return $(Err(ApiErr.validationError(`${integration.name}’s tools are built in: only a custom MCP server’s can be asked for again.`)));
 		}
 		if (needsSignIn(connection)) {
-			return $(Err(signInNeededError(integration, connection, connectionPage(signedIn.orgSlug, connection.id))));
+			return $(Err(signInNeededError(integration, connection.account, connectionPage(signedIn.orgSlug, connection.id))));
 		}
 		const refreshed = $(await refreshCustomTools(connection));
 		const actions = actionsOf(agent, refreshed.connection, refreshed.integration, unavailableActions(refreshed.connection));
@@ -273,11 +292,7 @@ export function runAgentTool(caller: TaskCaller, connectionId: string, toolName:
 	return Do(async ($) => {
 		const startedAt = Date.now();
 		// None of the three needs another's answer, so they are read at once; a refusal still comes in this order.
-		const [agentRead, taskRead, connectionRead] = await Promise.all([
-			requireAgent(caller.agent),
-			requireOpenTask(caller.agent, caller.taskId),
-			loadConnection(agentViewer(caller.agent), connectionId),
-		]);
+		const [agentRead, taskRead, connectionRead] = await Promise.all([requireAgent(caller.agent), requireOpenTask(caller.agent, caller.taskId), loadAgentConnection(caller.agent, connectionId)]);
 		const agent = $(agentRead);
 		$(taskRead);
 		// A custom server's tool the kept list lacks may be one the server added since.
@@ -330,7 +345,7 @@ export function actionRefusal(
 		return ApiErr.forbidden();
 	}
 	if (needsSignIn(connection)) {
-		return signInNeededError(integration, connection, page);
+		return signInNeededError(integration, connection.account, page);
 	}
 	const required = integration.actions.find((action) => action.id === actionId)?.requires;
 	return unavailableError(integration, unavailable.includes(actionId) || required === undefined ? actionId : required);
@@ -385,7 +400,7 @@ export type RunTarget = {caller: TaskCaller; agent: AgentRow; connection: Connec
 export function loadRunTarget(caller: TaskCaller, connectionId: string): Promise<Result<RunTarget, ApiError>> {
 	return Do(async ($) => {
 		const startedAt = Date.now();
-		const [agentRead, connectionRead] = await Promise.all([requireAgent(caller.agent), loadConnection(agentViewer(caller.agent), connectionId)]);
+		const [agentRead, connectionRead] = await Promise.all([requireAgent(caller.agent), loadAgentConnection(caller.agent, connectionId)]);
 		const agent = $(agentRead);
 		const {connection, integration} = $(connectionRead);
 		return {caller, agent, connection, integration, startedAt};

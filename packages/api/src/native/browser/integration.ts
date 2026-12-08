@@ -1,29 +1,18 @@
 import type {ApiIntegration} from '../../connections/integration';
-import {handleCloseBrowserRoute, handleConnectWebsiteRoute, handleFinishSignInRoute, handleGetBrowserRoute, handleStartSignInRoute} from './routes';
 import {closeBeforeMove, closeBrowser} from './sessions';
 import {runBrowserClick, runBrowserClose, runBrowserHandOver, runBrowserOpen, runBrowserRead, runBrowserScreenshot, runBrowserSelect, runBrowserType} from './tools';
 
 /**
- * A website, connected by its address and signed in to in a browser on its page, whose pages agents
- * read and act on in a browser of their own, which they hand to the person for a step of theirs.
- * Deleting it closes its browser, where one is open, whoever drives it, saving
- * nothing; moving it to another organization closes it too, one a task holds saving its sign-in
- * first.
+ * A browser profile, each member's own and more made beside it, as a vault is, never connected,
+ * whose browser the person opens on its page to sign in to sites (routes.ts, mounted with the
+ * vault's and the drive's), and in which agents read and act on any page in a browser of their
+ * own, which they hand to the person for a step of theirs. Deleting one closes its browser, where
+ * one is open, whoever drives it, saving nothing; moving one to another organization closes it
+ * too, saving what it holds first, as every other close does.
  */
-export const WEBSITE_INTEGRATION: ApiIntegration = {
-	id: 'website',
+export const BROWSER_INTEGRATION: ApiIntegration = {
+	id: 'browser',
 	connectors: {},
-	connect: {
-		kind: 'website',
-		name: 'website',
-		routes: () => ({
-			handleConnect: handleConnectWebsiteRoute,
-			handleStartSignIn: handleStartSignInRoute,
-			handleGetBrowser: handleGetBrowserRoute,
-			handleFinishSignIn: handleFinishSignInRoute,
-			handleCloseBrowser: handleCloseBrowserRoute,
-		}),
-	},
 	tools: {
 		browser_open: runBrowserOpen,
 		browser_read: runBrowserRead,

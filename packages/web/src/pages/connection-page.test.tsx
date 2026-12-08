@@ -776,18 +776,18 @@ describe('ConnectionPage', () => {
 		expect(screen.getByRole('link', {name: 'Add repositories'})).toBeDefined();
 	});
 
-	const website: Connection = {
+	const profile: Connection = {
 		...mailbox,
-		integrationId: 'website',
-		account: 'shop.example.com',
-		defaults: [],
-		signInNeeded: true,
+		integrationId: 'browser',
+		account: 'Acme',
+		name: 'Shopping',
+		defaults: ['read', 'act'],
 	};
 
-	test('a website no one signed in to opens on its sign-in, for its owner, and offers reading its pages once signed in', async () => {
+	test('a browser profile opens on its browser, for its owner, offering to open it, and its permissions read and act on pages', async () => {
 		renderConnectionPage(
 			'/acme/connections/conn-1',
-			website,
+			profile,
 			[claude],
 			null,
 			null,
@@ -796,13 +796,11 @@ describe('ConnectionPage', () => {
 			null,
 			null,
 			null,
-			{
-				session: null,
-			},
+			{session: null},
 		);
 
-		expect(await screen.findByRole('button', {name: 'Sign in'})).toBeDefined();
-		// Signed in to on its own tab, not disconnected and connected again.
+		expect(await screen.findByRole('button', {name: 'Open the browser'})).toBeDefined();
+		expect(screen.queryByRole('button', {name: /Sign in/})).toBeNull();
 		expect(screen.queryByText(/Disconnect it and connect it again/)).toBeNull();
 		expect(tabs()).toEqual([
 			['Browser', 'page'],
@@ -814,10 +812,10 @@ describe('ConnectionPage', () => {
 		expect(await screen.findByText('Read pages')).toBeDefined();
 	});
 
-	test('a website signed in to is signed in to again; one being signed in to shows its browser, with Done and Cancel', async () => {
+	test('a profile’s browser the person opened shows its live view, and is closed by saving it', async () => {
 		renderConnectionPage(
 			'/acme/connections/conn-1',
-			{...website, signInNeeded: false},
+			profile,
 			[claude],
 			null,
 			null,
@@ -826,42 +824,34 @@ describe('ConnectionPage', () => {
 			null,
 			null,
 			null,
-			{session: null},
+			{session: {controller: 'person', task: null, reason: null}},
 		);
-		expect(await screen.findByRole('button', {name: 'Sign in again'})).toBeDefined();
-		cleanup();
-
-		renderConnectionPage(
-			'/acme/connections/conn-1',
-			website,
-			[claude],
-			null,
-			null,
-			null,
-			null,
-			null,
-			null,
-			null,
-			{
-				session: {
-					controller: 'person',
-					task: null,
-					reason: null,
-				},
-			},
-		);
-		expect(
-			await screen.findByRole('img', {name: 'A browser open on shop.example.com'}),
-		).toBeDefined();
-		expect(screen.getByRole('button', {name: 'Done'})).toBeDefined();
-		expect(screen.getByRole('button', {name: 'Cancel'})).toBeDefined();
+		expect(await screen.findByRole('img', {name: 'The profile’s browser'})).toBeDefined();
+		expect(screen.getByText(/your sign-ins are saved as it closes/)).toBeDefined();
+		expect(screen.queryByRole('button', {name: 'Done'})).toBeNull();
+		expect(screen.queryByRole('button', {name: 'Cancel'})).toBeNull();
 		expect(screen.queryByText(/handed you the browser/)).toBeNull();
+
+		const fetch = spyOn(globalThis, 'fetch').mockResolvedValue(
+			new Response(JSON.stringify({session: null}), {
+				headers: {'content-type': 'application/json'},
+			}),
+		);
+		try {
+			fireEvent.click(screen.getByRole('button', {name: 'Close'}));
+			await waitFor(() => expect(fetch).toHaveBeenCalled());
+			expect(
+				fetch.mock.calls.map(([url, options]) => [String(url), options?.method]),
+			).toContainEqual(['/api/orgs/acme/connections/conn-1/browser/done', 'POST']);
+		} finally {
+			fetch.mockRestore();
+		}
 	});
 
 	test('a browser an agent handed over says which task and why, shows its live view, and offers giving it back or closing it', async () => {
 		renderConnectionPage(
 			'/acme/connections/conn-1',
-			{...website, signInNeeded: false},
+			profile,
 			[claude],
 			null,
 			null,
@@ -884,7 +874,7 @@ describe('ConnectionPage', () => {
 		expect(
 			screen.getByText('The cart holds 2 items, $34.10 in all: place the order.'),
 		).toBeDefined();
-		expect(screen.getByRole('img', {name: 'A browser open on shop.example.com'})).toBeDefined();
+		expect(screen.getByRole('img', {name: 'The profile’s browser'})).toBeDefined();
 		expect(screen.getByRole('button', {name: 'Give it back'})).toBeDefined();
 		expect(screen.getByRole('button', {name: 'Close it'})).toBeDefined();
 		expect(screen.queryByRole('button', {name: 'Done'})).toBeNull();
@@ -894,7 +884,7 @@ describe('ConnectionPage', () => {
 	test('a browser an agent has says which task has it, with no live view, and can be looked at again', async () => {
 		renderConnectionPage(
 			'/acme/connections/conn-1',
-			{...website, signInNeeded: false},
+			profile,
 			[claude],
 			null,
 			null,
@@ -915,14 +905,14 @@ describe('ConnectionPage', () => {
 			await screen.findByText(/The task “Order the blue socks” is using the browser now/),
 		).toBeDefined();
 		expect(screen.getByRole('button', {name: 'Refresh'})).toBeDefined();
-		expect(screen.queryByRole('img', {name: 'A browser open on shop.example.com'})).toBeNull();
-		expect(screen.queryByRole('button', {name: /Sign in/})).toBeNull();
+		expect(screen.queryByRole('img', {name: 'The profile’s browser'})).toBeNull();
+		expect(screen.queryByRole('button', {name: 'Open the browser'})).toBeNull();
 	});
 
-	test('a website another member shared has no browser tab: it is signed in to as them', async () => {
+	test('a profile another member shared has no browser tab: only its owner opens it', async () => {
 		renderConnectionPage(
 			'/acme/connections/conn-1',
-			{...website, ownerUserId: 'user-2', owner: 'Dana', sharedWithEveryone: true, shared: true},
+			{...profile, ownerUserId: 'user-2', owner: 'Dana', sharedWithEveryone: true, shared: true},
 			[claude],
 			null,
 			null,
@@ -935,7 +925,7 @@ describe('ConnectionPage', () => {
 		);
 		expect(await screen.findByRole('button', {name: 'Permissions'})).toBeDefined();
 		expect(tabs().map(([name]) => name)).not.toContain('Browser');
-		expect(screen.getByText(/until Dana, who connected it, signs in again/)).toBeDefined();
+		expect(screen.queryByRole('button', {name: 'Open the browser'})).toBeNull();
 	});
 });
 

@@ -10,7 +10,7 @@ import type {Step} from './act';
 import type {Screenshot} from './screenshot';
 
 /**
- * A website's tools on the fake browser backend, with the database's rows kept in memory, the
+ * A browser profile's tools on the fake browser backend, with the database's rows kept in memory, the
  * browser Playwright reaches stood in for by one that keeps cookies, and the page itself (page.ts:
  * going somewhere, reading it; act.ts: acting on it) by one that records what it was asked, so the
  * sessions are what is tested: who may use the browser, when one is started, what is saved when it
@@ -89,17 +89,17 @@ const SAVED = {
 	origins: [{origin: 'https://help.shop.example.com', localStorage: [{name: 'seen', value: 'h-1'}]}],
 };
 
-const website = {
-	id: 'site-1',
-	integrationId: 'website',
+const profile = {
+	id: 'profile-1',
+	integrationId: 'browser',
 	orgId: 'org-1',
 	ownerUserId: 'user-1',
 	sharedWithEveryone: false,
 	shares: [],
-	account: 'shop.example.com',
+	account: 'Workspace',
 	createdAt: new Date('2026-11-01T00:00:00Z'),
 	tools: null,
-	name: null,
+	name: 'Shopping' as string | null,
 	defaults: [{actionId: 'read'}],
 	credential: null as string | null,
 	credentialRejectedAt: null as Date | null,
@@ -107,7 +107,7 @@ const website = {
 
 const updateConnectionCredential = mock(async () => Ok(true));
 
-mock.module('@proxy/db/connection', () => ({updateConnectionCredential, getConnectionWithCredentialById: async () => Ok({...website})}));
+mock.module('@proxy/db/connection', () => ({updateConnectionCredential, getConnectionWithCredentialById: async () => Ok({...profile})}));
 
 // Readable stand-ins for encryption, so a test can see what was stored.
 mock.module('../../utils/secret-crypto', () => ({
@@ -148,7 +148,7 @@ mock.module('playwright-core', () => ({
 
 // The page: where it was taken, and what reading it answers.
 const realPage = await import('./page');
-const goTo = mock(async (_context: unknown, _site: string, _asked: string | undefined): Promise<Result<void, ApiError>> => Ok(undefined));
+const goTo = mock(async (_context: unknown, _asked: string): Promise<Result<void, ApiError>> => Ok(undefined));
 const readPage = mock(async (_context: unknown, part: number): Promise<Result<string, ApiError>> => Ok(`Page: Account (part ${part})`));
 
 mock.module('./page', () => ({...realPage, goTo, readPage}));
@@ -185,14 +185,15 @@ const {closeBeforeMove} = await import('./sessions');
 const signedIn = {agentId: 'agent-1', orgId: 'org-1', ownerUserId: 'user-1', providerId: 'claude', name: 'Claude', orgSlug: 'acme', experiments: []};
 
 function run(taskId: string, params: Record<string, unknown> = {}) {
-	return {caller: {agent: signedIn, via: 'mcp' as const, taskId}, connection: {...website}, params};
+	return {caller: {agent: signedIn, via: 'mcp' as const, taskId}, connection: {...profile}, params};
 }
 
 beforeEach(() => {
 	mock.clearAllMocks();
 	sessions.clear();
 	backend = fakeBrowserBackend();
-	website.credential = `enc:${JSON.stringify(SAVED)}`;
+	profile.credential = `enc:${JSON.stringify(SAVED)}`;
+	profile.name = 'Shopping';
 	browser.cookies = [];
 	browser.restored = [];
 	browser.connectedTo = [];
@@ -202,47 +203,72 @@ beforeEach(() => {
 });
 
 describe('opening a page', () => {
-	test('starts a browser for the task, the sign-in restored into it, and answers with the page asked for', async () => {
-		expect((await runBrowserOpen(run('task-1', {url: '/account'}))).unwrap()).toBe('Page: Account (part 1)');
+	test('starts a browser for the task, the sign-ins restored into it, and answers with the page asked for', async () => {
+		expect((await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/account'}))).unwrap()).toBe('Page: Account (part 1)');
 
 		expect(backend.running()).toEqual(['browser-1']);
-		expect(sessions.get('site-1')).toMatchObject({controller: 'agent', heldByTaskId: 'task-1', backendRef: 'browser-1'});
+		expect(sessions.get('profile-1')).toMatchObject({controller: 'agent', heldByTaskId: 'task-1', backendRef: 'browser-1'});
 		expect(browser.restored).toEqual(['session']);
-		expect(goTo.mock.calls.map(([, site, asked]) => [site, asked])).toEqual([['shop.example.com', '/account']]);
+		expect(goTo.mock.calls.map(([, asked]) => asked)).toEqual(['https://shop.example.com/account']);
 		expect(readPage.mock.calls.map(([, part]) => part)).toEqual([1]);
 	});
 
+	test('starts a profile never used empty, signed in nowhere', async () => {
+		profile.credential = null;
+		expect((await runBrowserOpen(run('task-1', {url: 'example.org'}))).isOk()).toBe(true);
+		expect(backend.running()).toEqual(['browser-1']);
+		expect(browser.restored).toEqual([]);
+	});
+
+	test('without an address, starts no browser, which would be at no page; with one open, answers with its page again', async () => {
+		expect((await runBrowserOpen(run('task-1'))).unwrapErr()).toMatchObject({kind: 'validation_error', message: expect.stringContaining('give url, the whole address of the page to open')});
+		expect(backend.running()).toEqual([]);
+
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/account'}));
+		expect((await runBrowserOpen(run('task-1'))).unwrap()).toBe('Page: Account (part 1)');
+		expect(goTo).toHaveBeenCalledTimes(1);
+	});
+
+	test('a path starts no browser, there being no page to go on from; in one open, it goes on from its page', async () => {
+		expect((await runBrowserOpen(run('task-1', {url: '/orders'}))).unwrapErr()).toMatchObject({kind: 'validation_error', message: expect.stringContaining('No browser is open in this profile')});
+		expect(backend.running()).toEqual([]);
+
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/account'}));
+		expect((await runBrowserOpen(run('task-1', {url: '/orders'}))).isOk()).toBe(true);
+		expect(goTo.mock.calls.map(([, asked]) => asked)).toEqual(['https://shop.example.com/account', '/orders']);
+	});
+
 	test('goes on in the browser the task, or a sub-task of it, has open, restoring nothing again', async () => {
-		await runBrowserOpen(run('task-1'));
-		const used = sessions.get('site-1')!.lastUsedAt;
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
+		const used = sessions.get('profile-1')!.lastUsedAt;
 		await Bun.sleep(5);
 		expect((await runBrowserOpen(run('sub-1', {url: '/orders'}))).isOk()).toBe(true);
 
 		expect(backend.running()).toEqual(['browser-1']);
 		expect(browser.restored).toEqual(['session']);
-		expect(sessions.get('site-1')!.heldByTaskId).toBe('task-1');
-		expect(sessions.get('site-1')!.lastUsedAt > used).toBe(true);
+		expect(sessions.get('profile-1')!.heldByTaskId).toBe('task-1');
+		expect(sessions.get('profile-1')!.lastUsedAt > used).toBe(true);
 	});
 
 	test('refuses another task while the one holding it is under way, naming it; takes it over once that one is done', async () => {
-		await runBrowserOpen(run('task-1'));
-		expect((await runBrowserOpen(run('task-2'))).unwrapErr()).toMatchObject({
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
+		expect((await runBrowserOpen(run('task-2', {url: 'https://shop.example.com/'}))).unwrapErr()).toMatchObject({
 			kind: 'conflict',
-			message: 'The browser on shop.example.com is in use by the task “Find the last order”. Come back once that task is done, or it closes its browser.',
+			message: 'This profile’s browser is in use by the task “Find the last order”. Come back once that task is done, or it closes its browser.',
 		});
 		expect(goTo).toHaveBeenCalledTimes(1);
 
-		sessions.set('site-1', {...sessions.get('site-1')!, heldByTaskId: 'done'});
-		expect((await runBrowserOpen(run('task-2'))).isOk()).toBe(true);
-		expect(sessions.get('site-1')!.heldByTaskId).toBe('task-2');
+		sessions.set('profile-1', {...sessions.get('profile-1')!, heldByTaskId: 'done'});
+		expect((await runBrowserOpen(run('task-2', {url: 'https://shop.example.com/'}))).isOk()).toBe(true);
+		expect(sessions.get('profile-1')!.heldByTaskId).toBe('task-2');
 		expect(backend.running()).toEqual(['browser-1']);
 	});
 
-	test('refuses every tool while the person is signing in, saying so', async () => {
-		sessions.set('site-1', {
+	test('refuses every tool while the person has the browser they opened, saying so', async () => {
+		sessions.set('profile-1', {
 			id: 's-1',
 			orgId: 'org-1',
-			connectionId: 'site-1',
+			connectionId: 'profile-1',
 			backendId: 'fake',
 			backendRef: (await backend.create({tenant: 'org-1', sessionId: 's-1'})).unwrap(),
 			heldByTaskId: null,
@@ -252,23 +278,16 @@ describe('opening a page', () => {
 			lastUsedAt: new Date(),
 			createdAt: new Date(),
 		});
-		const refusal = {kind: 'conflict', message: 'The person is signing in to shop.example.com in its browser just now, so it can’t be used. Try again in a few minutes.'};
+		const refusal = {kind: 'conflict', message: 'The person is using this profile’s browser just now, signing in to a site in it, so it can’t be used. Try again in a few minutes.'};
 
-		expect((await runBrowserOpen(run('task-1'))).unwrapErr()).toMatchObject(refusal);
+		expect((await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}))).unwrapErr()).toMatchObject(refusal);
 		expect((await runBrowserRead(run('task-1'))).unwrapErr()).toMatchObject(refusal);
 		expect((await runBrowserClose(run('task-1'))).unwrapErr()).toMatchObject(refusal);
-		expect(sessions.get('site-1')!.controller).toBe('person');
+		expect(sessions.get('profile-1')!.controller).toBe('person');
 		expect(goTo).not.toHaveBeenCalled();
 	});
 
-	test('opens no browser on a site never signed in to', async () => {
-		website.credential = null;
-		expect((await runBrowserOpen(run('task-1'))).unwrapErr()).toMatchObject({kind: 'validation_error', message: expect.stringContaining('isn’t signed in yet')});
-		expect(backend.running()).toEqual([]);
-		expect(sessions.size).toBe(0);
-	});
-
-	test('opens another site’s page, and refuses what is no web page’s address before a browser is started for it', async () => {
+	test('opens any site’s page, and refuses what is no web page’s address before a browser is started for it', async () => {
 		expect((await runBrowserOpen(run('task-1', {url: 'javascript:alert(1)'}))).unwrapErr()).toMatchObject({
 			kind: 'validation_error',
 			message: expect.stringContaining('is not the address of a web page'),
@@ -276,27 +295,27 @@ describe('opening a page', () => {
 		expect(backend.running()).toEqual([]);
 
 		expect((await runBrowserOpen(run('task-1', {url: 'https://other.example.org/a'}))).isOk()).toBe(true);
-		expect(goTo.mock.calls.map(([, , asked]) => asked)).toEqual(['https://other.example.org/a']);
+		expect(goTo.mock.calls.map(([, asked]) => asked)).toEqual(['https://other.example.org/a']);
 	});
 
 	test('starts another where the service closed the one the task had', async () => {
-		await runBrowserOpen(run('task-1'));
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		await backend.destroy('browser-1');
-		expect((await runBrowserOpen(run('task-1'))).isOk()).toBe(true);
+		expect((await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}))).isOk()).toBe(true);
 		expect(backend.running()).toEqual(['browser-2']);
 		expect(browser.restored).toEqual(['session', 'session']);
 	});
 
 	test('a page that won’t open is the agent’s to read', async () => {
-		goTo.mockResolvedValueOnce(realPage.addressOf('shop.example.com', 'mailto:dana@example.com', null).map(() => undefined));
-		expect((await runBrowserOpen(run('task-1'))).unwrapErr()).toMatchObject({kind: 'validation_error'});
+		goTo.mockResolvedValueOnce(realPage.addressOf('/orders', 'about:blank').map(() => undefined));
+		expect((await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}))).unwrapErr()).toMatchObject({kind: 'validation_error'});
 		expect(readPage).not.toHaveBeenCalled();
 	});
 });
 
 describe('reading the page again', () => {
 	test('reads the part asked for of the page the task’s browser is at', async () => {
-		await runBrowserOpen(run('task-1'));
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		expect((await runBrowserRead(run('task-1', {part: 2}))).unwrap()).toBe('Page: Account (part 2)');
 		expect((await runBrowserRead(run('task-1', {part: 0}))).unwrapErr()).toMatchObject({kind: 'validation_error'});
 	});
@@ -304,20 +323,20 @@ describe('reading the page again', () => {
 	test('with no browser open, says to open one, and starts none', async () => {
 		expect((await runBrowserRead(run('task-1'))).unwrapErr()).toMatchObject({
 			kind: 'conflict',
-			message: expect.stringContaining('No browser is open on shop.example.com: open a page with browser_open first.'),
+			message: expect.stringContaining('No browser is open in this profile: open a page with browser_open first.'),
 		});
 		expect(backend.running()).toEqual([]);
 	});
 
 	test('refuses another task’s browser', async () => {
-		await runBrowserOpen(run('task-1'));
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		expect((await runBrowserRead(run('task-2'))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('“Find the last order”')});
 	});
 });
 
 describe('taking a screenshot', () => {
 	test('makes a blob of the agent’s of a picture of the page the task’s browser is at, named for its host and when', async () => {
-		await runBrowserOpen(run('task-1'));
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		const answer = (await runBrowserScreenshot(run('task-1'))).unwrap();
 
 		expect(answer.split('\n')).toEqual([
@@ -331,23 +350,26 @@ describe('taking a screenshot', () => {
 	});
 
 	test('takes the whole page with whole', async () => {
-		await runBrowserOpen(run('task-1'));
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		expect((await runBrowserScreenshot(run('task-1', {whole: true}))).unwrap()).toStartWith('Took a screenshot of the whole page:');
 		expect(screenshotPage.mock.calls.map(([, whole]) => whole)).toEqual([true]);
 		expect((await runBrowserScreenshot(run('task-1', {whole: 'yes'}))).unwrapErr()).toMatchObject({kind: 'validation_error'});
 	});
 
-	test('of another site’s page, is named for that site', async () => {
-		await runBrowserOpen(run('task-1'));
+	test('of another site’s page, is named for that site, and of a page with no host, a screenshot', async () => {
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		screenshotPage.mockResolvedValueOnce(Ok({png: new Uint8Array([1]), title: 'Sign in', url: 'https://accounts.example.org/signin'}));
 		expect((await runBrowserScreenshot(run('task-1'))).unwrap()).toMatch(/^Name: accounts\.example\.org .*\.png$/m);
+
+		screenshotPage.mockResolvedValueOnce(Ok({png: new Uint8Array([1]), title: '', url: 'about:blank'}));
+		expect((await runBrowserScreenshot(run('task-1'))).unwrap()).toMatch(/^Name: Screenshot .*\.png$/m);
 	});
 
 	test('with no browser open, says to open one, and starts none; refuses another task’s browser', async () => {
-		expect((await runBrowserScreenshot(run('task-1'))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('No browser is open on shop.example.com')});
+		expect((await runBrowserScreenshot(run('task-1'))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('No browser is open in this profile')});
 		expect(backend.running()).toEqual([]);
 
-		await runBrowserOpen(run('task-1'));
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		expect((await runBrowserScreenshot(run('task-2'))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('“Find the last order”')});
 		expect(screenshotPage).not.toHaveBeenCalled();
 		expect(stored).toEqual([]);
@@ -356,7 +378,7 @@ describe('taking a screenshot', () => {
 
 describe('acting on the page', () => {
 	test('clicks, types and chooses on the page the task’s browser is at, by ref, answering with the page after', async () => {
-		await runBrowserOpen(run('task-1'));
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		expect((await runBrowserClick(run('task-1', {ref: 12}))).unwrap()).toBe('Page: after');
 		expect((await runBrowserType(run('task-1', {ref: '14', text: 'blue socks', submit: true}))).isOk()).toBe(true);
 		expect((await runBrowserType(run('task-1', {ref: 14, text: ''}))).isOk()).toBe(true);
@@ -374,14 +396,14 @@ describe('acting on the page', () => {
 	test('with no browser open, says to open one, and starts none', async () => {
 		expect((await runBrowserClick(run('task-1', {ref: 12}))).unwrapErr()).toMatchObject({
 			kind: 'conflict',
-			message: expect.stringContaining('No browser is open on shop.example.com: open a page with browser_open first.'),
+			message: expect.stringContaining('No browser is open in this profile: open a page with browser_open first.'),
 		});
 		expect(backend.running()).toEqual([]);
 		expect(act).not.toHaveBeenCalled();
 	});
 
 	test('refuses what isn’t a ref, or typing without text, saying what each takes', async () => {
-		await runBrowserOpen(run('task-1'));
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		expect((await runBrowserClick(run('task-1', {ref: 'Place order'}))).unwrapErr()).toMatchObject({kind: 'validation_error', message: expect.stringContaining('browser_click takes ref')});
 		expect((await runBrowserType(run('task-1', {ref: 14}))).unwrapErr()).toMatchObject({kind: 'validation_error', message: expect.stringContaining('browser_type takes ref and text')});
 		expect((await runBrowserSelect(run('task-1', {ref: 15}))).unwrapErr()).toMatchObject({kind: 'validation_error', message: expect.stringContaining('browser_select takes ref and option')});
@@ -389,7 +411,7 @@ describe('acting on the page', () => {
 	});
 
 	test('refuses another task’s browser', async () => {
-		await runBrowserOpen(run('task-1'));
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		expect((await runBrowserClick(run('task-2', {ref: 12}))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('“Find the last order”')});
 		expect(act).not.toHaveBeenCalled();
 	});
@@ -400,53 +422,58 @@ describe('handing the browser to the person', () => {
 
 	test('makes the task’s browser the person’s, with why, the task still holding it, its page at the front, and answers with the link to send them', async () => {
 		mockEnv.APP_URL = 'https://app.example.com';
-		await runBrowserOpen(run('task-1'));
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		const answer = (await runBrowserHandOver(run('task-1', {reason: `  ${REASON} `}))).unwrap();
 
-		expect(answer).toContain('The browser on shop.example.com is the person’s now, open on the page it was at.');
-		expect(answer).toContain('Send them this link: https://app.example.com/acme/connections/site-1, where they see what you asked');
+		expect(answer).toContain('The browser is the person’s now, open on the page it was at.');
+		expect(answer).toContain('Send them this link: https://app.example.com/acme/connections/profile-1, where they see what you asked');
 		expect(answer).toContain('Once they say they are done, read the page with browser_read');
-		expect(sessions.get('site-1')).toMatchObject({controller: 'person', reason: REASON, heldByTaskId: 'task-1'});
+		expect(sessions.get('profile-1')).toMatchObject({controller: 'person', reason: REASON, heldByTaskId: 'task-1'});
 		expect(browser.broughtToFront).toBe(1);
 		expect(backend.running()).toEqual(['browser-1']);
 	});
 
-	test('without an address of the server’s own, tells the agent where in the app the person finds it', async () => {
-		await runBrowserOpen(run('task-1'));
+	test('without an address of the server’s own, tells the agent where in the app the person finds it, by the profile’s name', async () => {
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		const answer = (await runBrowserHandOver(run('task-1', {reason: REASON}))).unwrap();
-		expect(answer).toContain('Tell them to open shop.example.com among their connections in Personal Agent Proxy, where they see what you asked');
+		expect(answer).toContain('Tell them to open “Shopping” among their connections in Personal Agent Proxy, where they see what you asked');
 		expect(answer).not.toContain('http');
+
+		sessions.set('profile-1', {...sessions.get('profile-1')!, controller: 'agent', reason: null});
+		profile.name = null;
+		expect((await runBrowserHandOver(run('task-1', {reason: REASON}))).unwrap()).toContain('Tell them to open “My browser” among their connections');
 	});
 
 	test('a sub-task hands over the browser the task above it holds, which keeps holding it', async () => {
-		await runBrowserOpen(run('task-1'));
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		expect((await runBrowserHandOver(run('sub-1', {reason: REASON}))).isOk()).toBe(true);
-		expect(sessions.get('site-1')).toMatchObject({controller: 'person', heldByTaskId: 'task-1'});
+		expect(sessions.get('profile-1')).toMatchObject({controller: 'person', heldByTaskId: 'task-1'});
 	});
 
 	test('with no browser open, says to open one, and hands nothing over', async () => {
-		expect((await runBrowserHandOver(run('task-1', {reason: REASON}))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('No browser is open on shop.example.com')});
+		expect((await runBrowserHandOver(run('task-1', {reason: REASON}))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('No browser is open in this profile')});
 		expect(sessions.size).toBe(0);
 	});
 
 	test('refuses a hand-over without a reason, or of another task’s browser', async () => {
-		await runBrowserOpen(run('task-1'));
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		expect((await runBrowserHandOver(run('task-1', {reason: ' '}))).unwrapErr()).toMatchObject({kind: 'validation_error', message: expect.stringContaining('browser_hand_over takes reason')});
 		expect((await runBrowserHandOver(run('task-2', {reason: REASON}))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('“Find the last order”')});
-		expect(sessions.get('site-1')!.controller).toBe('agent');
+		expect(sessions.get('profile-1')!.controller).toBe('agent');
 	});
 
 	test('while the person has it, refuses every tool, for any task, saying who handed it over, when and why, and to wait', async () => {
-		await runBrowserOpen(run('task-1'));
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		await runBrowserHandOver(run('task-1', {reason: REASON}));
-		sessions.set('site-1', {...sessions.get('site-1')!, lastUsedAt: new Date(Date.now() - 3 * 60_000 - 5_000)});
+		sessions.set('profile-1', {...sessions.get('profile-1')!, lastUsedAt: new Date(Date.now() - 3 * 60_000 - 5_000)});
 		const refusal = {
 			kind: 'conflict',
-			message: `The person has the browser on shop.example.com: it was handed to them by the task “Find the last order” 3 minutes ago, asking: “${REASON}” Nothing can be done in it until they give it back. Wait for them to say they are done, then read the page with browser_read and go on from it as they left it.`,
+			message: `The person has this profile’s browser: it was handed to them by the task “Find the last order” 3 minutes ago, asking: “${REASON}” Nothing can be done in it until they give it back. Wait for them to say they are done, then read the page with browser_read and go on from it as they left it.`,
 		};
 
 		expect((await runBrowserRead(run('task-1'))).unwrapErr()).toMatchObject(refusal);
 		expect((await runBrowserOpen(run('task-1', {url: '/cart'}))).unwrapErr()).toMatchObject(refusal);
+		expect((await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/cart'}))).unwrapErr()).toMatchObject(refusal);
 		expect((await runBrowserClick(run('task-1', {ref: 12}))).unwrapErr()).toMatchObject(refusal);
 		expect((await runBrowserClose(run('task-1'))).unwrapErr()).toMatchObject(refusal);
 		expect((await runBrowserHandOver(run('task-1', {reason: REASON}))).unwrapErr()).toMatchObject(refusal);
@@ -457,8 +484,8 @@ describe('handing the browser to the person', () => {
 		expect(backend.running()).toEqual(['browser-1']);
 	});
 
-	test('the sweeper leaves a handed-over browser for half an hour, then saves its sign-in and closes it', async () => {
-		await runBrowserOpen(run('task-1'));
+	test('the sweeper leaves a handed-over browser for half an hour, then saves what it holds and closes it', async () => {
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		await runBrowserHandOver(run('task-1', {reason: REASON}));
 		await sweepIdleBrowsers(new Date(Date.now() + 29 * 60_000));
 		expect(backend.running()).toEqual(['browser-1']);
@@ -471,30 +498,30 @@ describe('handing the browser to the person', () => {
 });
 
 describe('closing the browser', () => {
-	test('saves what it holds of the sign-in, keeping what was saved of origins no page is open on, then closes it', async () => {
-		await runBrowserOpen(run('task-1'));
+	test('saves what it holds, keeping what was saved of origins no page is open on, then closes it', async () => {
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		const renewed = [{...SAVED.cookies[0]!, value: 'renewed'}];
 		browser.cookies = renewed;
 
-		expect((await runBrowserClose(run('task-1'))).unwrap()).toBe('Closed the browser on shop.example.com, keeping its sign-in.');
+		expect((await runBrowserClose(run('task-1'))).unwrap()).toBe('Closed the browser, keeping its sign-ins in the profile.');
 		expect(updateConnectionCredential).toHaveBeenCalledWith({
-			connectionId: 'site-1',
+			connectionId: 'profile-1',
 			credential: `enc:${JSON.stringify({cookies: renewed, origins: [{origin: 'https://shop.example.com', localStorage: []}, ...SAVED.origins]})}`,
 		});
 		expect(backend.running()).toEqual([]);
 		expect(sessions.size).toBe(0);
-		expect((await runBrowserClose(run('task-1'))).unwrap()).toBe('No browser was open on shop.example.com.');
+		expect((await runBrowserClose(run('task-1'))).unwrap()).toBe('No browser was open in this profile.');
 	});
 
 	test('refuses closing another task’s browser, which stays open', async () => {
-		await runBrowserOpen(run('task-1'));
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		expect((await runBrowserClose(run('task-2'))).unwrapErr()).toMatchObject({kind: 'conflict'});
 		expect(backend.running()).toEqual(['browser-1']);
 		expect(updateConnectionCredential).not.toHaveBeenCalled();
 	});
 
 	test('a browser its service closed already just loses its row', async () => {
-		await runBrowserOpen(run('task-1'));
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		await backend.destroy('browser-1');
 		expect((await runBrowserClose(run('task-1'))).isOk()).toBe(true);
 		expect(updateConnectionCredential).not.toHaveBeenCalled();
@@ -502,7 +529,7 @@ describe('closing the browser', () => {
 	});
 
 	test('the sweeper saves and closes an agent’s browser left for 5 minutes, and leaves a newer one and a person’s', async () => {
-		await runBrowserOpen(run('task-1'));
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		await sweepIdleBrowsers(new Date(Date.now() + 4 * 60_000));
 		expect(backend.running()).toEqual(['browser-1']);
 
@@ -512,9 +539,9 @@ describe('closing the browser', () => {
 		expect(sessions.size).toBe(0);
 	});
 
-	test('moving the connection closes an agent’s browser, saving its sign-in first', async () => {
-		await runBrowserOpen(run('task-1'));
-		await closeBeforeMove({...website});
+	test('moving the profile closes an agent’s browser, saving what it holds first', async () => {
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
+		await closeBeforeMove({...profile});
 		expect(updateConnectionCredential).toHaveBeenCalledTimes(1);
 		expect(backend.running()).toEqual([]);
 	});

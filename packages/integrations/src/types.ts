@@ -125,7 +125,7 @@ export type IntegrationId =
 	| 'sandbox'
 	| 'files'
 	| 'chat'
-	| 'website';
+	| 'browser';
 
 // A tool of Personal Agent Proxy's own, with params of its own shape, as running a command in a
 // sandbox is: not a collection's list, open, write or command, which the catalog generates, nor a
@@ -177,9 +177,8 @@ export type Integration = {
 	mcpTools?: McpTool[];
 	// Connected on a form of its own rather than by signing in, at `/connections/new/<id>` in the web
 	// app and posted to `/api/orgs/:org/connections/<id>`: a mailbox with an app password, a database
-	// with a user's name and password, a bank through Plaid Link, a custom MCP server by its address,
-	// a website by its address, signed in to afterwards on the connection's page.
-	form?: 'email' | 'database' | 'bank' | 'server' | 'website';
+	// with a user's name and password, a bank through Plaid Link, a custom MCP server by its address.
+	form?: 'email' | 'database' | 'bank' | 'server';
 	// Connected by signing in to the provider, the sign-in starting at
 	// `/api/connections/<id>/start`: Google, and every integration built on its MCP server.
 	signIn?: true;

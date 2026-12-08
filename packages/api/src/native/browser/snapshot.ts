@@ -8,10 +8,10 @@ import {encryptSecret} from '../../utils/secret-crypto';
 import {readStoredJson} from '../../utils/stored-json';
 
 /**
- * What is kept of a website's sign-in: the browser's cookies, httpOnly and partitioned ones
- * included, and each origin's localStorage. It is a website connection's credential, encrypted,
- * read from a browser when the person is done signing in and restored into each new browser for
- * the site. IndexedDB and sessionStorage are not kept.
+ * What is kept of a browser profile's sign-ins: the browser's cookies, httpOnly and partitioned
+ * ones included, and each origin's localStorage. It is the profile's credential, encrypted, read
+ * from a browser as it closes, whoever has it, or as the person gives one back to an agent, and
+ * restored into each new browser of the profile. IndexedDB and sessionStorage are not kept.
  *
  * localStorage is read from the browser's open pages, each its own origin's, rather than from
  * Playwright's storage state: on a connection just made, as each use of the browser is, that knows

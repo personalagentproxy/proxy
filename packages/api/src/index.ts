@@ -33,7 +33,7 @@ async function startApiServer(): Promise<void> {
 	// (cli/github) streams its pack for as long as it takes. Node's default is five minutes, which
 	// Bun reports but doesn't enforce; the deadline on a request's headers stays.
 	server.requestTimeout = 0;
-	// The live view of a website's browser, the api's one WebSocket, which express doesn't see.
+	// The live view of a browser profile's browser, the api's one WebSocket, which express doesn't see.
 	server.on('upgrade', handleLiveViewUpgrade);
 	const port = Number(env.PORT) || 4000;
 

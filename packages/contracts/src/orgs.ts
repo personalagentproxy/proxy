@@ -16,10 +16,10 @@ export const orgSchema = z.object({
 	/** Whether it has been through the welcome flow, or skipped it; the web app shows it until then. */
 	onboarded: z.boolean(),
 	/**
-	 * Whether websites are offered in it: the `browser` experiment is on for it, and the server has
-	 * a browser service (BROWSER_SERVICE_URL). The api checks again on every route of theirs.
+	 * Whether browser profiles are offered in it: the `browser` experiment is on for it, and the
+	 * server has a browser service (BROWSER_SERVICE_URL). The api checks again on every route of theirs.
 	 */
-	websites: z.boolean(),
+	browser: z.boolean(),
 	memberCount: z.number(),
 	/** Invitations not taken up yet. */
 	invitationCount: z.number(),

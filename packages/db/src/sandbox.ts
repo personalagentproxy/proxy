@@ -4,8 +4,6 @@ import {ApiErr, type ApiError, Do, wrapDb} from '@proxy/utils';
 
 import {db} from '.';
 
-// The catalog's id for sandboxes (@proxy/integrations), which this package doesn't import.
-const SANDBOX_INTEGRATION_ID = 'sandbox';
 import type {SandboxState} from '@prisma/client';
 
 /**
@@ -165,43 +163,6 @@ export function listIdleRunningSandboxes(
 			select: sandboxSelect,
 			orderBy: {lastUsedAt: 'asc'},
 			take: limit,
-		}),
-	);
-}
-
-/**
- * The member's own Sandboxes connection in an organization, made where they have none, with
- * `defaults` and called by the organization's name, as their vault is. Once however many ask at
- * once: the second finds the first's.
- */
-export async function createMissingSandboxConnection(data: {
-	orgId: string;
-	userId: string;
-	defaults: string[];
-}): Promise<Result<void, ApiError>> {
-	const {orgId, userId, defaults} = data;
-	return wrapDb(() =>
-		db.$transaction(async (tx) => {
-			const org = await tx.organization.findUnique({where: {id: orgId}, select: {name: true}});
-			if (!org) {
-				return;
-			}
-			const found = await tx.connection.findFirst({
-				where: {orgId, integrationId: SANDBOX_INTEGRATION_ID, ownerUserId: userId},
-				select: {id: true},
-			});
-			if (found) {
-				return;
-			}
-			await tx.connection.create({
-				data: {
-					orgId,
-					ownerUserId: userId,
-					integrationId: SANDBOX_INTEGRATION_ID,
-					account: org.name,
-					defaults: {create: defaults.map((actionId) => ({actionId}))},
-				},
-			});
 		}),
 	);
 }

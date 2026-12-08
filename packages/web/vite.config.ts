@@ -19,7 +19,7 @@ export default defineConfig(({mode}) => {
 		// in production, where the api serves the built app itself.
 		server: {
 			proxy: {
-				// With WebSockets, which a website's live view is.
+				// With WebSockets, which a browser profile's live view is.
 				'/api/': {target: api, ws: true},
 				'/auth/': api,
 				'/agent-auth/': api,

@@ -30,6 +30,7 @@ import {handleGitHubApiRoute, handleGitHubGitRoute, handleGitHubIdentityRoute} f
 import {handleCliCallRoute} from '../cli/route';
 import {handleEditCustomMcpServerRoute, handleGetCustomMcpServerRoute, handleRefreshCustomMcpToolsRoute} from '../connections/custom/route';
 import {handleGitHubInstallationsRoute} from '../connections/github/route';
+import {handleCloseBrowserRoute, handleCreateProfileRoute, handleFinishBrowserRoute, handleGetBrowserRoute, handleOpenBrowserRoute} from '../native/browser/routes';
 import type {ApiIntegration} from '../connections/integration';
 import {apiIntegrations} from '../connections/integrations';
 import {
@@ -137,7 +138,7 @@ export function createApiRouter(): express.Router {
 	// sign-out must succeed without a valid session. The OAuth endpoints and the magic-link verify
 	// are top-level navigations (302 redirects); the magic-link send, sign-out and dev login are
 	// writes from the web app, so they take the `requireBrowserOrigin` CSRF guard.
-	router.get('/auth/methods', wrapAsyncRoute('Sign-in methods route', handleSignInMethodsRoute));
+	router.get('/auth/methods', handleSignInMethodsRoute);
 	router.get('/auth/google', wrapAsyncRoute('Google OAuth start route', handleGoogleStartRoute));
 	router.get('/auth/google/callback', wrapAsyncRoute('Google OAuth callback route', handleGoogleCallbackRoute));
 	router.post('/auth/email', requireBrowserOrigin, wrapAsyncRoute('Email sign-in route', handleEmailSignInRoute));
@@ -202,6 +203,13 @@ export function createApiRouter(): express.Router {
 	org.post('/connections/vault', withAuthResult('Create vault route', handleCreateVaultRoute));
 	// A drive beside the person's own is made the same way.
 	org.post('/connections/files', withAuthResult('Create drive route', handleCreateDriveRoute));
+	// And a browser profile, whose browser the person opens on its page (native/browser/routes.ts).
+	org.post('/connections/browser', withAuthResult('Create browser profile route', handleCreateProfileRoute));
+	const browser = '/connections/:connectionId/browser';
+	org.post(`${browser}/open`, withAuthResult('Open browser route', handleOpenBrowserRoute));
+	org.get(browser, withAuthResult('Get browser route', handleGetBrowserRoute));
+	org.post(`${browser}/done`, withAuthResult('Finish browser route', handleFinishBrowserRoute));
+	org.delete(browser, withAuthResult('Close browser route', handleCloseBrowserRoute));
 	org.get('/connections/:connectionId', withAuthResult('Get connection route', handleGetConnectionRoute));
 	org.delete('/connections/:connectionId', withAuthResult('Delete connection route', handleDeleteConnectionRoute));
 	org.put('/connections/:connectionId/defaults', withAuthResult('Set connection defaults route', handleSetConnectionDefaultsRoute));
@@ -385,7 +393,7 @@ function cliBodyFailure(error: unknown): CliCallFailure {
  * The routes connecting an integration, by how it is connected (`ConnectRoutes`): a sign-in's start
  * under `/api/orgs/:org/connections/<id>/start` and its callback at `/api/connections/<id>/callback`,
  * and its API key where it takes one; a form's connect and test; Plaid's exchange and Link token; a
- * custom MCP server's connect and callback; a website's connect, and its browser on a connection.
+ * custom MCP server's connect and callback.
  */
 function mountConnectRoutes(router: express.Router, org: express.Router, {id, connect}: ApiIntegration): void {
 	if (!connect) {
@@ -413,16 +421,6 @@ function mountConnectRoutes(router: express.Router, org: express.Router, {id, co
 		const {handleConnect, handleLinkToken} = connect.routes();
 		org.post(`/connections/${id}`, withAuthResult(`Connect ${connect.name} route`, handleConnect));
 		org.post(`/connections/${id}/link-token`, withAuthResult(`Create ${connect.name} Link token route`, handleLinkToken));
-		return;
-	}
-
-	if (connect.kind === 'website') {
-		const {handleConnect, handleStartSignIn, handleGetBrowser, handleFinishSignIn, handleCloseBrowser} = connect.routes();
-		org.post(`/connections/${id}`, withAuthResult(`Connect ${connect.name} route`, handleConnect));
-		org.post('/connections/:connectionId/browser/sign-in', withAuthResult(`Start ${connect.name} sign-in route`, handleStartSignIn));
-		org.get('/connections/:connectionId/browser', withAuthResult(`Get ${connect.name} browser route`, handleGetBrowser));
-		org.post('/connections/:connectionId/browser/done', withAuthResult(`Finish ${connect.name} sign-in route`, handleFinishSignIn));
-		org.delete('/connections/:connectionId/browser', withAuthResult(`Close ${connect.name} browser route`, handleCloseBrowser));
 		return;
 	}
 

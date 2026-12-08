@@ -124,6 +124,11 @@ export const createDriveBodySchema = z
 	.object({name: connectionNameSchema})
 	.extend(shareBodySchema.shape);
 
+/** `POST connections/browser`: a new browser profile under the name the person gives it, their own or, `shared`, every member's. */
+export const createProfileBodySchema = z
+	.object({name: connectionNameSchema})
+	.extend(shareBodySchema.shape);
+
 const hostnameSchema = z
 	.string()
 	.trim()
@@ -264,31 +269,17 @@ export const connectPlaidBodySchema = z
 	.extend(shareBodySchema.shape);
 
 /**
- * `POST connections/website`: a website by its address as the person types it (`amazon.com`), the
- * person's own or every member's, connected before it is signed in to.
- */
-export const connectWebsiteBodySchema = z
-	.object({
-		url: z
-			.string()
-			.trim()
-			.min(1, 'Enter the site’s address')
-			.max(2000, 'That is too long for an address'),
-	})
-	.extend(shareBodySchema.shape);
-
-/**
- * `connections/:id/browser`: the browser open on a website connection, if there is one: who drives
- * it, the person or an agent. The person drives it signing in, or once an agent handed it to them
- * for a step of theirs, which `reason` says, until they give it back, through its live view on the
- * connection's page (`./live-view`).
+ * `connections/:id/browser`: the browser open on a browser profile, if there is one: who drives it,
+ * the person or an agent. The person drives it once they opened it, to sign in to sites in it, or
+ * once an agent handed it to them for a step of theirs, which `reason` says, until they give it
+ * back, through its live view on the connection's page (`./live-view`).
  */
 export const browserViewSchema = z.object({
 	session: z
 		.object({
 			controller: z.enum(['agent', 'person']),
-			// The title of the task holding it, an agent's or one that handed it over; none for a
-			// sign-in, or a task since deleted.
+			// The title of the task holding it, an agent's or one that handed it over; none for one
+			// the person opened, or a task since deleted.
 			task: z.string().nullable(),
 			// Why the agent handed it to the person, in the agent's words; none but for one handed over.
 			reason: z.string().nullable(),
