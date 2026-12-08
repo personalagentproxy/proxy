@@ -79,6 +79,8 @@ function openView(path: string, headers: Record<string, string> = {origin: APP, 
 			resolve({kind: 'refused', status: response.statusCode ?? 0});
 			socket.terminate();
 		});
+		// Ending a socket refused before it opened is reported as an error, which is what was expected.
+		socket.on('error', () => undefined);
 		socket.on('message', (data) => {
 			resolve({kind: 'message', message: data.toString()});
 			socket.close();
