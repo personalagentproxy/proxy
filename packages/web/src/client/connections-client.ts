@@ -1,4 +1,5 @@
 import {
+	browserTabViewSchema,
 	browserViewSchema,
 	type connectDatabaseBodySchema,
 	type connectEmailBodySchema,
@@ -216,30 +217,30 @@ export function connectPlaid(org: string, publicToken: string, shared = false) {
 	} satisfies z.input<typeof connectPlaidBodySchema>);
 }
 
-/** The browser open on a browser profile, if one is, with its live view. */
+/** The tabs open in a browser profile's browser, none where it has none open. */
 export function getBrowser(org: string, connectionId: string) {
 	return apiRequest('GET', `${orgApi(org)}/connections/${connectionId}/browser`, browserViewSchema);
 }
 
-/** Opens the profile's browser, on a blank page, for the person to sign in to sites with, or answers the one open already. */
-export function openBrowser(org: string, connectionId: string) {
+/** Opens a tab of the person's own in the profile's browser, on a blank page, to sign in to sites in. */
+export function openBrowserTab(org: string, connectionId: string) {
 	return apiRequest(
 		'POST',
-		`${orgApi(org)}/connections/${connectionId}/browser/open`,
-		browserViewSchema,
+		`${orgApi(org)}/connections/${connectionId}/browser/tabs`,
+		browserTabViewSchema,
 	);
 }
 
-/** Saves what the browser holds as the profile's and closes it, or gives one an agent handed over back: the connection. */
-export function finishBrowser(org: string, connectionId: string) {
+/** Saves what the browser holds as the profile's and closes the person's tab, or gives one an agent handed over back: the connection. */
+export function finishBrowserTab(org: string, connectionId: string, tabId: string) {
 	return apiRequest(
 		'POST',
-		`${orgApi(org)}/connections/${connectionId}/browser/done`,
+		`${orgApi(org)}/connections/${connectionId}/browser/tabs/${tabId}/done`,
 		connectionSchema,
 	);
 }
 
-/** Closes the profile's browser, saving what it holds first, as every close does. */
-export function closeBrowser(org: string, connectionId: string) {
-	return apiSend('DELETE', `${orgApi(org)}/connections/${connectionId}/browser`);
+/** Closes a tab of the person's, saving what the browser holds first, as every close does. */
+export function closeBrowserTab(org: string, connectionId: string, tabId: string) {
+	return apiSend('DELETE', `${orgApi(org)}/connections/${connectionId}/browser/tabs/${tabId}`);
 }

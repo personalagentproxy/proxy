@@ -1,5 +1,5 @@
 import {describe, expect, test} from 'bun:test';
-import type {BrowserContext} from 'playwright-core';
+import type {Page} from 'playwright-core';
 
 import {addressOf, readPage, wholeAddress} from './page';
 import type {AxNode} from './outline';
@@ -25,7 +25,7 @@ describe('the address an agent asks for', () => {
 		expect(addressOf('bücher.de', null).unwrap()).toBe('https://xn--bcher-kva.de/');
 	});
 
-	test('a path goes on from the page the browser is at', () => {
+	test('a path goes on from the page the tab is at', () => {
 		expect(addressOf('/account', 'https://www.shop.example.com/orders').unwrap()).toBe('https://www.shop.example.com/account');
 		expect(addressOf('details?id=3', 'https://shop.example.com/orders/123').unwrap()).toBe('https://shop.example.com/orders/details?id=3');
 		expect(addressOf('./next', 'https://shop.example.com/orders/123').unwrap()).toBe('https://shop.example.com/orders/next');
@@ -42,11 +42,11 @@ describe('the address an agent asks for', () => {
 		expect(addressOf('index.html', null).unwrap()).toBe('https://index.html/');
 	});
 
-	test('a path is refused where the browser is at no web page, as a new one is', () => {
+	test('a path is refused where the tab is at no web page, as a new one is', () => {
 		for (const current of [null, 'about:blank']) {
 			expect(addressOf('/account', current).unwrapErr()).toMatchObject({
 				kind: 'validation_error',
-				message: expect.stringContaining('/account is a path, but the browser is at no web page to go on from'),
+				message: expect.stringContaining('/account is a path, but the tab is at no web page to go on from'),
 			});
 		}
 	});
@@ -73,8 +73,8 @@ describe('the address an agent asks for', () => {
 	});
 });
 
-// A browser whose last page is at `url`, its tree a heading.
-function browserAt(url: string): BrowserContext {
+// A tab whose page is at `url`, its tree a heading.
+function tabAt(url: string): Page {
 	const nodes: AxNode[] = [
 		{nodeId: '1', ignored: false, role: {type: 'internalRole', value: 'RootWebArea'}, childIds: ['2']},
 		{
@@ -86,21 +86,21 @@ function browserAt(url: string): BrowserContext {
 			properties: [{name: 'level', value: {type: 'integer', value: 1}}],
 		},
 	];
-	const page = {url: () => url, title: async () => 'Account', waitForLoadState: async () => undefined};
 	const cdp = {
 		send: async () => ({nodes}),
 		detach: async () => undefined,
 	};
-	return {pages: () => [{url: () => 'https://shop.example.com/first'}, page], newCDPSession: async () => cdp} as never;
+	const context = {newCDPSession: async () => cdp};
+	return {url: () => url, title: async () => 'Account', waitForLoadState: async () => undefined, context: () => context} as never;
 }
 
 describe('reading the page', () => {
-	test('reads the browser’s last page, as its title, address and outline, wherever it is', async () => {
-		expect((await readPage(browserAt('https://shop.example.com/account'), 1)).unwrap()).toBe('Page: Account\nAddress: https://shop.example.com/account\n\n- heading "Your account" [level=1]');
-		expect((await readPage(browserAt('https://login.other.example.org/sso'), 1)).unwrap()).toContain('Address: https://login.other.example.org/sso');
+	test('reads the tab’s page, as its title, address and outline, wherever it is', async () => {
+		expect((await readPage(tabAt('https://shop.example.com/account'), 1)).unwrap()).toBe('Page: Account\nAddress: https://shop.example.com/account\n\n- heading "Your account" [level=1]');
+		expect((await readPage(tabAt('https://login.other.example.org/sso'), 1)).unwrap()).toContain('Address: https://login.other.example.org/sso');
 	});
 
 	test('a part past the last is refused, saying how many there are', async () => {
-		expect((await readPage(browserAt('https://shop.example.com/account'), 2)).unwrapErr()).toMatchObject({kind: 'validation_error', message: 'The page has one part: give a part from 1 to 1.'});
+		expect((await readPage(tabAt('https://shop.example.com/account'), 2)).unwrapErr()).toMatchObject({kind: 'validation_error', message: 'The page has one part: give a part from 1 to 1.'});
 	});
 });

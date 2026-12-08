@@ -842,29 +842,49 @@ model Sandbox {
   @@index([state, lastUsedAt])
 }
 
-// Who drives a browser: an agent, through its tools, or the person, through the live view.
+// Who drives a tab of a browser: an agent, through its tools, or the person, through the live view.
 enum BrowserController {
   agent
   person
 }
 
-// A browser open on a browser profile's connection, run by the server's browser backend, which names
-// it by `backendRef` (@proxy/backends); at most one a profile. Nothing of the sites it opened is kept
-// in it beyond its session: what is kept of their sign-ins is the connection's credential, restored
-// into each new one and saved from it when it closes. Closing it deletes the row. A person who
-// opened it to sign in to sites drives it (`controller`), and so do they an agent's handed to them,
-// `reason` saying why, until they give it back.
+// The browser open on a browser profile's connection, run by the server's browser backend, which
+// names it by `backendRef` (@proxy/backends); at most one a profile, with one cookie store, which
+// every tab of it shares, as a browser's tabs do. Nothing of the sites it opened is kept in it
+// beyond its session: what is kept of their sign-ins is the connection's credential, restored into
+// each new one and saved from it as its tabs close and as it closes. Closing it deletes the row,
+// and its tabs' with it; it is closed once it has no tabs left.
 model BrowserSession {
-  id           String            @id @default(cuid())
+  id           String       @id @default(cuid())
   orgId        String
-  connectionId String            @unique
+  connectionId String       @unique
   // Which backend made it, so one backend is never asked for another's, and its ref there.
   backendId    String
   backendRef   String
-  // The task an agent's session is held by (an AgentTask), as a sandbox is, still while it is
-  // handed to the person; none for one the person opened.
+  // When it was opened or last used: what the sweeper reads of one left without tabs.
+  lastUsedAt   DateTime     @default(now())
+
+  createdAt DateTime @default(now())
+
+  org        Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  connection Connection   @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  tabs       BrowserTab[]
+
+  @@index([orgId])
+  @@index([lastUsedAt])
+}
+
+// A tab of a profile's browser, by the id the browser gives it over the Chrome DevTools Protocol
+// (`targetId`), unique in its browser alone. A task's, which its agent browses in, held by it as a
+// sandbox is, with the tabs its pages open; or the person's own, opened to sign in to sites
+// (`heldByTaskId` none). The person drives their own, and an agent's tab handed to them, `reason`
+// saying why, until they give it back (`controller`). Closing it deletes the row.
+model BrowserTab {
+  id           String            @id @default(cuid())
+  sessionId    String
+  targetId     String
+  // The task whose tab it is (an AgentTask), still while it is handed to the person.
   heldByTaskId String?
-  heldAt       DateTime?
   controller   BrowserController
   reason       String?
   // When it was opened or last used: what the sweeper reads.
@@ -872,10 +892,10 @@ model BrowserSession {
 
   createdAt DateTime @default(now())
 
-  org        Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  connection Connection   @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  session BrowserSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 
-  @@index([orgId])
+  @@unique([sessionId, targetId])
+  @@index([heldByTaskId])
   @@index([controller, lastUsedAt])
 }
 

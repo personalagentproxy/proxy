@@ -2,10 +2,11 @@ import {beforeEach, describe, expect, mock, test} from 'bun:test';
 import {Ok} from 'ts-results-es';
 
 import type {SandboxRow} from '@proxy/db/sandbox';
-import type {BrowserSessionRow} from '@proxy/db/browser-session';
+
+import type {Held} from './lease';
 
 /**
- * One task at a time, by the same rule for a sandbox and a browser profile's browser: the tasks are kept
+ * One task at a time, by the same rule for a sandbox and a browser profile's tab: the tasks are kept
  * here, each with its parent and when it was active and finished, and taking a row is a function
  * that says whether it was free to take.
  */
@@ -38,19 +39,8 @@ const sandbox: SandboxRow = {
 	createdAt: NOW,
 };
 
-const browser: BrowserSessionRow = {
-	id: 'session-1',
-	orgId: 'org-1',
-	connectionId: 'site-1',
-	backendId: 'fake',
-	backendRef: 'browser-1',
-	heldByTaskId: null,
-	heldAt: null,
-	controller: 'agent',
-	reason: null,
-	lastUsedAt: NOW,
-	createdAt: NOW,
-};
+// A browser profile's tab, as browser/sessions.ts asks of one: its row, in its browser's organization.
+const tab: Held = {id: 'tab-1', orgId: 'org-1', heldByTaskId: 'task-1'};
 
 // Taking a row: free where it is held by `takingOver` still, as the database's fence is.
 function taker(row: {heldByTaskId: string | null}) {
@@ -67,10 +57,9 @@ beforeEach(() => {
 	task('left-open', {lastActiveAt: new Date(NOW.getTime() - 21 * 60_000)});
 });
 
-describe.each([
-	['a sandbox', sandbox],
-	['a browser', browser],
-])('holding %s', (_kind, base) => {
+describe('holding a sandbox', () => {
+	const base = sandbox;
+
 	test('a free one is taken by the first task to ask', async () => {
 		const row = {...base, heldByTaskId: null};
 		const take = taker(row);
@@ -114,5 +103,26 @@ describe.each([
 		const row = {...base, orgId: 'org-2', heldByTaskId: 'task-1'};
 		expect((await isHeldFor(row, 'task-1', NOW)).unwrap()).toBe(true);
 		expect((await isHeldFor(row, 'sub-1', NOW)).unwrap()).toBe(false);
+	});
+});
+
+describe('a browser tab, never taken over', () => {
+	test('is its holder’s and its sub-tasks’ at any depth while it is under way', async () => {
+		for (const taskId of ['task-1', 'sub-1', 'sub-sub-1']) {
+			expect((await isHeldFor(tab, taskId, NOW)).unwrap()).toBe(true);
+		}
+	});
+
+	test('is no other task’s, nor its holder’s sub-tasks’ once it finished, was left open or is gone, nor any task’s where none holds it', async () => {
+		expect((await isHeldFor(tab, 'task-2', NOW)).unwrap()).toBe(false);
+		for (const holder of ['done', 'left-open', 'gone']) {
+			task(`under-${holder}`, {parentId: holder});
+			expect((await isHeldFor({...tab, heldByTaskId: holder}, `under-${holder}`, NOW)).unwrap()).toBe(false);
+		}
+		expect((await isHeldFor({...tab, heldByTaskId: null}, 'task-1', NOW)).unwrap()).toBe(false);
+	});
+
+	test('is never held for a task of another organization', async () => {
+		expect((await isHeldFor({...tab, orgId: 'org-2'}, 'sub-1', NOW)).unwrap()).toBe(false);
 	});
 });

@@ -64,6 +64,7 @@ function renderView(onEnded = () => {}) {
 			<LiveView
 				org="acme"
 				connectionId="conn-1"
+				tabId="tab-1"
 				title="A browser open on shop.example.com"
 				onEnded={onEnded}
 			/>
@@ -80,7 +81,9 @@ function renderView(onEnded = () => {}) {
 describe('a browser profile’s live view', () => {
 	test('opens the connection’s socket, and shows the address of the page the browser is on', () => {
 		const socket = renderView();
-		expect(socket.url).toBe('ws://localhost/api/orgs/acme/connections/conn-1/browser/live');
+		expect(socket.url).toBe(
+			'ws://localhost/api/orgs/acme/connections/conn-1/browser/tabs/tab-1/live',
+		);
 		act(() => socket.say({type: 'page', url: 'https://shop.example.com/login'}));
 		expect((screen.getByLabelText('Address') as HTMLInputElement).value).toBe(
 			'https://shop.example.com/login',

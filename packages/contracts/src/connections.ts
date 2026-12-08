@@ -269,22 +269,31 @@ export const connectPlaidBodySchema = z
 	.extend(shareBodySchema.shape);
 
 /**
- * `connections/:id/browser`: the browser open on a browser profile, if there is one: who drives it,
- * the person or an agent. The person drives it once they opened it, to sign in to sites in it, or
- * once an agent handed it to them for a step of theirs, which `reason` says, until they give it
- * back, through its live view on the connection's page (`./live-view`).
+ * A tab of a browser profile's browser, as the person is shown it. Each is a task's, which its
+ * agent browses in (`controller` agent), or the person's: one they opened, to sign in to sites in
+ * it, or a task's an agent handed them for a step of theirs, which `reason` says, until they give
+ * it back. The person sees one of theirs at a time, through its live view on the connection's page
+ * (`./live-view`); an agent's is shown only as in use.
  */
-export const browserViewSchema = z.object({
-	session: z
-		.object({
-			controller: z.enum(['agent', 'person']),
-			// The title of the task holding it, an agent's or one that handed it over; none for one
-			// the person opened, or a task since deleted.
-			task: z.string().nullable(),
-			// Why the agent handed it to the person, in the agent's words; none but for one handed over.
-			reason: z.string().nullable(),
-		})
-		.nullable(),
+export const browserTabViewSchema = z.object({
+	id: z.string(),
+	controller: z.enum(['agent', 'person']),
+	// The title of the task whose tab it is; none for one the person opened, or a task since deleted.
+	task: z.string().nullable(),
+	// Why the agent handed it to the person, in the agent's words; none but for one handed over.
+	reason: z.string().nullable(),
+	// Where it is, and its page's title, as the browser says.
+	url: z.string(),
+	title: z.string(),
 });
+
+export type BrowserTabView = z.infer<typeof browserTabViewSchema>;
+
+/**
+ * `connections/:id/browser`: the tabs open in a browser profile's browser, the first opened first;
+ * none where no browser is open. Tasks browse the profile at once, each in its own tab, sharing
+ * the browser's sign-ins.
+ */
+export const browserViewSchema = z.object({tabs: z.array(browserTabViewSchema)});
 
 export type BrowserView = z.infer<typeof browserViewSchema>;

@@ -3,7 +3,7 @@ import {Err, type Result} from 'ts-results-es';
 import {ApiErr, type ApiError, Do, parseSchema} from '@proxy/utils';
 import {createConnection} from '@proxy/db/connection';
 import {BROWSER_DEFAULT_ACTIONS, BROWSER_INTEGRATION_ID} from '@proxy/integrations';
-import {type BrowserView, type Connection, createProfileBodySchema} from '@proxy/contracts/connections';
+import {type BrowserTabView, type BrowserView, type Connection, createProfileBodySchema} from '@proxy/contracts/connections';
 
 import {respond} from '../../connections/connection-response';
 import {requireManagedOf, type StoredConnectionRow} from '../../connections/managed';
@@ -11,14 +11,15 @@ import {ownership} from '../../connections/ownership';
 import type {AuthenticatedRequest} from '../../server/middleware/require-auth';
 import {requireViewer, type OrgViewer} from '../../utils/user-org';
 import {browserOffered} from './profiles';
-import {browserView, closeForPerson, finishPersonsTurn, openForPerson} from './sessions';
+import {browserView, closePersonsTab, finishPersonsTab, openTabForPerson} from './sessions';
 
 /**
  * A browser profile's routes: making one beside the member's own, named, as a vault is made, and
- * its browser on the connection's page, which the person opens to sign in to sites in it, going
- * wherever they like with the live view's address bar, and where an agent hands them its browser
- * for a step of theirs. Only the profile's owner opens, watches or closes its browser, since its
- * sites are signed in to as them, however the profile is shared.
+ * the tabs of its browser on the connection's page: the person opens one of their own to sign in
+ * to sites in it, going wherever they like with the live view's address bar, and takes the tab an
+ * agent hands them for a step of theirs, while the tabs tasks browse in are shown as in use. Only
+ * the profile's owner opens, watches or closes its tabs, since its sites are signed in to as them,
+ * however the profile is shared.
  */
 
 export const NOT_OFFERED = 'Browser profiles are not offered here.';
@@ -70,18 +71,18 @@ export function handleCreateProfileRoute(request: AuthenticatedRequest): Promise
 	});
 }
 
-/** `POST …/connections/:connectionId/browser/open`: the profile's browser, open on a blank page for the person to sign in to sites with, or the one open already. */
-export function handleOpenBrowserRoute(request: AuthenticatedRequest): Promise<Result<BrowserView, ApiError>> {
+/** `POST …/connections/:connectionId/browser/tabs`: a tab of the person's own in the profile's browser, on a blank page, to sign in to sites in; the browser started where none runs. */
+export function handleOpenTabRoute(request: AuthenticatedRequest): Promise<Result<BrowserTabView, ApiError>> {
 	return Do(async ($) => {
 		const {viewer, connection} = $(await requestedProfile(request));
 		if (!(await browserOffered(viewer))) {
 			return $(Err(ApiErr.unavailable(NOT_OFFERED)));
 		}
-		return $(await openForPerson(connection));
+		return $(await openTabForPerson(connection));
 	});
 }
 
-/** `GET …/connections/:connectionId/browser`: the profile's browser, if one is open: who drives it, for which task and why. */
+/** `GET …/connections/:connectionId/browser`: the tabs open in the profile's browser: whose, for which task and why, and where each is. */
 export function handleGetBrowserRoute(request: AuthenticatedRequest): Promise<Result<BrowserView, ApiError>> {
 	return Do(async ($) => {
 		const {connection} = $(await requestedProfile(request));
@@ -90,22 +91,22 @@ export function handleGetBrowserRoute(request: AuthenticatedRequest): Promise<Re
 }
 
 /**
- * `POST …/connections/:connectionId/browser/done`: the person done with the browser, what it holds
- * saved as the profile's, and the browser closed, or given back to the agent that handed it to
- * them; the connection.
+ * `POST …/connections/:connectionId/browser/tabs/:tabId/done`: the person done with a tab of
+ * theirs, what the browser holds saved as the profile's, and the tab closed, or given back to the
+ * agent that handed it to them; the connection.
  */
-export function handleFinishBrowserRoute(request: AuthenticatedRequest): Promise<Result<Connection, ApiError>> {
+export function handleFinishTabRoute(request: AuthenticatedRequest): Promise<Result<Connection, ApiError>> {
 	return Do(async ($) => {
 		const {connection} = $(await requestedProfile(request));
-		const credential = $(await finishPersonsTurn(connection));
+		const credential = $(await finishPersonsTab(connection, request.params.tabId ?? ''));
 		return $(await respond({...connection, credential, credentialRejectedAt: null}));
 	});
 }
 
-/** `DELETE …/connections/:connectionId/browser`: the browser closed, whoever has it, saving what it holds first, as every close does. */
-export function handleCloseBrowserRoute(request: AuthenticatedRequest): Promise<Result<void, ApiError>> {
+/** `DELETE …/connections/:connectionId/browser/tabs/:tabId`: a tab of the person's closed, one they opened or one handed to them, saving what the browser holds first, as every close does. */
+export function handleCloseTabRoute(request: AuthenticatedRequest): Promise<Result<void, ApiError>> {
 	return Do(async ($) => {
 		const {connection} = $(await requestedProfile(request));
-		$(await closeForPerson(connection));
+		$(await closePersonsTab(connection, request.params.tabId ?? ''));
 	});
 }

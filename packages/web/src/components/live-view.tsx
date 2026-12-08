@@ -23,9 +23,11 @@ import {IconButton} from '@/components/icon-button';
 type Props = {
 	org: string;
 	connectionId: string;
+	// The tab of the profile's browser shown.
+	tabId: string;
 	// What the view is, to a screen reader.
 	title: string;
-	// The view ended, as the browser closing or being given back, or couldn't be opened.
+	// The view ended, as the tab closing or being given back, or couldn't be opened.
 	onEnded: () => void;
 };
 
@@ -121,13 +123,14 @@ function typedBy(event: KeyboardEvent): string | undefined {
 	return undefined;
 }
 
-// A browser profile's browser as the api streams it (`@proxy/contracts/live-view`): its pictures drawn
+// A tab of a browser profile's browser as the api streams it (`@proxy/contracts/live-view`), and the
+// popups it opens, as a sign-in's, in its place until they close: its pictures drawn
 // on a canvas at the browser's own size, scaled to the page's width, with what the person does on
 // it, pointer, wheel and keys, sent back at the browser's pixels, and pasting and composed text
 // put in whole. Keys go to a hidden text area that the view focuses when clicked, so typing reaches
 // the browser and not this page. A socket lost on the way is opened again; one that won't open,
 // or ends, says why and lets the page load the browser's state again.
-export function LiveView({org, connectionId, title, onEnded}: Props) {
+export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 	const canvas = useRef<HTMLCanvasElement>(null);
 	const keys = useRef<HTMLTextAreaElement>(null);
 	const socket = useRef<WebSocket | null>(null);
@@ -199,7 +202,7 @@ export function LiveView({org, connectionId, title, onEnded}: Props) {
 		const connect = () => {
 			const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
 			const opened = new WebSocket(
-				`${scheme}//${window.location.host}${liveViewPath(org, connectionId)}`,
+				`${scheme}//${window.location.host}${liveViewPath(org, connectionId, tabId)}`,
 			);
 			opened.binaryType = 'blob';
 			socket.current = opened;
@@ -247,7 +250,7 @@ export function LiveView({org, connectionId, title, onEnded}: Props) {
 			socket.current?.close();
 			socket.current = null;
 		};
-	}, [org, connectionId, attempt]);
+	}, [org, connectionId, tabId, attempt]);
 
 	// The wheel, taken from the page, which would scroll otherwise; its turns sent once a frame.
 	useEffect(() => {

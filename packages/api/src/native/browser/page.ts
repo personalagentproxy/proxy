@@ -1,4 +1,4 @@
-import type {BrowserContext, Page} from 'playwright-core';
+import type {Page} from 'playwright-core';
 import {Err, Ok, Result} from 'ts-results-es';
 
 import {ApiErr, type ApiError} from '@proxy/utils';
@@ -8,10 +8,11 @@ import {cutIntoParts, describePage, outlineLines} from './outline';
 
 /**
  * A page as an agent's tools see it, in a profile's browser reached anew on each call: "the page"
- * is the browser's last one, since sites open new tabs. Going somewhere waits for the document,
+ * is the task's tab's (sessions.ts), the newest of its own, since sites open new tabs. Going
+ * somewhere waits for the document,
  * then a moment for the network to go quiet; reading it is its accessibility tree as an outline
  * (outline.ts). An agent opens any web page, over https or http, by its whole address or a path
- * from the page the browser is at. Acting on the page is act.ts's.
+ * from the page the tab is at. Acting on the page is act.ts's.
  */
 
 // How long going somewhere may take before it is given up, and how long after the document a
@@ -26,7 +27,7 @@ const LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 // an IP address's last number is never taken for one.
 const TOP_LEVEL = /^([a-z]{2,63}|xn--[a-z0-9-]{1,59})$/;
 
-// Says it is a path, of the page the browser is at, from its first character.
+// Says it is a path, of the page the tab is at, from its first character.
 const PATH = /^[/.?#]/;
 
 // The endings of files' names a web page links to, or a repository holds, beside it.
@@ -44,7 +45,7 @@ function isWebPage(url: string): boolean {
 }
 
 function notWebPageError(asked: string): ApiError {
-	return ApiErr.validationError(`${asked} is not the address of a web page: give one over https or http, or a path of the page the browser is at.`);
+	return ApiErr.validationError(`${asked} is not the address of a web page: give one over https or http, or a path of the page the tab is at.`);
 }
 
 // A host and what follows it, written without a scheme (`amazon.com/orders`), as that page over
@@ -103,7 +104,7 @@ export function addressOf(asked: string, current: string | null): Result<string,
 		return Ok(whole.value);
 	}
 	if (current === null || !fromPage) {
-		return Err(ApiErr.validationError(`${trimmed} is a path, but the browser is at no web page to go on from: give a whole address, such as https://example.org/orders.`));
+		return Err(ApiErr.validationError(`${trimmed} is a path, but the tab is at no web page to go on from: give a whole address, such as https://example.org/orders.`));
 	}
 	if (!URL.canParse(trimmed, current)) {
 		return Err(notWebPageError(trimmed));
@@ -113,11 +114,6 @@ export function addressOf(asked: string, current: string | null): Result<string,
 		return Err(notWebPageError(trimmed));
 	}
 	return Ok(address.href);
-}
-
-/** The page an agent's tools work on: the browser's last, as a tab a link opened. */
-export async function currentPage(context: BrowserContext): Promise<Page> {
-	return context.pages().at(-1) ?? (await context.newPage());
 }
 
 // Why going to `address` failed, in words an agent can act on.
@@ -130,9 +126,8 @@ function navigationError(address: string, cause: Error): ApiError {
 	return ApiErr.providerUnreachable(cause, `${address} could not be opened: ${said}`);
 }
 
-/** Takes the browser's page to the address asked for (`addressOf`), waiting for it to load. */
-export async function goTo(context: BrowserContext, asked: string): Promise<Result<void, ApiError>> {
-	const page = await currentPage(context);
+/** Takes the tab's page to the address asked for (`addressOf`), waiting for it to load. */
+export async function goTo(page: Page, asked: string): Promise<Result<void, ApiError>> {
 	const address = addressOf(asked, page.url());
 	if (address.isErr()) {
 		return address;
@@ -146,13 +141,12 @@ export async function goTo(context: BrowserContext, asked: string): Promise<Resu
 	return Ok(undefined);
 }
 
-/** The browser's page as an agent reads it: its title and address, and the part asked for of its outline, from 1. */
-export async function readPage(context: BrowserContext, part: number): Promise<Result<string, ApiError>> {
-	const page = await currentPage(context);
+/** The tab's page as an agent reads it: its title and address, and the part asked for of its outline, from 1. */
+export async function readPage(page: Page, part: number): Promise<Result<string, ApiError>> {
 	// A page in the middle of loading is read once it has its document, or as it is after a moment.
 	await Result.wrapAsync(() => page.waitForLoadState('domcontentloaded', {timeout: SETTLE_MS}));
 	// The main frame's tree alone: a frame's own document, as an embedded checkout's, isn't read.
-	const cdp = await context.newCDPSession(page);
+	const cdp = await page.context().newCDPSession(page);
 	const {nodes} = await cdp.send('Accessibility.getFullAXTree');
 	await Result.wrapAsync(() => cdp.detach());
 	const title = await page.title();

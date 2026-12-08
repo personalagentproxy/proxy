@@ -30,7 +30,7 @@ import {handleGitHubApiRoute, handleGitHubGitRoute, handleGitHubIdentityRoute} f
 import {handleCliCallRoute} from '../cli/route';
 import {handleEditCustomMcpServerRoute, handleGetCustomMcpServerRoute, handleRefreshCustomMcpToolsRoute} from '../connections/custom/route';
 import {handleGitHubInstallationsRoute} from '../connections/github/route';
-import {handleCloseBrowserRoute, handleCreateProfileRoute, handleFinishBrowserRoute, handleGetBrowserRoute, handleOpenBrowserRoute} from '../native/browser/routes';
+import {handleCloseTabRoute, handleCreateProfileRoute, handleFinishTabRoute, handleGetBrowserRoute, handleOpenTabRoute} from '../native/browser/routes';
 import type {ApiIntegration} from '../connections/integration';
 import {apiIntegrations} from '../connections/integrations';
 import {
@@ -203,13 +203,13 @@ export function createApiRouter(): express.Router {
 	org.post('/connections/vault', withAuthResult('Create vault route', handleCreateVaultRoute));
 	// A drive beside the person's own is made the same way.
 	org.post('/connections/files', withAuthResult('Create drive route', handleCreateDriveRoute));
-	// And a browser profile, whose browser the person opens on its page (native/browser/routes.ts).
+	// And a browser profile, whose browser the person opens tabs of on its page (native/browser/routes.ts).
 	org.post('/connections/browser', withAuthResult('Create browser profile route', handleCreateProfileRoute));
 	const browser = '/connections/:connectionId/browser';
-	org.post(`${browser}/open`, withAuthResult('Open browser route', handleOpenBrowserRoute));
 	org.get(browser, withAuthResult('Get browser route', handleGetBrowserRoute));
-	org.post(`${browser}/done`, withAuthResult('Finish browser route', handleFinishBrowserRoute));
-	org.delete(browser, withAuthResult('Close browser route', handleCloseBrowserRoute));
+	org.post(`${browser}/tabs`, withAuthResult('Open browser tab route', handleOpenTabRoute));
+	org.post(`${browser}/tabs/:tabId/done`, withAuthResult('Finish browser tab route', handleFinishTabRoute));
+	org.delete(`${browser}/tabs/:tabId`, withAuthResult('Close browser tab route', handleCloseTabRoute));
 	org.get('/connections/:connectionId', withAuthResult('Get connection route', handleGetConnectionRoute));
 	org.delete('/connections/:connectionId', withAuthResult('Delete connection route', handleDeleteConnectionRoute));
 	org.put('/connections/:connectionId/defaults', withAuthResult('Set connection defaults route', handleSetConnectionDefaultsRoute));

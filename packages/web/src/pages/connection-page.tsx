@@ -104,8 +104,8 @@ function ConnectionDetail() {
 	const mayChange = manages(human, connection);
 	// A vault's entries are kept here, so no provider sees anyone.
 	const actingAs = integration.native ? null : actsAs(connection, human);
-	// A browser profile's browser is its owner's alone, signed in to sites as them, and handed to
-	// them by agents.
+	// A browser profile's browser is its owner's alone, signed in to sites as them, its tabs handed
+	// to them by agents.
 	const opensBrowser = browser !== null && connection.ownerUserId === human.user.id;
 	// A vault a member made is deleted, with its entries, where another connection is disconnected.
 	// The page's parts, one shown at a time: what a vault, the Sandboxes or a drive hold, or a

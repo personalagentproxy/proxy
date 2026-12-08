@@ -177,8 +177,8 @@ export const connectionLoader = later(
 			}
 			return (await getMcpServer(org, found.id)).unwrapOr(null);
 		};
-		// A browser profile's browser, where one is open, is the first tab of its owner's page; an
-		// api that can't say is said on the tab.
+		// A browser profile's browser, with the tabs open in it, is the first tab of its owner's
+		// page; an api that can't say is said on the tab.
 		const opened = async () => {
 			if (found?.integrationId !== BROWSER_INTEGRATION_ID) {
 				return null;

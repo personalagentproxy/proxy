@@ -1,12 +1,14 @@
 import {z} from 'zod';
 
 /**
- * A browser profile's live view: the browser the person drives, shown in the web app as the
- * api streams it, over a WebSocket at `/api/orgs/:org/connections/:connectionId/browser/live`,
- * open to the connection's owner while the browser is theirs. The api sends each picture of the
+ * A browser profile's live view: a tab of its browser the person drives, shown in the web app as
+ * the api streams it, over a WebSocket at
+ * `/api/orgs/:org/connections/:connectionId/browser/tabs/:tabId/live`, open to the connection's
+ * owner while the tab is theirs. A tab the shown one opens, as a sign-in's popup, is shown in its
+ * place until it closes. The api sends each picture of the
  * page as a binary message, a JPEG at the browser's own size, and what else changes as JSON
  * (`liveViewEventSchema`); the web app sends what the person does as JSON (`liveViewInputSchema`),
- * in the browser's pixels. The view ends with an `ended` event once the browser is no longer the
+ * in the browser's pixels. The view ends with an `ended` event once the tab is no longer the
  * person's, closed or given back, and the socket closes; a socket closed without one, as the api
  * restarting, is opened again.
  */
@@ -68,13 +70,13 @@ export const liveViewEventSchema = z.discriminatedUnion('type', [
 	}),
 	// The address of the page shown.
 	z.object({type: z.literal('page'), url: z.string()}),
-	// The browser is no longer the person's to see, or can't be shown, with why.
+	// The tab is no longer the person's to see, or can't be shown, with why.
 	z.object({type: z.literal('ended'), message: z.string()}),
 ]);
 
 export type LiveViewEvent = z.infer<typeof liveViewEventSchema>;
 
-/** Where an organization's browser profile's live view is, under the api's origin. */
-export function liveViewPath(org: string, connectionId: string): string {
-	return `/api/orgs/${encodeURIComponent(org)}/connections/${encodeURIComponent(connectionId)}/browser/live`;
+/** Where the live view of a tab of an organization's browser profile is, under the api's origin. */
+export function liveViewPath(org: string, connectionId: string, tabId: string): string {
+	return `/api/orgs/${encodeURIComponent(org)}/connections/${encodeURIComponent(connectionId)}/browser/tabs/${encodeURIComponent(tabId)}/live`;
 }

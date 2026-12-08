@@ -15,6 +15,7 @@ mock.module('@proxy/db/connection', () => ({
 	getOrgConnectionWithCredential: mock(),
 	listConnectionsWithCredential,
 	getConnectionWithCredential,
+	getConnectionWithCredentialById: mock(),
 	getConnectionCredential: mock(),
 	updateConnectionCredential: mock(),
 	createConnection: mock(),

@@ -1,53 +1,98 @@
 import type {Result} from 'ts-results-es';
 
 import {type ApiError, Do} from '@proxy/utils';
-import {listIdleBrowserSessions, type BrowserSessionRow} from '@proxy/db/browser-session';
+import {
+	deleteBrowserTabs,
+	listBrowserSessionsByIds,
+	listBrowserSessionsWithoutTabs,
+	listBrowserTabsOfFinishedTasks,
+	listIdleBrowserTabs,
+	type BrowserSessionRow,
+	type BrowserTabRow,
+} from '@proxy/db/browser-session';
 import {getConnectionWithCredentialById} from '@proxy/db/connection';
 
 import {browserBackend} from '../../backends/backends';
 import {log, serializeError} from '../../observability/log';
-import {closeBrowserSession, saveAndClose} from './sessions';
+import {closeLeftTabs} from './sessions';
 
 /**
- * Closes the browsers left unused, a few at a time every minute, so one walked away from stops
- * costing a browser: an agent's after 5 minutes, a person's, opened by them or handed to them,
- * after half an hour; each saving what it holds first, as every close does. Each api instance
- * sweeps; two closing one browser at once is harmless, the second finding it gone.
+ * Closes the tabs left unused, a few at a time every minute, and the browsers left with none, so
+ * one walked away from stops costing a browser: a task's tab after 5 minutes, or once its task is
+ * finished, since a finished task's tabs are never taken up again; the person's, opened by them or
+ * handed to them, after half an hour; each saving what the browser holds first, as every close
+ * does, and closing the browser once it has no tabs left. A browser with no tabs at all, as one
+ * whose first tab was never opened, is saved and closed after a minute. Each api instance sweeps;
+ * two closing one tab or browser at once is harmless, the second finding it gone.
  */
 
 const SWEEP_MS = 60_000;
 const AGENT_IDLE_MS = 5 * 60_000;
 const PERSON_IDLE_MS = 30 * 60_000;
+// How long a browser is left with no tabs, as one just started for a tab not yet recorded.
+const EMPTY_MS = 60_000;
 const BATCH = 20;
 
-// A browser closed saving what it holds; one whose connection is gone, just closed.
-function closeSaving(session: BrowserSessionRow): Promise<Result<void, ApiError>> {
+// The tabs listed by `list`, none where they can't be, which is logged.
+async function listed(list: Promise<Result<BrowserTabRow[], ApiError>>): Promise<BrowserTabRow[]> {
+	const tabs = await list;
+	if (tabs.isErr()) {
+		log.error('The browser sweeper could not list tabs', serializeError(tabs.error));
+		return [];
+	}
+	return tabs.value;
+}
+
+// The browser's left tabs closed, saving what it holds; a browser whose connection is gone, just closed.
+function closeLeft(session: BrowserSessionRow, left: BrowserTabRow[]): Promise<Result<void, ApiError>> {
 	return Do(async ($) => {
 		const connection = $(await getConnectionWithCredentialById(session.connectionId));
-		if (connection === null) {
-			return $(await closeBrowserSession(session));
-		}
-		return $(await saveAndClose(session, connection));
+		$(await closeLeftTabs(session, connection, left));
 	});
 }
 
-async function sweep(controller: BrowserSessionRow['controller'], idleMs: number, close: (session: BrowserSessionRow) => Promise<Result<void, ApiError>>, now: Date): Promise<void> {
-	const idle = await listIdleBrowserSessions(controller, new Date(now.getTime() - idleMs), BATCH);
-	if (idle.isErr()) {
-		log.error('The browser sweeper could not list browsers', serializeError(idle.error));
-		return;
-	}
-	for (const session of idle.value) {
-		const closed = await close(session);
+async function closeEach(sessions: BrowserSessionRow[], left: BrowserTabRow[]): Promise<void> {
+	for (const session of sessions) {
+		const closed = await closeLeft(
+			session,
+			left.filter((tab) => tab.sessionId === session.id),
+		);
 		if (closed.isErr()) {
-			log.warn('A browser could not be closed', {sessionId: session.id, ...serializeError(closed.error)});
+			log.warn('A browser’s tabs could not be closed', {sessionId: session.id, ...serializeError(closed.error)});
 		}
 	}
 }
 
+// The tabs left, closed browser by browser; the rows of tabs whose browser has none any more just go.
+async function sweepTabs(now: Date): Promise<void> {
+	const left = [
+		...(await listed(listIdleBrowserTabs('agent', new Date(now.getTime() - AGENT_IDLE_MS), BATCH))),
+		...(await listed(listBrowserTabsOfFinishedTasks(BATCH))),
+		...(await listed(listIdleBrowserTabs('person', new Date(now.getTime() - PERSON_IDLE_MS), BATCH))),
+	];
+	if (left.length === 0) {
+		return;
+	}
+	const sessions = await listBrowserSessionsByIds([...new Set(left.map((tab) => tab.sessionId))]);
+	if (sessions.isErr()) {
+		log.error('The browser sweeper could not list browsers', serializeError(sessions.error));
+		return;
+	}
+	const orphans = left.filter((tab) => !sessions.value.some((session) => session.id === tab.sessionId));
+	if (orphans.length > 0) {
+		await deleteBrowserTabs(orphans.map((tab) => tab.id));
+	}
+	await closeEach(sessions.value, left);
+}
+
 export async function sweepIdleBrowsers(now = new Date()): Promise<void> {
-	await sweep('agent', AGENT_IDLE_MS, closeSaving, now);
-	await sweep('person', PERSON_IDLE_MS, closeSaving, now);
+	await sweepTabs(now);
+	const empty = await listBrowserSessionsWithoutTabs(new Date(now.getTime() - EMPTY_MS), BATCH);
+	if (empty.isErr()) {
+		log.error('The browser sweeper could not list browsers', serializeError(empty.error));
+		return;
+	}
+	await closeEach(empty.value, []);
 }
 
 /** Starts the sweeper, where the server has a browser backend. */

@@ -1,7 +1,8 @@
 import {beforeEach, describe, expect, mock, test} from 'bun:test';
-import {Ok, type Result} from 'ts-results-es';
+import type {Page} from 'playwright-core';
+import {Err, Ok, type Result} from 'ts-results-es';
 
-import type {ApiError} from '@proxy/utils';
+import {ApiErr, type ApiError} from '@proxy/utils';
 
 import type {AxNode} from './outline';
 
@@ -131,23 +132,24 @@ const cdp = {
 
 const newTab = {url: () => 'https://shop.example.com/help', waitForLoadState: async (state: string) => void waited.push(`tab ${state}`)};
 
+const newCDPSession = mock(async () => cdp);
+
+const context = {newCDPSession};
+
+// The task's tab: what a press started in it, and the tab it opened, its own popup.
 const page = {
 	url: () => 'https://shop.example.com/cart',
+	context: () => context,
 	waitForLoadState: async (state: string) => void waited.push(`page ${state}`),
 	waitForEvent: (event: string) => {
 		if (event === 'request') {
 			return starts === 'navigation' ? Promise.resolve({}) : Promise.reject(new Error('Timeout'));
 		}
+		if (event === 'popup') {
+			return starts === 'tab' ? Promise.resolve(newTab) : Promise.reject(new Error('Timeout'));
+		}
 		return Promise.resolve().then(() => void waited.push(`page ${event}`));
 	},
-};
-
-const newCDPSession = mock(async () => cdp);
-
-const context = {
-	pages: () => [page],
-	newCDPSession,
-	waitForEvent: () => (starts === 'tab' ? Promise.resolve(newTab) : Promise.reject(new Error('Timeout'))),
 } as never;
 
 const realPage = await import('./page');
@@ -155,6 +157,9 @@ const readPage = mock(async (): Promise<Result<string, ApiError>> => Ok('Page: r
 mock.module('./page', () => ({...realPage, readPage}));
 
 const {act} = await import('./act');
+
+// Recording the tab a step opened as the task's.
+const keep = mock(async (_opened: Page): Promise<Result<void, ApiError>> => Ok(undefined));
 
 // What was sent to the page by input: the mouse, the keys and text.
 function input(): Array<[string, Record<string, unknown>]> {
@@ -195,7 +200,7 @@ beforeEach(() => {
 
 describe('a click', () => {
 	test('scrolls the element into view, clicks its middle with the mouse, and answers with the page after', async () => {
-		expect((await act(context, {kind: 'click', ref: 10})).unwrap()).toBe('Page: read after');
+		expect((await act(page, {kind: 'click', ref: 10}, keep)).unwrap()).toBe('Page: read after');
 
 		expect(sent.find(([method]) => method === 'DOM.scrollIntoViewIfNeeded')?.[1]).toEqual({backendNodeId: 10});
 		// Hit-tested where the page is, scrolled; clicked where the window shows it.
@@ -205,26 +210,35 @@ describe('a click', () => {
 			['Input.dispatchMouseEvent', {type: 'mousePressed', x: 60, y: 30, button: 'left', buttons: 1, clickCount: 1}],
 			['Input.dispatchMouseEvent', {type: 'mouseReleased', x: 60, y: 30, button: 'left', buttons: 0, clickCount: 1}],
 		]);
-		expect(readPage).toHaveBeenCalledWith(context, 1);
+		expect(readPage).toHaveBeenCalledWith(page, 1);
 	});
 
 	test('that opens a page waits for its document, then for it to settle; one that opens a tab, for the tab’s', async () => {
 		starts = 'navigation';
-		expect((await act(context, {kind: 'click', ref: 13})).isOk()).toBe(true);
+		expect((await act(page, {kind: 'click', ref: 13}, keep)).isOk()).toBe(true);
 		expect(waited).toContain('page domcontentloaded');
 		expect(waited.at(-1)).toBe('page networkidle');
 
 		waited.length = 0;
 		starts = 'tab';
-		expect((await act(context, {kind: 'click', ref: 13})).isOk()).toBe(true);
+		expect((await act(page, {kind: 'click', ref: 13}, keep)).isOk()).toBe(true);
 		expect(waited.slice(-2)).toEqual(['tab domcontentloaded', 'tab networkidle']);
+		expect(readPage).toHaveBeenLastCalledWith(newTab, 1);
+		expect(keep.mock.calls).toEqual([[newTab as never]]);
+	});
+
+	test('records the tab it opened as the task’s before reading it, and reads nothing where it can’t be', async () => {
+		starts = 'tab';
+		keep.mockResolvedValueOnce(Err(ApiErr.conflict('No.')));
+		expect((await act(page, {kind: 'click', ref: 13}, keep)).unwrapErr()).toMatchObject({kind: 'conflict'});
+		expect(readPage).not.toHaveBeenCalled();
 	});
 
 	test('on what is no longer in the page, or not in its own frame, says to read it again, and clicks nothing', async () => {
 		elements.set(14, {role: 'link', name: 'Old', connected: false});
 		elements.set(15, {role: 'button', name: 'In a frame', topFrame: false});
 		for (const ref of [99, 14, 15]) {
-			const result = await act(context, {kind: 'click', ref});
+			const result = await act(page, {kind: 'click', ref}, keep);
 			expect(result.unwrapErr()).toMatchObject({kind: 'validation_error'});
 			expect(message(result)).toBe(
 				`[ref=${ref}] is not in the page any more: the page changed since it was answered with, or the ref is of an older answer. Read the page again with browser_read and use a ref of that answer.`,
@@ -238,8 +252,8 @@ describe('a click', () => {
 		elements.set(14, {role: 'button', name: 'More', hidden: true});
 		elements.set(15, {role: 'button', name: 'Continue', disabled: true});
 
-		expect(message(await act(context, {kind: 'click', ref: 14}))).toStartWith('[ref=14] is in the page but not shown');
-		expect(message(await act(context, {kind: 'click', ref: 15}))).toStartWith('[ref=15] is disabled');
+		expect(message(await act(page, {kind: 'click', ref: 14}, keep))).toStartWith('[ref=14] is in the page but not shown');
+		expect(message(await act(page, {kind: 'click', ref: 15}, keep))).toStartWith('[ref=15] is disabled');
 		expect(input()).toEqual([]);
 	});
 
@@ -247,19 +261,19 @@ describe('a click', () => {
 		elements.set(20, {role: 'dialog', name: 'We use cookies', parent: 1});
 		elements.set(21, {role: 'generic', name: '', parent: 20});
 		elements.set(10, {...elements.get(10)!, landsOn: 21, where: 'covered'});
-		expect(message(await act(context, {kind: 'click', ref: 10}))).toBe(
+		expect(message(await act(page, {kind: 'click', ref: 10}, keep))).toBe(
 			'[ref=10] is covered where it would be clicked by dialog “We use cookies” [ref=20]: a dialog, banner or menu may be open over it. Deal with that first, then read the page again with browser_read.',
 		);
 
 		elements.set(10, {...elements.get(10)!, landsOn: undefined, where: 'frame'});
-		expect(message(await act(context, {kind: 'click', ref: 10}))).toBe('A click on [ref=10] would land in an embedded frame, which is neither read nor clicked in here.');
+		expect(message(await act(page, {kind: 'click', ref: 10}, keep))).toBe('A click on [ref=10] would land in an embedded frame, which is neither read nor clicked in here.');
 		expect(input()).toEqual([]);
 	});
 });
 
 describe('typing', () => {
 	test('focuses the field, selects what it holds and types over it, and answers with the page after', async () => {
-		expect((await act(context, {kind: 'type', ref: 11, text: 'blue socks', submit: false})).unwrap()).toBe('Page: read after');
+		expect((await act(page, {kind: 'type', ref: 11, text: 'blue socks', submit: false}, keep)).unwrap()).toBe('Page: read after');
 
 		const steps = sent.map(([method, params]) => (method === 'Runtime.callFunctionOn' ? /^function (\w+)/.exec(String(params.functionDeclaration))?.[1] : method));
 		expect(steps.slice(steps.indexOf('DOM.focus'))).toEqual(['DOM.focus', 'selectContent', 'Input.insertText']);
@@ -267,7 +281,7 @@ describe('typing', () => {
 	});
 
 	test('with submit presses Enter after, as a person’s key', async () => {
-		await act(context, {kind: 'type', ref: 11, text: 'blue socks', submit: true});
+		await act(page, {kind: 'type', ref: 11, text: 'blue socks', submit: true}, keep);
 		expect(input().slice(1)).toEqual([
 			['Input.dispatchKeyEvent', {type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r', unmodifiedText: '\r'}],
 			['Input.dispatchKeyEvent', {type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13}],
@@ -275,7 +289,7 @@ describe('typing', () => {
 	});
 
 	test('nothing empties the field with a Backspace', async () => {
-		await act(context, {kind: 'type', ref: 11, text: '', submit: false});
+		await act(page, {kind: 'type', ref: 11, text: '', submit: false}, keep);
 		expect(input().map(([, params]) => `${String(params.type)} ${String(params.key)}`)).toEqual(['rawKeyDown Backspace', 'keyUp Backspace']);
 	});
 
@@ -283,27 +297,27 @@ describe('typing', () => {
 		elements.set(14, {role: 'textbox', name: 'Order number', field: true, readOnly: true});
 		elements.set(15, {role: 'textbox', name: 'Promo code', field: true, disabled: true});
 
-		expect(message(await act(context, {kind: 'type', ref: 13, text: 'x', submit: false}))).toStartWith('[ref=13] is not a field that takes text');
-		expect(message(await act(context, {kind: 'type', ref: 14, text: 'x', submit: false}))).toBe('[ref=14] is read-only: the page doesn’t let it be typed into.');
-		expect(message(await act(context, {kind: 'type', ref: 15, text: 'x', submit: false}))).toStartWith('[ref=15] is disabled');
-		expect(message(await act(context, {kind: 'type', ref: 99, text: 'x', submit: false}))).toStartWith('[ref=99] is not in the page any more');
+		expect(message(await act(page, {kind: 'type', ref: 13, text: 'x', submit: false}, keep))).toStartWith('[ref=13] is not a field that takes text');
+		expect(message(await act(page, {kind: 'type', ref: 14, text: 'x', submit: false}, keep))).toBe('[ref=14] is read-only: the page doesn’t let it be typed into.');
+		expect(message(await act(page, {kind: 'type', ref: 15, text: 'x', submit: false}, keep))).toStartWith('[ref=15] is disabled');
+		expect(message(await act(page, {kind: 'type', ref: 99, text: 'x', submit: false}, keep))).toStartWith('[ref=99] is not in the page any more');
 		expect(input()).toEqual([]);
 	});
 });
 
 describe('choosing an option', () => {
 	test('chooses it by its label or value, in the page’s own script, and answers with the page after', async () => {
-		expect((await act(context, {kind: 'select', ref: 12, option: 'Large'})).unwrap()).toBe('Page: read after');
-		expect((await act(context, {kind: 'select', ref: 12, option: 's'})).isOk()).toBe(true);
+		expect((await act(page, {kind: 'select', ref: 12, option: 'Large'}, keep)).unwrap()).toBe('Page: read after');
+		expect((await act(page, {kind: 'select', ref: 12, option: 's'}, keep)).isOk()).toBe(true);
 		const chosen = sent.filter(([method, params]) => method === 'Runtime.callFunctionOn' && String(params.functionDeclaration).startsWith('function choose'));
 		expect(chosen.map(([, params]) => params.arguments)).toEqual([[{value: 'Large'}], [{value: 's'}]]);
 		expect(input()).toEqual([]);
 	});
 
 	test('of an option it hasn’t, or one disabled, or in what is no list, says so', async () => {
-		expect(message(await act(context, {kind: 'select', ref: 12, option: 'Medium'}))).toBe('[ref=12] has no option “Medium”: its options are “Small”, “Large”, “Sold out”.');
-		expect(message(await act(context, {kind: 'select', ref: 12, option: 'Sold out'}))).toBe('The option “Sold out” of [ref=12] is disabled: the page doesn’t let it be chosen.');
-		expect(message(await act(context, {kind: 'select', ref: 13, option: 'Large'}))).toStartWith('[ref=13] is not a list of options: for a menu the site draws itself, browser_click it');
+		expect(message(await act(page, {kind: 'select', ref: 12, option: 'Medium'}, keep))).toBe('[ref=12] has no option “Medium”: its options are “Small”, “Large”, “Sold out”.');
+		expect(message(await act(page, {kind: 'select', ref: 12, option: 'Sold out'}, keep))).toBe('The option “Sold out” of [ref=12] is disabled: the page doesn’t let it be chosen.');
+		expect(message(await act(page, {kind: 'select', ref: 13, option: 'Large'}, keep))).toStartWith('[ref=13] is not a list of options: for a menu the site draws itself, browser_click it');
 		expect(readPage).not.toHaveBeenCalled();
 	});
 });

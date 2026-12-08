@@ -1,20 +1,20 @@
-import type {BrowserContext, CDPSession, Page} from 'playwright-core';
+import type {CDPSession, Page} from 'playwright-core';
 import {Err, Ok, Result} from 'ts-results-es';
 import {z} from 'zod';
 
 import {ApiErr, type ApiError, Do, requirePresent} from '@proxy/utils';
 
 import type {AxNode} from './outline';
-import {currentPage, NAVIGATION_MS, readPage, SETTLE_MS} from './page';
+import {NAVIGATION_MS, readPage, SETTLE_MS} from './page';
 
 /**
  * An agent acting on the page it read: a click, typing into a field, a choice in a list, each on an
  * element by its ref, the `backendDOMNodeId` the outline printed (outline.ts), over CDP on the
- * browser's last page, in its own frame only, as reading is. As a person would: an element is
+ * task's tab's page, in its own frame only, as reading is. As a person would: an element is
  * scrolled into view and clicked in its middle with the mouse, a field focused, emptied and typed
  * into, a list's option chosen with the events a choice fires; nothing is added to the site's page.
  * The answer is the page after, as reading answers it, once a page the step opened, in the tab or a
- * new one, has its document.
+ * new one, has its document: the new tab's, which is the task's newest tab from then on.
  */
 
 /** What an agent does on the page: a click, typing (pressing Enter after with `submit`), a choice. */
@@ -277,12 +277,13 @@ function firstStarted(navigation: Promise<unknown>, tab: Promise<Page>): Promise
 /**
  * Does `press` on the page and waits for what it started: a page it opened in its tab, or in a new
  * one, to have its document and then a moment, as going somewhere does (page.ts); else only the
- * moment it was watched in.
+ * moment it was watched in. The page the step left the agent on, the new tab where it opened one.
  */
-async function pressAndSettle<T>(context: BrowserContext, page: Page, press: () => Promise<Result<T, ApiError>>): Promise<Result<T, ApiError>> {
+async function pressAndSettle(page: Page, press: () => Promise<Result<void, ApiError>>): Promise<Result<Page, ApiError>> {
 	// Watched from before the press, and handled at once, so that neither is left failing unheard.
+	// A new tab is this page's own, never one another task's tab opened meanwhile.
 	const navigation = page.waitForEvent('request', {predicate: (request) => request.isNavigationRequest() && request.frame() === page.mainFrame(), timeout: REACT_MS});
-	const started = firstStarted(navigation, context.waitForEvent('page', {timeout: REACT_MS}));
+	const started = firstStarted(navigation, page.waitForEvent('popup', {timeout: REACT_MS}));
 	const loaded = page.waitForEvent('domcontentloaded', {timeout: NAVIGATION_MS}).then(
 		() => undefined,
 		() => undefined,
@@ -293,7 +294,7 @@ async function pressAndSettle<T>(context: BrowserContext, page: Page, press: () 
 	}
 	const what = await started;
 	if (what.kind === 'none') {
-		return pressed;
+		return Ok(page);
 	}
 	const opened = what.kind === 'tab' ? what.page : page;
 	if (what.kind === 'tab') {
@@ -303,7 +304,7 @@ async function pressAndSettle<T>(context: BrowserContext, page: Page, press: () 
 		await loaded;
 	}
 	await Result.wrapAsync(() => opened.waitForLoadState('networkidle', {timeout: SETTLE_MS}));
-	return pressed;
+	return Ok(opened);
 }
 
 // A click in the middle of the element as a person's mouse makes it: moved there, pressed, let go.
@@ -326,7 +327,7 @@ const ENTER = {key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r
 const BACKSPACE = {key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8};
 
 // A click on the element, unless it would land on something else over it, or in another frame.
-function click(cdp: CDPSession, context: BrowserContext, page: Page, ref: number): Promise<Result<void, ApiError>> {
+function click(cdp: CDPSession, page: Page, ref: number): Promise<Result<Page, ApiError>> {
 	return Do(async ($) => {
 		const {objectId, described} = $(await elementOf(cdp, ref));
 		if (described.disabled) {
@@ -349,12 +350,12 @@ function click(cdp: CDPSession, context: BrowserContext, page: Page, ref: number
 				),
 			);
 		}
-		$(await pressAndSettle(context, page, () => clickAt(cdp, at)));
+		return $(await pressAndSettle(page, () => clickAt(cdp, at)));
 	});
 }
 
 // Types into the field, replacing what it holds, and presses Enter after with `submit`.
-function type(cdp: CDPSession, context: BrowserContext, page: Page, step: {ref: number; text: string; submit: boolean}): Promise<Result<void, ApiError>> {
+function type(cdp: CDPSession, page: Page, step: {ref: number; text: string; submit: boolean}): Promise<Result<Page, ApiError>> {
 	return Do(async ($) => {
 		const {ref, text, submit} = step;
 		const {objectId, described} = $(await elementOf(cdp, ref));
@@ -372,7 +373,7 @@ function type(cdp: CDPSession, context: BrowserContext, page: Page, step: {ref: 
 		$(await run(cdp, objectId, SELECT_CONTENT, z.undefined()));
 		// What the field held, selected, goes with what is typed over it, or with a Backspace for nothing.
 		$(text === '' ? await pressKey(cdp, BACKSPACE) : (await sent(() => cdp.send('Input.insertText', {text}))).map(() => undefined));
-		$(await pressAndSettle(context, page, async () => (submit ? await pressKey(cdp, ENTER) : Ok(undefined))));
+		return $(await pressAndSettle(page, async () => (submit ? await pressKey(cdp, ENTER) : Ok(undefined))));
 	});
 }
 
@@ -398,7 +399,7 @@ function notChosen(answer: z.infer<typeof chosenSchema>, step: {ref: number; opt
 }
 
 // Chooses the option of the list by its label or value, saying what is wrong where it can't.
-function select(cdp: CDPSession, context: BrowserContext, page: Page, step: {ref: number; option: string}): Promise<Result<void, ApiError>> {
+function select(cdp: CDPSession, page: Page, step: {ref: number; option: string}): Promise<Result<Page, ApiError>> {
 	return Do(async ($) => {
 		const {objectId} = $(await elementOf(cdp, step.ref));
 		const choose = async () => {
@@ -406,32 +407,38 @@ function select(cdp: CDPSession, context: BrowserContext, page: Page, step: {ref
 			const wrong = answer.isOk() ? notChosen(answer.value, step) : null;
 			return wrong === null ? answer.map(() => undefined) : Err(wrong);
 		};
-		$(await pressAndSettle(context, page, choose));
+		return $(await pressAndSettle(page, choose));
 	});
 }
 
 /**
- * Does the step on the browser's page and answers with the page after (page.ts readPage), or an
- * error an agent can act on where it can't be done.
+ * Does the step on the tab's page and answers with the page after (page.ts readPage), the new
+ * tab's where the step opened one, which `keep` records first as the task's, or an error an agent
+ * can act on where it can't be done.
  */
-export async function act(context: BrowserContext, step: Step): Promise<Result<string, ApiError>> {
-	const page = await currentPage(context);
+export async function act(page: Page, step: Step, keep: (opened: Page) => Promise<Result<void, ApiError>>): Promise<Result<string, ApiError>> {
 	await Result.wrapAsync(() => page.waitForLoadState('domcontentloaded', {timeout: SETTLE_MS}));
-	const cdp = await context.newCDPSession(page);
-	const done = await doStep(cdp, context, page, step);
+	const cdp = await page.context().newCDPSession(page);
+	const done = await doStep(cdp, page, step);
 	await Result.wrapAsync(() => cdp.detach());
 	if (done.isErr()) {
 		return done;
 	}
-	return readPage(context, 1);
+	if (done.value !== page) {
+		const kept = await keep(done.value);
+		if (kept.isErr()) {
+			return kept;
+		}
+	}
+	return readPage(done.value, 1);
 }
 
-function doStep(cdp: CDPSession, context: BrowserContext, page: Page, step: Step): Promise<Result<void, ApiError>> {
+function doStep(cdp: CDPSession, page: Page, step: Step): Promise<Result<Page, ApiError>> {
 	if (step.kind === 'click') {
-		return click(cdp, context, page, step.ref);
+		return click(cdp, page, step.ref);
 	}
 	if (step.kind === 'type') {
-		return type(cdp, context, page, step);
+		return type(cdp, page, step);
 	}
-	return select(cdp, context, page, step);
+	return select(cdp, page, step);
 }
