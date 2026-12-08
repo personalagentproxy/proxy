@@ -4,6 +4,7 @@ import {useEffect, useState} from 'react';
 import type {Result} from 'ts-results-es';
 import {PillButton} from '@proxy/ui/components/pill-button';
 import {closeBrowser, finishBrowserSignIn, startBrowserSignIn} from '@/client/connections-client';
+import {LiveView} from '@/components/live-view';
 import {SuccessLine} from '@/components/success-line';
 import {useOrgSlug} from '@/hooks/use-org';
 import {useReload} from '@/hooks/use-reload';
@@ -15,11 +16,6 @@ type Props = {
 	// The browser open on it, or what kept it from being asked for.
 	browser: BrowserView | {error: string};
 };
-
-// Only ever a web address: anything else in a frame could run as this page.
-function isWebAddress(address: string): boolean {
-	return /^https:\/\//.test(address);
-}
 
 type Step = 'opening' | 'saving' | 'closing' | 'refreshing';
 
@@ -173,11 +169,12 @@ export function BrowserPanel({connection, browser}: Props) {
 				</div>
 			</div>
 			{error && <p className="text-sm text-destructive">{error}</p>}
-			{isWebAddress(session.liveViewUrl) ? (
-				<LiveView title={`A browser open on ${connection.account}`} src={session.liveViewUrl} />
-			) : (
-				<p className="text-sm text-destructive">The browser’s view is not a web address.</p>
-			)}
+			<LiveView
+				org={org}
+				connectionId={connection.id}
+				title={`A browser open on ${connection.account}`}
+				onEnded={() => void reload()}
+			/>
 		</div>
 	);
 }
@@ -187,24 +184,3 @@ const OUTCOMES: Record<Outcome, (site: string) => string> = {
 	givenBack: () => 'Gave the browser back to the agent',
 	closed: () => 'Closed the browser, keeping your sign-in',
 };
-
-// The live view, out of the page's column to the page's width (the page being the container,
-// `cqw`), centered on it, with a page column's own inset, and no wider than the remote browser, 1280 by 720, so a
-// page there is shown at its size where the window allows and scaled down evenly where it doesn't.
-// Its height follows its width, the browser's shape and the live view's own toolbar on top, so
-// nothing is left blank under the page; the buttons are above it, in reach without scrolling.
-function LiveView({title, src}: {title: string; src: string}) {
-	return (
-		<div className="page-column relative left-1/2 w-[100cqw] -translate-x-1/2">
-			<div className="@container mx-auto w-full max-w-[calc(1280px+2px)]">
-				<iframe
-					title={title}
-					src={src}
-					allow="clipboard-read; clipboard-write"
-					referrerPolicy="no-referrer"
-					className="block h-[calc((100cqw-2px)*9/16+28px+2px)] w-full rounded-xl border border-border bg-muted"
-				/>
-			</div>
-		</div>
-	);
-}

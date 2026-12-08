@@ -30,7 +30,7 @@ export function fakeBrowserBackend(): FakeBrowserBackend {
 			if (!browsers.has(ref)) {
 				return Err(ApiErr.notFound('browser', ref));
 			}
-			return Ok({cdpUrl: `wss://browsers.test/${ref}`, liveViewUrl: `https://browsers.test/${ref}/view`});
+			return Ok({cdpUrl: `wss://browsers.test/${ref}`});
 		},
 		destroy: async (ref) => {
 			if (!browsers.delete(ref)) {

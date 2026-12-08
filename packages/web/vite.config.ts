@@ -19,7 +19,8 @@ export default defineConfig(({mode}) => {
 		// in production, where the api serves the built app itself.
 		server: {
 			proxy: {
-				'/api/': api,
+				// With WebSockets, which a website's live view is.
+				'/api/': {target: api, ws: true},
 				'/auth/': api,
 				'/agent-auth/': api,
 				// The MCP server and signing in to it with OAuth.

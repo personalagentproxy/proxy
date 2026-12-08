@@ -102,8 +102,8 @@ function holdingTitle(session: BrowserSessionRow): Promise<Result<string | null,
 	});
 }
 
-// What the person is shown of an open session: who drives it, for which task and why, and its live
-// view; none where its browser is gone, as when its service closed it, whose row then goes too.
+// What the person is shown of an open session: who drives it, for which task and why; none where its
+// browser is gone, as when its service closed it, whose row then goes too.
 function viewOf(session: BrowserSessionRow): Promise<Result<BrowserView, ApiError>> {
 	return Do(async ($) => {
 		const backend = $(await requireBackendOf(session));
@@ -112,8 +112,8 @@ function viewOf(session: BrowserSessionRow): Promise<Result<BrowserView, ApiErro
 			$(await deleteBrowserSession(session.id));
 			return {session: null};
 		}
-		const {liveViewUrl} = $(reached);
-		return {session: {controller: session.controller, liveViewUrl, task: $(await holdingTitle(session)), reason: session.reason}};
+		$(reached);
+		return {session: {controller: session.controller, task: $(await holdingTitle(session)), reason: session.reason}};
 	});
 }
 
@@ -125,6 +125,49 @@ export function browserView(connectionId: string): Promise<Result<BrowserView, A
 			return {session: null};
 		}
 		return $(await viewOf(session));
+	});
+}
+
+const BROWSER_CLOSED = 'The browser was closed.';
+const AGENTS_AGAIN = 'The agent has the browser again.';
+
+/** The browser the person drives on the connection, and where it is reached, for its live view. */
+export type PersonsBrowser = {session: BrowserSessionRow; cdpUrl: string};
+
+/**
+ * The browser the person drives on the connection, signing in or handed it, for its live view;
+ * conflict where none is open, an agent has it, or its browser is gone, whose row then goes too.
+ */
+export function reachPersons(connectionId: string): Promise<Result<PersonsBrowser, ApiError>> {
+	return Do(async ($) => {
+		const session = $(await getBrowserSession(connectionId));
+		if (session === null) {
+			return $(Err(ApiErr.conflict(BROWSER_CLOSED)));
+		}
+		if (session.controller !== 'person') {
+			return $(Err(ApiErr.conflict(AGENTS_AGAIN)));
+		}
+		const backend = $(await requireBackendOf(session));
+		const reached = await backend.reach(session.backendRef);
+		if (reached.isErr() && reached.error.kind === 'not_found') {
+			$(await deleteBrowserSession(session.id));
+			return $(Err(ApiErr.conflict(BROWSER_CLOSED)));
+		}
+		return {session, cdpUrl: $(reached).cdpUrl};
+	});
+}
+
+/** Why the person's browser is no longer theirs to see, closed or an agent's again; null while it is. */
+export function noLongerPersons(session: BrowserSessionRow): Promise<Result<string | null, ApiError>> {
+	return Do(async ($) => {
+		const now = $(await getBrowserSession(session.connectionId));
+		if (now === null || now.id !== session.id) {
+			return BROWSER_CLOSED;
+		}
+		if (now.controller !== 'person') {
+			return AGENTS_AGAIN;
+		}
+		return null;
 	});
 }
 
@@ -157,9 +200,9 @@ function openSite(cdpUrl: string, site: string, snapshot: Snapshot | null): Prom
 // The new session's browser open on the site, with what was kept of its sign-in.
 function openSession(backend: BrowserBackend, ref: string, connection: StoredConnectionRow): Promise<Result<BrowserView, ApiError>> {
 	return Do(async ($) => {
-		const {cdpUrl, liveViewUrl} = $(await backend.reach(ref));
+		const {cdpUrl} = $(await backend.reach(ref));
 		$(await openSite(cdpUrl, connection.account, keptSignIn(connection)));
-		return {session: {controller: 'person' as const, liveViewUrl, task: null, reason: null}};
+		return {session: {controller: 'person' as const, task: null, reason: null}};
 	});
 }
 

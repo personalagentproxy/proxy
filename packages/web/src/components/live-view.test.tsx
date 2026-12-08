@@ -1,0 +1,170 @@
+/// <reference types="bun" />
+
+import {afterEach, beforeEach, describe, expect, mock, test} from 'bun:test';
+import {act, cleanup, fireEvent, render, screen} from '@testing-library/react';
+import {TooltipProvider} from '@proxy/ui/components/tooltip';
+import type {LiveViewEvent, LiveViewInput} from '@proxy/contracts/live-view';
+import {LiveView} from '@/components/live-view';
+
+// A socket standing in for the api's: what the view sent, and the api's side to answer it from.
+class FakeSocket {
+	static readonly CONNECTING = 0;
+	static readonly OPEN = 1;
+	static readonly CLOSED = 3;
+	static opened: FakeSocket[] = [];
+
+	readyState = FakeSocket.CONNECTING;
+	binaryType = 'blob';
+	sent: LiveViewInput[] = [];
+	onopen: (() => void) | null = null;
+	onmessage: ((message: {data: string}) => void) | null = null;
+	onclose: (() => void) | null = null;
+
+	readonly url: string;
+
+	constructor(url: string) {
+		this.url = url;
+		FakeSocket.opened.push(this);
+	}
+
+	send(data: string) {
+		this.sent.push(JSON.parse(data) as LiveViewInput);
+	}
+
+	close() {
+		this.readyState = FakeSocket.CLOSED;
+	}
+
+	// The api's side.
+	open() {
+		this.readyState = FakeSocket.OPEN;
+		this.onopen?.();
+	}
+
+	say(event: LiveViewEvent) {
+		this.onmessage?.({data: JSON.stringify(event)});
+	}
+}
+
+const realWebSocket = globalThis.WebSocket;
+
+beforeEach(() => {
+	FakeSocket.opened = [];
+	Object.assign(globalThis, {WebSocket: FakeSocket});
+});
+
+afterEach(() => {
+	cleanup();
+	Object.assign(globalThis, {WebSocket: realWebSocket});
+});
+
+function renderView(onEnded = () => {}) {
+	render(
+		<TooltipProvider>
+			<LiveView
+				org="acme"
+				connectionId="conn-1"
+				title="A browser open on shop.example.com"
+				onEnded={onEnded}
+			/>
+		</TooltipProvider>,
+	);
+	const socket = FakeSocket.opened[0];
+	if (socket === undefined) {
+		throw new Error('The view opened no socket');
+	}
+	act(() => socket.open());
+	return socket;
+}
+
+describe('a website’s live view', () => {
+	test('opens the connection’s socket, and shows the address of the page the browser is on', () => {
+		const socket = renderView();
+		expect(socket.url).toBe('ws://localhost/api/orgs/acme/connections/conn-1/browser/live');
+		act(() => socket.say({type: 'page', url: 'https://shop.example.com/login'}));
+		expect((screen.getByLabelText('Address') as HTMLInputElement).value).toBe(
+			'https://shop.example.com/login',
+		);
+	});
+
+	test('sends a click at the browser’s pixels, however large the view is drawn', () => {
+		const socket = renderView();
+		act(() => socket.say({type: 'viewport', width: 1280, height: 720}));
+		const view = screen.getByRole('img', {name: 'A browser open on shop.example.com'});
+		view.getBoundingClientRect = () => new DOMRect(10, 20, 640, 360);
+		view.setPointerCapture = () => {};
+		fireEvent.pointerDown(view, {button: 0, buttons: 1, clientX: 110, clientY: 70, pointerId: 1});
+		fireEvent.pointerUp(view, {button: 0, buttons: 0, clientX: 110, clientY: 70, pointerId: 1});
+		expect(socket.sent).toEqual([
+			{
+				type: 'mouse',
+				action: 'down',
+				x: 200,
+				y: 100,
+				button: 'left',
+				buttons: 1,
+				clicks: 1,
+				modifiers: 0,
+			},
+			{
+				type: 'mouse',
+				action: 'up',
+				x: 200,
+				y: 100,
+				button: 'left',
+				buttons: 0,
+				clicks: 1,
+				modifiers: 0,
+			},
+		]);
+	});
+
+	test('types what keys type, sends the rest as keys, Command as Control, and pastes whole', () => {
+		const socket = renderView();
+		const keys = screen.getByLabelText('Type into the browser');
+		fireEvent.keyDown(keys, {key: 'A', code: 'KeyA', keyCode: 65, shiftKey: true});
+		fireEvent.keyDown(keys, {key: 'Enter', code: 'Enter', keyCode: 13});
+		fireEvent.keyDown(keys, {key: 'Backspace', code: 'Backspace', keyCode: 8});
+		fireEvent.keyDown(keys, {key: 'a', code: 'KeyA', keyCode: 65, metaKey: true});
+		// Command-V is the paste that follows, not a key.
+		fireEvent.keyDown(keys, {key: 'v', code: 'KeyV', keyCode: 86, metaKey: true});
+		fireEvent.paste(keys, {clipboardData: {getData: () => 'hunter2'}});
+		expect(socket.sent).toEqual([
+			{type: 'key', action: 'down', key: 'A', code: 'KeyA', keyCode: 65, text: 'A', modifiers: 8},
+			{
+				type: 'key',
+				action: 'down',
+				key: 'Enter',
+				code: 'Enter',
+				keyCode: 13,
+				text: '\r',
+				modifiers: 0,
+			},
+			{type: 'key', action: 'down', key: 'Backspace', code: 'Backspace', keyCode: 8, modifiers: 0},
+			{type: 'key', action: 'down', key: 'a', code: 'KeyA', keyCode: 65, modifiers: 2},
+			{type: 'text', text: 'hunter2'},
+		]);
+	});
+
+	test('goes to an address typed into its address bar, and back', () => {
+		const socket = renderView();
+		const address = screen.getByLabelText('Address');
+		fireEvent.change(address, {target: {value: 'shop.example.com/orders'}});
+		fireEvent.submit(address);
+		fireEvent.click(screen.getByRole('button', {name: 'Back'}));
+		expect(socket.sent).toEqual([
+			{type: 'go', url: 'shop.example.com/orders'},
+			{type: 'history', action: 'back'},
+		]);
+	});
+
+	test('says why it ended, and has the page look at the browser again', () => {
+		const onEnded = mock(() => {});
+		const socket = renderView(onEnded);
+		act(() => socket.say({type: 'ended', message: 'The agent has the browser again.'}));
+		expect(screen.getByText('The agent has the browser again.')).toBeDefined();
+		expect(onEnded).toHaveBeenCalledTimes(1);
+		act(() => socket.onclose?.());
+		expect(FakeSocket.opened).toHaveLength(1);
+	});
+});

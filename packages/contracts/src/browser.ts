@@ -24,10 +24,11 @@ export type CreateBrowserBody = z.infer<typeof createBrowserBodySchema>;
 export const browserRefSchema = z.object({ref: z.string().min(1)});
 
 export const browserReachSchema = z.object({
-	/** The browser's Chrome DevTools Protocol address, a WebSocket, for the api alone. */
+	/**
+	 * The browser's Chrome DevTools Protocol address, a WebSocket, for the api alone: it drives the
+	 * browser over it, and shows it to the person from it in the web app's own live view.
+	 */
 	cdpUrl: z.url(),
-	/** A page showing the browser that a person watches and uses, embedded in the web app. */
-	liveViewUrl: z.url(),
 });
 
 export const browserDestroyedSchema = z.object({});

@@ -13,6 +13,7 @@ import {askForJson} from './llm/open-router';
 import {claudeCredentialFor, markClaudeCredentialRefused, recordClaudeUsage} from './me/claude-credential';
 import {chatFiles} from './native/files/chat';
 import {startFilesSweeper} from './native/files/sweeper';
+import {closeLiveViews, handleLiveViewUpgrade} from './native/browser/live-route';
 import {startBrowserSweeper} from './native/browser/sweeper';
 import {startSandboxSweeper} from './native/sandbox/sweeper';
 import {log, serializeError} from './observability/log';
@@ -32,6 +33,8 @@ async function startApiServer(): Promise<void> {
 	// (cli/github) streams its pack for as long as it takes. Node's default is five minutes, which
 	// Bun reports but doesn't enforce; the deadline on a request's headers stays.
 	server.requestTimeout = 0;
+	// The live view of a website's browser, the api's one WebSocket, which express doesn't see.
+	server.on('upgrade', handleLiveViewUpgrade);
 	const port = Number(env.PORT) || 4000;
 
 	const connectDbResult = await Result.wrapAsync(() => connectDb());
@@ -61,6 +64,8 @@ async function startApiServer(): Promise<void> {
 		forceExit.unref();
 
 		server.close();
+		// A live view's socket would hold the instance open: the web app opens it again, on another.
+		closeLiveViews();
 		// The built-in agent's worker claims nothing more and finishes the job it is on; a job it
 		// can't finish in time goes to another instance when its lease runs out. The alerts' sweep
 		// takes no more; a turn cut short writes nothing, and comes again in ten minutes.

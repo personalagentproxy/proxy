@@ -845,14 +845,14 @@ describe('ConnectionPage', () => {
 			{
 				session: {
 					controller: 'person',
-					liveViewUrl: 'https://view.example.com/b1',
 					task: null,
 					reason: null,
 				},
 			},
 		);
-		const view = await screen.findByTitle('A browser open on shop.example.com');
-		expect(view.getAttribute('src')).toBe('https://view.example.com/b1');
+		expect(
+			await screen.findByRole('img', {name: 'A browser open on shop.example.com'}),
+		).toBeDefined();
 		expect(screen.getByRole('button', {name: 'Done'})).toBeDefined();
 		expect(screen.getByRole('button', {name: 'Cancel'})).toBeDefined();
 		expect(screen.queryByText(/handed you the browser/)).toBeNull();
@@ -873,7 +873,6 @@ describe('ConnectionPage', () => {
 			{
 				session: {
 					controller: 'person',
-					liveViewUrl: 'https://view.example.com/b1',
 					task: 'Order the blue socks',
 					reason: 'The cart holds 2 items, $34.10 in all: place the order.',
 				},
@@ -885,9 +884,7 @@ describe('ConnectionPage', () => {
 		expect(
 			screen.getByText('The cart holds 2 items, $34.10 in all: place the order.'),
 		).toBeDefined();
-		expect(screen.getByTitle('A browser open on shop.example.com').getAttribute('src')).toBe(
-			'https://view.example.com/b1',
-		);
+		expect(screen.getByRole('img', {name: 'A browser open on shop.example.com'})).toBeDefined();
 		expect(screen.getByRole('button', {name: 'Give it back'})).toBeDefined();
 		expect(screen.getByRole('button', {name: 'Close it'})).toBeDefined();
 		expect(screen.queryByRole('button', {name: 'Done'})).toBeNull();
@@ -909,7 +906,6 @@ describe('ConnectionPage', () => {
 			{
 				session: {
 					controller: 'agent',
-					liveViewUrl: 'https://view.example.com/b1',
 					task: 'Order the blue socks',
 					reason: null,
 				},
@@ -919,33 +915,8 @@ describe('ConnectionPage', () => {
 			await screen.findByText(/The task “Order the blue socks” is using the browser now/),
 		).toBeDefined();
 		expect(screen.getByRole('button', {name: 'Refresh'})).toBeDefined();
-		expect(screen.queryByTitle('A browser open on shop.example.com')).toBeNull();
+		expect(screen.queryByRole('img', {name: 'A browser open on shop.example.com'})).toBeNull();
 		expect(screen.queryByRole('button', {name: /Sign in/})).toBeNull();
-	});
-
-	test('a live view that is no web address is never framed', async () => {
-		renderConnectionPage(
-			'/acme/connections/conn-1',
-			website,
-			[claude],
-			null,
-			null,
-			null,
-			null,
-			null,
-			null,
-			null,
-			{
-				session: {
-					controller: 'person',
-					liveViewUrl: 'javascript:alert(1)',
-					task: null,
-					reason: null,
-				},
-			},
-		);
-		expect(await screen.findByText('The browser’s view is not a web address.')).toBeDefined();
-		expect(screen.queryByTitle('A browser open on shop.example.com')).toBeNull();
 	});
 
 	test('a website another member shared has no browser tab: it is signed in to as them', async () => {

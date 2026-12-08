@@ -4,7 +4,8 @@ import type {ApiError} from '@proxy/utils';
 
 /**
  * What a browser is to the api: a browser running elsewhere, run by a backend, that the api drives
- * over the Chrome DevTools Protocol and a person watches and uses through a live view. The api
+ * over the Chrome DevTools Protocol, and shows a person over it too, in the web app's live view
+ * (native/browser/live-view.ts), so a backend gives nothing but the browser's address. The api
  * owns each browser's session row and what is kept of a site's sign-in (native/browser); a
  * backend owns the browser, and is asked for nothing but these three things. A ref is the
  * backend's own name for the browser, opaque to the api. Nothing is kept in a browser beyond its
@@ -17,8 +18,6 @@ export type BrowserRef = string;
 export type BrowserReach = {
 	/** Its CDP address, a WebSocket, the api's alone. */
 	cdpUrl: string;
-	/** The address of a view of it a person watches and uses. */
-	liveViewUrl: string;
 };
 
 export type BrowserBackend = {

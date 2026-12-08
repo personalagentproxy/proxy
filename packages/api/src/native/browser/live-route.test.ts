@@ -1,0 +1,119 @@
+import {createServer, type Server} from 'node:http';
+import type {AddressInfo} from 'node:net';
+
+import {afterAll, beforeAll, beforeEach, describe, expect, mock, test} from 'bun:test';
+import {Err, Ok, type Result} from 'ts-results-es';
+import WebSocket from 'ws';
+
+import {ApiErr, type ApiError} from '@proxy/utils';
+import type {BrowserSessionRow} from '@proxy/db/browser-session';
+
+/**
+ * The live view's socket on a server of its own: whose upgrade is taken, and what one taken is
+ * told, with who is signed in, their connections and their browser stood in for, and the view
+ * itself recorded rather than run.
+ */
+
+const APP = 'https://app.example.com';
+
+mock.module('../../server/middleware/allowed-origin', () => ({getAllowedOrigin: () => APP}));
+
+const signedIn = {cookie: 'session=alex'};
+mock.module('../../utils/auth', () => ({
+	authenticateApiRequest: async (headers: {cookie?: string}) => (headers.cookie === signedIn.cookie ? Ok({userId: 'user-1'}) : Err(ApiErr.unauthenticated())),
+}));
+
+const viewer = {orgId: 'org-1', userId: 'user-1', slug: 'acme', name: 'Acme', role: 'member', onboarded: true, experiments: ['browser']};
+mock.module('../../utils/user-org', () => ({
+	requireViewerOf: async (_userId: string, slug: string) => (slug === 'acme' ? Ok(viewer) : Err(ApiErr.notFound('organization', slug))),
+}));
+
+// The person's own website is site-1; site-2 is another member's.
+mock.module('./routes', () => ({
+	requireOwnWebsite: async (_viewer: typeof viewer, connectionId: string) => (connectionId === 'site-1' ? Ok({id: 'site-1'}) : Err(ApiErr.forbidden())),
+}));
+
+const session = {id: 'session-1', connectionId: 'site-1', controller: 'person'} as BrowserSessionRow;
+let reached: Result<{session: BrowserSessionRow; cdpUrl: string}, ApiError> = Ok({session, cdpUrl: 'wss://browsers.test/b1'});
+mock.module('./sessions', () => ({
+	browserOffered: async () => true,
+	reachPersons: async () => reached,
+	noLongerPersons: async () => Ok(null),
+}));
+
+const runLiveView = mock(async (socket: WebSocket, _target: {cdpUrl: string; describe: Record<string, string>}) => {
+	socket.send(JSON.stringify({type: 'page', url: 'https://shop.example.com/'}));
+});
+mock.module('./live-view', () => ({runLiveView}));
+
+const {handleLiveViewUpgrade, closeLiveViews} = await import('./live-route');
+
+let server: Server;
+let port = 0;
+
+beforeAll(async () => {
+	server = createServer();
+	server.on('upgrade', handleLiveViewUpgrade);
+	await new Promise<void>((resolve) => server.listen(0, resolve));
+	port = (server.address() as AddressInfo).port;
+});
+
+afterAll(() => {
+	closeLiveViews();
+	server.close();
+});
+
+beforeEach(() => {
+	reached = Ok({session, cdpUrl: 'wss://browsers.test/b1'});
+	runLiveView.mockClear();
+});
+
+type Opened = {kind: 'refused'; status: number} | {kind: 'message'; message: string};
+
+// Opens the socket at `path`, as the web app would, and what came of it: refused with a status, or
+// the first message.
+function openView(path: string, headers: Record<string, string> = {origin: APP, ...signedIn}): Promise<Opened> {
+	return new Promise((resolve) => {
+		const socket = new WebSocket(`ws://localhost:${port}${path}`, {headers});
+		socket.on('unexpected-response', (_request, response) => {
+			resolve({kind: 'refused', status: response.statusCode ?? 0});
+			socket.terminate();
+		});
+		socket.on('message', (data) => {
+			resolve({kind: 'message', message: data.toString()});
+			socket.close();
+		});
+	});
+}
+
+const LIVE = '/api/orgs/acme/connections/site-1/browser/live';
+
+describe('the live view’s socket', () => {
+	test('shows the person’s own website’s browser, as it is reached', async () => {
+		expect(await openView(LIVE)).toEqual({kind: 'message', message: JSON.stringify({type: 'page', url: 'https://shop.example.com/'})});
+		expect(runLiveView).toHaveBeenCalledTimes(1);
+		expect(runLiveView.mock.calls[0]?.[1]).toMatchObject({cdpUrl: 'wss://browsers.test/b1', describe: {connectionId: 'site-1', sessionId: 'session-1'}});
+	});
+
+	test('says why where the browser isn’t the person’s to see', async () => {
+		reached = Err(ApiErr.conflict('The agent has the browser again.'));
+		expect(await openView(LIVE)).toEqual({kind: 'message', message: JSON.stringify({type: 'ended', message: 'The agent has the browser again.'})});
+		expect(runLiveView).not.toHaveBeenCalled();
+	});
+
+	test('is refused to a page of another origin, which could open it with the person’s cookie', async () => {
+		expect(await openView(LIVE, {origin: 'https://elsewhere.example.com', ...signedIn})).toEqual({kind: 'refused', status: 403});
+		expect(await openView(LIVE, signedIn)).toEqual({kind: 'refused', status: 403});
+	});
+
+	test('is refused to someone not signed in, outside the organization, or not the website’s owner', async () => {
+		expect(await openView(LIVE, {origin: APP})).toEqual({kind: 'refused', status: 401});
+		expect(await openView('/api/orgs/other/connections/site-1/browser/live')).toEqual({kind: 'refused', status: 404});
+		expect(await openView('/api/orgs/acme/connections/site-2/browser/live')).toEqual({kind: 'refused', status: 403});
+		expect(runLiveView).not.toHaveBeenCalled();
+	});
+
+	test('is the only socket: any other address is refused', async () => {
+		expect(await openView('/api/orgs/acme/connections/site-1/browser')).toEqual({kind: 'refused', status: 404});
+	});
+});

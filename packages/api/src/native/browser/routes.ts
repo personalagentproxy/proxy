@@ -26,9 +26,11 @@ const NOT_OFFERED = 'Websites are not offered here.';
 // click and type on them, short of paying.
 const DEFAULTS = ['read', 'act'];
 
-// A website connection the viewer owns; forbidden for one they only use, or may change as the
-// organization's owner.
-function requireOwnWebsite(viewer: OrgViewer, connectionId: string): Promise<Result<StoredConnectionRow, ApiError>> {
+/**
+ * A website connection the viewer owns; forbidden for one they only use, or may change as the
+ * organization's owner.
+ */
+export function requireOwnWebsite(viewer: OrgViewer, connectionId: string): Promise<Result<StoredConnectionRow, ApiError>> {
 	return Do(async ($) => {
 		const row = $(await requireManagedOf(viewer, connectionId, WEBSITE_INTEGRATION_ID));
 		if (row.ownerUserId !== viewer.userId) {

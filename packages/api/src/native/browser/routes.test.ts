@@ -228,7 +228,7 @@ describe('signing in', () => {
 	test('opens a browser for the person on the site, and shows them its live view', async () => {
 		const view = (await routes.handleStartSignInRoute(request())).unwrap();
 
-		expect(view).toEqual({session: {controller: 'person', liveViewUrl: 'https://browsers.test/browser-1/view', task: null, reason: null}});
+		expect(view).toEqual({session: {controller: 'person', task: null, reason: null}});
 		expect(backend?.running()).toEqual(['browser-1']);
 		expect(sessions.get('site-1')).toMatchObject({orgId: 'org-1', backendId: 'fake', backendRef: 'browser-1', controller: 'person'});
 		expect(browser.connectedTo).toEqual(['wss://browsers.test/browser-1']);
@@ -257,7 +257,7 @@ describe('signing in', () => {
 		expect(backend?.running()).toEqual(['browser-1']);
 
 		await backend?.destroy('browser-1');
-		expect((await routes.handleStartSignInRoute(request())).unwrap()).toEqual({session: {controller: 'person', liveViewUrl: 'https://browsers.test/browser-2/view', task: null, reason: null}});
+		expect((await routes.handleStartSignInRoute(request())).unwrap()).toEqual({session: {controller: 'person', task: null, reason: null}});
 		expect(sessions.get('site-1')?.backendRef).toBe('browser-2');
 	});
 
@@ -426,7 +426,7 @@ describe('a browser an agent handed to the person', () => {
 	test('is shown with the task that handed it over, by its title, and why', async () => {
 		await handedOver();
 		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({
-			session: {controller: 'person', liveViewUrl: 'https://browsers.test/browser-1/view', task: 'Order the blue socks', reason: REASON},
+			session: {controller: 'person', task: 'Order the blue socks', reason: REASON},
 		});
 	});
 

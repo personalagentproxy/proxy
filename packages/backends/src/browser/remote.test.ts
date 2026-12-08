@@ -29,7 +29,7 @@ const service = Bun.serve({
 			return seen.at(-1)?.body.includes('"sessionId":"taken"') ? json({error: {kind: 'conflict', message: 'That session has a browser already'}}, 409) : json({ref: 'b1'});
 		}
 		if (pathname === '/browsers/b%201' && request.method === 'GET') {
-			return json({cdpUrl: 'wss://connect.example.com/?session=b1', liveViewUrl: 'https://view.example.com/b1'});
+			return json({cdpUrl: 'wss://connect.example.com/?session=b1'});
 		}
 		if (pathname === '/browsers/b1' && request.method === 'DELETE') {
 			return json({});
@@ -38,7 +38,7 @@ const service = Bun.serve({
 			return json({error: {kind: 'not_found', message: 'There is no such browser'}}, 404);
 		}
 		if (pathname === '/browsers/odd') {
-			return json({cdpUrl: 'not an address', liveViewUrl: ''});
+			return json({cdpUrl: 'not an address'});
 		}
 		if (pathname === '/browsers/broken') {
 			return new Response('<html>502 Bad Gateway</html>', {status: 502});
@@ -56,7 +56,7 @@ afterAll(async () => {
 describe('the remote browser backend', () => {
 	test('sends each method as its route, with the token, the ref encoded in the path', async () => {
 		expect((await remote.create({tenant: 'org-1', sessionId: 'one'})).unwrap()).toBe('b1');
-		expect((await remote.reach('b 1')).unwrap()).toEqual({cdpUrl: 'wss://connect.example.com/?session=b1', liveViewUrl: 'https://view.example.com/b1'});
+		expect((await remote.reach('b 1')).unwrap()).toEqual({cdpUrl: 'wss://connect.example.com/?session=b1'});
 		expect((await remote.destroy('b1')).unwrap()).toBeUndefined();
 
 		expect(seen.map(({method, path}) => `${method} ${path}`)).toEqual(['POST /browsers', 'GET /browsers/b%201', 'DELETE /browsers/b1']);
