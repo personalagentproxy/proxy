@@ -7,7 +7,6 @@ import {join} from 'node:path';
 import {Ok, type Result} from 'ts-results-es';
 
 import type {ApiError} from '@proxy/utils';
-import type {NativeToolRefusal} from '../native/tool';
 
 // Blobs into and out of Google Drive, end to end: files_upload putting an agent's blob in Drive,
 // as a new file or over one, the history it logs, files_blob making a blob of a Drive file, and
@@ -45,14 +44,14 @@ mock.module('../observability/log', () => ({
 	serializeError: mock(() => ({})),
 }));
 
-function unwrap<T>(result: Result<T, ApiError | NativeToolRefusal>): T {
+function unwrap<T>(result: Result<T, ApiError>): T {
 	if (result.isErr()) {
 		throw new Error(JSON.stringify(result.error));
 	}
 	return result.value;
 }
 
-function refusal<T>(result: Result<T, ApiError | NativeToolRefusal>): string {
+function refusal<T>(result: Result<T, ApiError>): string {
 	if (result.isOk()) {
 		throw new Error('expected a refusal');
 	}
@@ -254,7 +253,7 @@ describe.skipIf(!databaseUrl)('blobs into and out of Google Drive', () => {
 
 	const CREDENTIAL = {accessToken: 'access-1', refreshToken: 'refresh-1', expiresAt: new Date(Date.now() + 3_600_000).toISOString(), scopes: [], email: 'dana@example.com'};
 
-	async function tool(name: string, params: Record<string, unknown>): Promise<Result<string, ApiError | NativeToolRefusal>> {
+	async function tool(name: string, params: Record<string, unknown>): Promise<Result<string, ApiError>> {
 		const {GOOGLE_INTEGRATION} = await import('../connections/google/integration');
 		const runner = GOOGLE_INTEGRATION.tools?.[name];
 		if (!runner) {

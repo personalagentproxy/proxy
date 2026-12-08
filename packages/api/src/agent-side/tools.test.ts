@@ -1062,14 +1062,6 @@ describe("an integration's own tools", () => {
 		expect(logAgentRequest.mock.calls[0]?.[0]).toMatchObject({action: 'entries_purge', outcome: 'denied'});
 	});
 
-	test('one the tool’s own rule refuses, nothing done, is answered with why and logged as denied, not failed', async () => {
-		countEntries.mockResolvedValue(Err({kind: 'refused', message: 'Nothing was pressed: “Place order” would pay.'}));
-		const {runAgentTool} = await import('./tools');
-
-		expect((await runAgentTool(caller, 'vault-1', 'entries_count', {})).unwrapErr()).toEqual(ApiErr.validationError('Nothing was pressed: “Place order” would pay.'));
-		expect(logAgentRequest.mock.calls.map(([logged]) => logged)).toMatchObject([{action: 'entries_count', outcome: 'denied', error: undefined}]);
-	});
-
 	test('what the runner failed with is passed on, logged as failed; a tool without a runner is not found', async () => {
 		countEntries.mockResolvedValue(Err(ApiErr.validationError('Not a type of entry')));
 		const {runAgentTool} = await import('./tools');

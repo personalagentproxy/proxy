@@ -6,20 +6,20 @@ import {ApiErr, type ApiError, Do, parseSchema} from '@proxy/utils';
 import {connectionPage} from '../../connections/connection-page';
 import type {StoredConnectionRow} from '../../connections/managed';
 import {blobLines, ownerOf, storeBlob} from '../../blobs/blobs';
-import type {NativeToolRefusal, NativeToolRunner} from '../tool';
+import type {NativeToolRunner} from '../tool';
 import {act, type Step} from './act';
 import {withBrowserContext} from './cdp';
-import {addressOnSite, goTo, offSite, readPage} from './page';
+import {addressOf, goTo, readPage} from './page';
 import {screenshotPage} from './screenshot';
 import {closeForTask, handOver, openedForTask, openForTask, type AgentBrowser} from './sessions';
 
 /**
  * A website's tools, each run for the caller's task on the connection's browser, which the task
  * holds while it uses it (sessions.ts): `browser_open` starts it, with the sign-in restored, or goes
- * on in it, to a page of the site; `browser_read` reads the page it is at again, or the next part
- * of a long one; `browser_screenshot` makes a picture of it a blob (blobs/blobs.ts), for a drive or
- * an email; `browser_close` saves the sign-in and closes it. `browser_click`, `browser_type`
- * and `browser_select` act on the page it is at, by an element's ref (act.ts), short of paying;
+ * on in it, to a page of the site or of any other; `browser_read` reads the page it is at again, or
+ * the next part of a long one; `browser_screenshot` makes a picture of it a blob (blobs/blobs.ts),
+ * for a drive or an email; `browser_close` saves the sign-in and closes it. `browser_click`,
+ * `browser_type` and `browser_select` act on the page it is at, by an element's ref (act.ts);
  * `browser_hand_over` gives it to the person for a step of theirs, until they give it back.
  * Each answers with text, the page as an outline (page.ts), and reaches the browser anew, so either
  * api instance serves it.
@@ -45,14 +45,14 @@ export const runBrowserOpen: NativeToolRunner = ({caller, connection, params}) =
 	Do(async ($) => {
 		const {url} = $(readParams('browser_open', 'url, where wanted', openSchema, params));
 		const site = connection.account;
-		// An address off the site is refused before a browser is started for it.
-		$(addressOnSite(site, url, null));
+		// An address that is no web page's is refused before a browser is started for it.
+		$(addressOf(site, url, null));
 		const {cdpUrl} = $(await openForTask(connection, caller.taskId));
 		// What the page came to, read in the browser: the page, or why it couldn't be opened.
 		const page = $(
 			await withBrowserContext(cdpUrl, async (context) => {
 				const went = await goTo(context, site, url);
-				return went.isErr() ? went : await readPage(context, site, 1);
+				return went.isErr() ? went : await readPage(context, 1);
 			}),
 		);
 		return $(page);
@@ -80,36 +80,34 @@ export const runBrowserRead: NativeToolRunner = ({caller, connection, params}) =
 	Do(async ($) => {
 		const {part = 1} = $(readParams('browser_read', 'part, where wanted', readSchema, params));
 		const opened = $(await requireOpened(connection, caller.taskId));
-		const page = $(await withBrowserContext(opened.cdpUrl, (context) => readPage(context, connection.account, part)));
+		const page = $(await withBrowserContext(opened.cdpUrl, (context) => readPage(context, part)));
 		return $(page);
 	});
 
-// A screenshot's name: the site's and when it was taken, to the second, in UTC.
-function screenshotName(site: string, at: Date): string {
+// A screenshot's name: the host of its page, the site's where it has none, and when it was taken,
+// to the second, in UTC.
+function screenshotName(url: string, site: string, at: Date): string {
+	const host = URL.canParse(url) ? new URL(url).hostname : '';
 	const stamp = at.toISOString().slice(0, 19).replace('T', ' ').replaceAll(':', '.');
-	return `${site} ${stamp}.png`;
+	return `${host || site} ${stamp}.png`;
 }
 
 /** `browser_screenshot {whole?}`: a picture of the page the browser is at, as a blob. */
 export const runBrowserScreenshot: NativeToolRunner = ({caller, connection, params}) =>
 	Do(async ($) => {
 		const {whole = false} = $(readParams('browser_screenshot', 'whole, where wanted', screenshotSchema, params));
-		const site = connection.account;
 		const opened = $(await requireOpened(connection, caller.taskId));
-		const shot = $($(await withBrowserContext(opened.cdpUrl, (context) => screenshotPage(context, site, whole))));
-		if (shot.kind === 'off_site') {
-			return offSite(site, shot.url);
-		}
-		const blob = $(await storeBlob(ownerOf(caller.agent), {name: screenshotName(site, new Date()), type: 'image/png'}, new Blob([shot.png]).stream()));
+		const shot = $($(await withBrowserContext(opened.cdpUrl, (context) => screenshotPage(context, whole))));
+		const blob = $(await storeBlob(ownerOf(caller.agent), {name: screenshotName(shot.url, connection.account, new Date()), type: 'image/png'}, new Blob([shot.png]).stream()));
 		const what = whole ? 'the whole page' : 'the page as the browser’s window shows it';
 		return [`Took a screenshot of ${what}: “${shot.title}”, ${shot.url}.`, ...blobLines(blob)].join('\n');
 	});
 
-// The step done on the page the task's browser is at, and the page after; refused where it would pay.
-function actOnPage(connection: StoredConnectionRow, taskId: string, step: Step): Promise<Result<string, ApiError | NativeToolRefusal>> {
+// The step done on the page the task's browser is at, and the page after.
+function actOnPage(connection: StoredConnectionRow, taskId: string, step: Step): Promise<Result<string, ApiError>> {
 	return Do(async ($) => {
 		const opened = $(await requireOpened(connection, taskId));
-		const page = $(await withBrowserContext(opened.cdpUrl, (context) => act(context, connection.account, step)));
+		const page = $(await withBrowserContext(opened.cdpUrl, (context) => act(context, step)));
 		return $(page);
 	});
 }

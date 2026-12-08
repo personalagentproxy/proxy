@@ -7,8 +7,6 @@ import type {Result} from 'ts-results-es';
 
 import type {ApiError} from '@proxy/utils';
 
-import type {NativeToolRefusal} from '../tool';
-
 // A drive as an agent works in it, end to end: the tools and the collection against the local
 // database and a blob store in a temporary directory. Run with the database up (`bun run dev`)
 // and the environment loaded, `bun --env-file=../../.env test --isolate src/native/files/files.test.ts`
@@ -20,14 +18,14 @@ const blobs = mkdtempSync(join(tmpdir(), 'proxy-files-test-'));
 
 mock.module('../../utils/env', () => ({env: {APP_URL: 'https://app.example.com', FILES_DIR: blobs, FILES_STORE: {kind: 'disk', dir: blobs}, FILES_MAX_MB: 1}}));
 
-function unwrap<T>(result: Result<T, ApiError | NativeToolRefusal>): T {
+function unwrap<T>(result: Result<T, ApiError>): T {
 	if (result.isErr()) {
 		throw new Error(JSON.stringify(result.error));
 	}
 	return result.value;
 }
 
-function refusal<T>(result: Result<T, ApiError | NativeToolRefusal>): string {
+function refusal<T>(result: Result<T, ApiError>): string {
 	if (result.isOk()) {
 		throw new Error('expected a refusal');
 	}
@@ -52,7 +50,7 @@ describe.skipIf(!databaseUrl)('files, as an agent works in them', () => {
 	let taskId = '';
 	let agentId = '';
 
-	async function tool(name: string, params: Record<string, unknown>): Promise<Result<string, ApiError | NativeToolRefusal>> {
+	async function tool(name: string, params: Record<string, unknown>): Promise<Result<string, ApiError>> {
 		const {FILES_INTEGRATION} = await import('./integration');
 		const runner = FILES_INTEGRATION.tools?.[name];
 		if (!runner) {

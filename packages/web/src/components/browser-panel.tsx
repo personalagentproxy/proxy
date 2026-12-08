@@ -25,7 +25,7 @@ type Outcome = 'signedIn' | 'givenBack' | 'closed';
 // The browser part of a website connection's page, the first of its tabs, for the person whose
 // connection it is: signing in to the site, the first time or again, in a browser of its own shown
 // here, its live view taking clicks and typing as any page does, and taking a step an agent handed
-// them the browser for, paying or signing in, as its reason says. Done saves what the browser holds
+// them the browser for, signing in or a code, as its reason says. Done saves what the browser holds
 // of the sign-in as the connection's and closes it, or gives a handed-over one back to the agent,
 // open on the page as the person left it; Cancel closes a sign-in, saving nothing, and Close one
 // handed over, keeping its sign-in. Nothing is asked of the browser while it is shown: the person's
@@ -92,7 +92,7 @@ export function BrowserPanel({connection, browser}: Props) {
 						{session.task === null
 							? 'An agent is using the browser now.'
 							: `The task “${session.task}” is using the browser now.`}{' '}
-						Should it need you, for paying or signing in, it hands you the browser here.
+						Should it need you, for signing in or a code, it hands you the browser here.
 					</p>
 					<PillButton variant="ghost" disabled={pending !== null} onClick={() => void refresh()}>
 						{pending === 'refreshing' ? 'Refreshing…' : 'Refresh'}

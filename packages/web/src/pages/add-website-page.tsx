@@ -13,8 +13,8 @@ import {useCommandEnterSubmit} from '@/hooks/use-command-enter';
 import {useShareChoice} from '@/hooks/use-share-choice';
 import {useOrgSlug} from '@/hooks/use-org';
 
-// What connecting says when the api refuses the address: what is wrong with it, that the site
-// isn't supported yet, or that the person has it already, each in the api's words.
+// What connecting says when the api refuses the address: what is wrong with it, or that the
+// person has it already, each in the api's words.
 function connectErrorMessage(error: FetchError): string {
 	if (error.kind === 'http' && (error.status === 400 || error.status === 409)) {
 		return apiMessage(error.body) ?? 'Check the address.';

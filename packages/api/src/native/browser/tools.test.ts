@@ -1,11 +1,10 @@
 import {beforeEach, describe, expect, mock, test} from 'bun:test';
-import {Err, Ok, type Result} from 'ts-results-es';
+import {Ok, type Result} from 'ts-results-es';
 
 import type {ApiError} from '@proxy/utils';
 import type {BrowserSessionRow} from '@proxy/db/browser-session';
 import {fakeBrowserBackend, type FakeBrowserBackend} from '@proxy/backends/browser/fake';
 
-import type {NativeToolRefusal} from '../tool';
 import type {BlobFile, BlobOwner} from '../../blobs/blobs';
 import type {Step} from './act';
 import type {Screenshot} from './screenshot';
@@ -150,18 +149,18 @@ mock.module('playwright-core', () => ({
 // The page: where it was taken, and what reading it answers.
 const realPage = await import('./page');
 const goTo = mock(async (_context: unknown, _site: string, _asked: string | undefined): Promise<Result<void, ApiError>> => Ok(undefined));
-const readPage = mock(async (_context: unknown, _site: string, part: number): Promise<Result<string, ApiError>> => Ok(`Page: Account (part ${part})`));
+const readPage = mock(async (_context: unknown, part: number): Promise<Result<string, ApiError>> => Ok(`Page: Account (part ${part})`));
 
 mock.module('./page', () => ({...realPage, goTo, readPage}));
 
 // Acting on the page (act.ts): the step it was asked for, and the page after.
-const act = mock(async (_context: unknown, _site: string, _step: Step): Promise<Result<string, ApiError | NativeToolRefusal>> => Ok('Page: after'));
+const act = mock(async (_context: unknown, _step: Step): Promise<Result<string, ApiError>> => Ok('Page: after'));
 
 mock.module('./act', () => ({act}));
 
-// Picturing the page (screenshot.ts): what it answers, a picture or that the page is off the site.
-const screenshotPage = mock(async (_context: unknown, _site: string, _whole: boolean): Promise<Result<Screenshot, ApiError>> =>
-	Ok({kind: 'taken', png: new Uint8Array([137, 80, 78, 71]), title: 'Your orders', url: 'https://shop.example.com/orders'}),
+// Picturing the page (screenshot.ts): the picture it answers with.
+const screenshotPage = mock(async (_context: unknown, _whole: boolean): Promise<Result<Screenshot, ApiError>> =>
+	Ok({png: new Uint8Array([137, 80, 78, 71]), title: 'Your orders', url: 'https://shop.example.com/orders'}),
 );
 
 mock.module('./screenshot', () => ({screenshotPage}));
@@ -210,7 +209,7 @@ describe('opening a page', () => {
 		expect(sessions.get('site-1')).toMatchObject({controller: 'agent', heldByTaskId: 'task-1', backendRef: 'browser-1'});
 		expect(browser.restored).toEqual(['session']);
 		expect(goTo.mock.calls.map(([, site, asked]) => [site, asked])).toEqual([['shop.example.com', '/account']]);
-		expect(readPage.mock.calls.map(([, site, part]) => [site, part])).toEqual([['shop.example.com', 1]]);
+		expect(readPage.mock.calls.map(([, part]) => part)).toEqual([1]);
 	});
 
 	test('goes on in the browser the task, or a sub-task of it, has open, restoring nothing again', async () => {
@@ -269,12 +268,15 @@ describe('opening a page', () => {
 		expect(sessions.size).toBe(0);
 	});
 
-	test('refuses an address off the site before a browser is started for it', async () => {
-		expect((await runBrowserOpen(run('task-1', {url: 'https://evil.test/'}))).unwrapErr()).toMatchObject({
+	test('opens another site’s page, and refuses what is no web page’s address before a browser is started for it', async () => {
+		expect((await runBrowserOpen(run('task-1', {url: 'javascript:alert(1)'}))).unwrapErr()).toMatchObject({
 			kind: 'validation_error',
-			message: expect.stringContaining('is not a page of shop.example.com'),
+			message: expect.stringContaining('is not the address of a web page'),
 		});
 		expect(backend.running()).toEqual([]);
+
+		expect((await runBrowserOpen(run('task-1', {url: 'https://other.example.org/a'}))).isOk()).toBe(true);
+		expect(goTo.mock.calls.map(([, , asked]) => asked)).toEqual(['https://other.example.org/a']);
 	});
 
 	test('starts another where the service closed the one the task had', async () => {
@@ -286,7 +288,7 @@ describe('opening a page', () => {
 	});
 
 	test('a page that won’t open is the agent’s to read', async () => {
-		goTo.mockResolvedValueOnce(realPage.addressOnSite('shop.example.com', 'https://evil.test/', null).map(() => undefined));
+		goTo.mockResolvedValueOnce(realPage.addressOf('shop.example.com', 'mailto:dana@example.com', null).map(() => undefined));
 		expect((await runBrowserOpen(run('task-1'))).unwrapErr()).toMatchObject({kind: 'validation_error'});
 		expect(readPage).not.toHaveBeenCalled();
 	});
@@ -314,7 +316,7 @@ describe('reading the page again', () => {
 });
 
 describe('taking a screenshot', () => {
-	test('makes a blob of the agent’s of a picture of the page the task’s browser is at, named for the site and when', async () => {
+	test('makes a blob of the agent’s of a picture of the page the task’s browser is at, named for its host and when', async () => {
 		await runBrowserOpen(run('task-1'));
 		const answer = (await runBrowserScreenshot(run('task-1'))).unwrap();
 
@@ -325,23 +327,20 @@ describe('taking a screenshot', () => {
 			'Size: 4 B',
 		]);
 		expect(stored).toEqual([{owner: {orgId: 'org-1', agentId: 'agent-1'}, file: {name: expect.stringMatching(/\.png$/), type: 'image/png'}, bytes: [137, 80, 78, 71]}]);
-		expect(screenshotPage.mock.calls.map(([, site, whole]) => [site, whole])).toEqual([['shop.example.com', false]]);
+		expect(screenshotPage.mock.calls.map(([, whole]) => whole)).toEqual([false]);
 	});
 
 	test('takes the whole page with whole', async () => {
 		await runBrowserOpen(run('task-1'));
 		expect((await runBrowserScreenshot(run('task-1', {whole: true}))).unwrap()).toStartWith('Took a screenshot of the whole page:');
-		expect(screenshotPage.mock.calls.map(([, , whole]) => whole)).toEqual([true]);
+		expect(screenshotPage.mock.calls.map(([, whole]) => whole)).toEqual([true]);
 		expect((await runBrowserScreenshot(run('task-1', {whole: 'yes'}))).unwrapErr()).toMatchObject({kind: 'validation_error'});
 	});
 
-	test('of a page off the site, makes no blob and says only where it is', async () => {
+	test('of another site’s page, is named for that site', async () => {
 		await runBrowserOpen(run('task-1'));
-		screenshotPage.mockResolvedValueOnce(Ok({kind: 'off_site', url: 'https://pay.example.net/checkout'}));
-		expect((await runBrowserScreenshot(run('task-1'))).unwrap()).toBe(
-			'The browser is at https://pay.example.net/checkout, which is not a page of shop.example.com, so nothing of it is shown. Open a page of shop.example.com with browser_open to go on.',
-		);
-		expect(stored).toEqual([]);
+		screenshotPage.mockResolvedValueOnce(Ok({png: new Uint8Array([1]), title: 'Sign in', url: 'https://accounts.example.org/signin'}));
+		expect((await runBrowserScreenshot(run('task-1'))).unwrap()).toMatch(/^Name: accounts\.example\.org .*\.png$/m);
 	});
 
 	test('with no browser open, says to open one, and starts none; refuses another task’s browser', async () => {
@@ -363,19 +362,13 @@ describe('acting on the page', () => {
 		expect((await runBrowserType(run('task-1', {ref: 14, text: ''}))).isOk()).toBe(true);
 		expect((await runBrowserSelect(run('task-1', {ref: 15, option: 'Large'}))).isOk()).toBe(true);
 
-		expect(act.mock.calls.map(([, site, step]) => [site, step])).toEqual([
-			['shop.example.com', {kind: 'click', ref: 12}],
-			['shop.example.com', {kind: 'type', ref: 14, text: 'blue socks', submit: true}],
-			['shop.example.com', {kind: 'type', ref: 14, text: '', submit: false}],
-			['shop.example.com', {kind: 'select', ref: 15, option: 'Large'}],
+		expect(act.mock.calls.map(([, step]) => step)).toEqual([
+			{kind: 'click', ref: 12},
+			{kind: 'type', ref: 14, text: 'blue socks', submit: true},
+			{kind: 'type', ref: 14, text: '', submit: false},
+			{kind: 'select', ref: 15, option: 'Large'},
 		]);
 		expect(backend.running()).toEqual(['browser-1']);
-	});
-
-	test('a press refused for paying is passed on as the refusal it is', async () => {
-		await runBrowserOpen(run('task-1'));
-		act.mockResolvedValueOnce(Err({kind: 'refused', message: 'Nothing was pressed: “Place order” would pay.'}));
-		expect((await runBrowserClick(run('task-1', {ref: 12}))).unwrapErr()).toEqual({kind: 'refused', message: 'Nothing was pressed: “Place order” would pay.'});
 	});
 
 	test('with no browser open, says to open one, and starts none', async () => {

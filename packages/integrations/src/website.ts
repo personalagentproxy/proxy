@@ -1,32 +1,10 @@
 /**
  * Websites as connections: a site is known by its host, lowercased and without a leading `www.`
  * (`amazon.com`), which is the connection's account, and the host's subdomains are the site's too.
- * Only a public site over https is connected, and those that move money, payment apps, banks and
- * brokers, are refused for now, with their subdomains.
+ * Only a public site over https is connected.
  */
 
 export const WEBSITE_INTEGRATION_ID = 'website';
-
-// Sites that move money, refused until agents can be kept from paying on them.
-const REFUSED_SITES = [
-	'venmo.com',
-	'paypal.com',
-	'cash.app',
-	'zellepay.com',
-	'wise.com',
-	'coinbase.com',
-	'robinhood.com',
-	'chase.com',
-	'bankofamerica.com',
-	'wellsfargo.com',
-	'citi.com',
-	'capitalone.com',
-	'usbank.com',
-	'americanexpress.com',
-	'discover.com',
-	'schwab.com',
-	'fidelity.com',
-];
 
 // Top-level names that are a machine's or a network's own, never a public site's.
 const PRIVATE_TOP_LEVEL = [
@@ -54,14 +32,10 @@ const TOP_LEVEL = /^([a-z]{2,63}|xn--[a-z0-9-]{1,59})$/;
 // Says it has a scheme, `https://` or any other.
 const SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
 
-/**
- * What an address the person typed is as a site: its host, the site's; a site refused for now;
- * or not a public site over https at all.
- */
-export type SiteAddress =
-	{kind: 'site'; host: string} | {kind: 'refused'; host: string} | {kind: 'invalid'};
+/** What an address the person typed is as a site: its host, the site's; or not a public site over https at all. */
+export type SiteAddress = {kind: 'site'; host: string} | {kind: 'invalid'};
 
-/** Whether `host` is the site's own, or one of its subdomains: where an agent may take its browser. */
+/** Whether `host` is the site's own, or one of its subdomains. */
 export function isOnSite(site: string, host: string): boolean {
 	return host === site || host.endsWith(`.${site}`);
 }
@@ -95,9 +69,6 @@ export function readSiteAddress(address: string): SiteAddress {
 	const host = url.hostname.replace(/\.$/, '').replace(/^www\./, '');
 	if (!isPublicHostname(host)) {
 		return {kind: 'invalid'};
-	}
-	if (REFUSED_SITES.some((site) => isOnSite(site, host))) {
-		return {kind: 'refused', host};
 	}
 	return {kind: 'site', host};
 }

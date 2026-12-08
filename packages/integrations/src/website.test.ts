@@ -28,27 +28,6 @@ describe('readSiteAddress', () => {
 		expect(readSiteAddress('bücher.de')).toEqual({kind: 'site', host: 'xn--bcher-kva.de'});
 	});
 
-	test('refuses the sites that move money, and their subdomains, naming the host', () => {
-		expect(readSiteAddress('venmo.com')).toEqual({kind: 'refused', host: 'venmo.com'});
-		expect(readSiteAddress('https://www.paypal.com/myaccount')).toEqual({
-			kind: 'refused',
-			host: 'paypal.com',
-		});
-		expect(readSiteAddress('secure.chase.com')).toEqual({
-			kind: 'refused',
-			host: 'secure.chase.com',
-		});
-		expect(readSiteAddress('cash.app')).toEqual({kind: 'refused', host: 'cash.app'});
-	});
-
-	test('takes a site whose name only ends as a refused one’s does', () => {
-		expect(readSiteAddress('notpaypal.com')).toEqual({kind: 'site', host: 'notpaypal.com'});
-		expect(readSiteAddress('paypal.com.example.net')).toEqual({
-			kind: 'site',
-			host: 'paypal.com.example.net',
-		});
-	});
-
 	test('refuses anything but https', () => {
 		expect(readSiteAddress('http://amazon.com')).toEqual({kind: 'invalid'});
 		expect(readSiteAddress('ftp://amazon.com')).toEqual({kind: 'invalid'});

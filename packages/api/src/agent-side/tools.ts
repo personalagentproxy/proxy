@@ -40,7 +40,7 @@ import {loadConnection} from '../records/target';
 import {log as serverLog} from '../observability/log';
 import {integrationOf} from '../utils/connection-actions';
 import {ensureSandboxConnection} from '../native/sandbox/connections';
-import type {NativeToolRefusal, NativeToolRun} from '../native/tool';
+import type {NativeToolRun} from '../native/tool';
 import {requireOpenTask} from './tasks';
 import {isPlainObject, parseToolParams} from './tool-params';
 
@@ -350,7 +350,7 @@ function loggedParams(args: Record<string, unknown>): string | null {
 }
 
 // One of the integration's own tools, by the runner its module names for it (native/tool.ts).
-function runNativeTool(integration: Integration, tool: ApiTool, run: NativeToolRun): Promise<Result<string, ApiError | NativeToolRefusal>> {
+function runNativeTool(integration: Integration, tool: ApiTool, run: NativeToolRun): Promise<Result<string, ApiError>> {
 	const runner = apiIntegration(integration.id)?.tools?.[tool.name];
 	if (!runner) {
 		return Promise.resolve(Err(ApiErr.notFound('tool', tool.name)));
@@ -400,11 +400,10 @@ export type RunEntry = {collection: string; action: string; title: string | null
  * (native/files/cli.ts), as a collection's read of a Google Drive's files: `work` is done where the agent has the tool's action, or the one the
  * integration's module says this run needs (native/tool.ts NativeToolAction), and the one it
  * needs beside it, or where the person allowed this very run by what they did, as by attaching
- * the file it reads. Logged as `entry`: refused, as denied, saying why, whether here or by the
- * tool's own rule (native/tool.ts NativeToolRefusal); failed, with what went wrong; or allowed.
- * The entry's id is given before it is logged, so `work` can keep it.
+ * the file it reads. Logged as `entry`: refused, as denied, saying why; failed, with what went
+ * wrong; or allowed. The entry's id is given before it is logged, so `work` can keep it.
  */
-export function gateRun<T>(target: RunTarget, tool: Tool, params: Record<string, unknown>, entry: RunEntry, work: (entryId: string) => Promise<Result<T, ApiError | NativeToolRefusal>>): Promise<Result<T, ApiError>> {
+export function gateRun<T>(target: RunTarget, tool: Tool, params: Record<string, unknown>, entry: RunEntry, work: (entryId: string) => Promise<Result<T, ApiError>>): Promise<Result<T, ApiError>> {
 	return gate(target, tool, params, entry, work, true);
 }
 
@@ -413,7 +412,7 @@ export function gateRun<T>(target: RunTarget, tool: Tool, params: Record<string,
  * (native/files/cli.ts): checked as `gateRun` checks it, and logged where it is refused or `work`
  * finds what would fail it, but not where it is allowed, which the run that follows is.
  */
-export function gateAsked<T>(target: RunTarget, tool: Tool, params: Record<string, unknown>, entry: RunEntry, work: (entryId: string) => Promise<Result<T, ApiError | NativeToolRefusal>>): Promise<Result<T, ApiError>> {
+export function gateAsked<T>(target: RunTarget, tool: Tool, params: Record<string, unknown>, entry: RunEntry, work: (entryId: string) => Promise<Result<T, ApiError>>): Promise<Result<T, ApiError>> {
 	return gate(target, tool, params, entry, work, false);
 }
 
@@ -422,7 +421,7 @@ function gate<T>(
 	tool: Tool,
 	params: Record<string, unknown>,
 	entry: RunEntry,
-	work: (entryId: string) => Promise<Result<T, ApiError | NativeToolRefusal>>,
+	work: (entryId: string) => Promise<Result<T, ApiError>>,
 	logsAllowed: boolean,
 ): Promise<Result<T, ApiError>> {
 	return Do(async ($) => {
@@ -457,19 +456,14 @@ function gate<T>(
 			return $(Err(actionRefusal(integration, agent, connection, unavailable, missing, connectionPage(caller.agent.orgSlug, connection.id))));
 		}
 		const done = await work(entryId);
-		if (done.isOk()) {
-			if (logsAllowed) {
-				$(await logRun('allowed'));
-			}
-			return done.value;
+		if (done.isErr()) {
+			$(await logRun('failed', failureOf(done.error)));
 		}
-		const {error} = done;
-		if (error.kind === 'refused') {
-			$(await logRun('denied'));
-			return $(Err(ApiErr.validationError(error.message)));
+		const value = $(done);
+		if (logsAllowed) {
+			$(await logRun('allowed'));
 		}
-		$(await logRun('failed', failureOf(error)));
-		return $(Err(error));
+		return value;
 	});
 }
 

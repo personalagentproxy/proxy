@@ -5,7 +5,6 @@ import {Ok, type Result} from 'ts-results-es';
 import type {ApiError} from '@proxy/utils';
 import type {JsonValue} from '@proxy/utils/harness';
 import type {FileUndo} from '@proxy/db/file-undo';
-import type {NativeToolRefusal} from '../native/tool';
 
 const markCredentialRejected = mock(async () => Ok(true));
 mock.module('@proxy/db/connection', () => ({markCredentialRejected, updateConnectionCredential: mock(), getConnectionCredential: mock(async () => Ok(null))}));
@@ -38,7 +37,7 @@ mock.module('../utils/secret-crypto', () => ({
 	decryptSecret: (stored: string): Result<string, ApiError> => Ok(stored.replace(/^enc:/, '')),
 }));
 
-function refusal<T>(result: Result<T, ApiError | NativeToolRefusal>): string {
+function refusal<T>(result: Result<T, ApiError>): string {
 	if (result.isOk()) {
 		throw new Error('expected a refusal');
 	}

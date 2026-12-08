@@ -68,9 +68,7 @@ describe('a website', () => {
 		for (const tool of acting) {
 			expect(tool.inputSchema.required, tool.name).toContain('ref');
 			expect(tool.readOnly, tool.name).toBeUndefined();
-			expect(tool.description, tool.name).toContain(
-				'Paying, placing an order and sending money are refused',
-			);
+			expect(tool.description, tool.name).toContain('An element is given by its ref');
 		}
 	});
 });

@@ -4,7 +4,6 @@ import {Err, Ok, type Result} from 'ts-results-es';
 import type {ApiError} from '@proxy/utils';
 import type {FileUndo} from '@proxy/db/file-undo';
 import {findCollection, findIntegration, type Collection} from '@proxy/integrations';
-import type {NativeToolRefusal} from '../native/tool';
 
 const markCredentialRejected = mock(async () => Ok(true));
 mock.module('@proxy/db/connection', () => ({markCredentialRejected, updateConnectionCredential: mock(), getConnectionCredential: mock(async () => Ok(null))}));
@@ -52,7 +51,7 @@ function files(): Collection {
 }
 
 // What a refusal says, or its kind where it says nothing of its own.
-function messageOf<T>(result: Result<T, ApiError | NativeToolRefusal> | undefined): string | null {
+function messageOf<T>(result: Result<T, ApiError> | undefined): string | null {
 	if (!result || result.isOk()) {
 		return null;
 	}

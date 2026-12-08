@@ -5,8 +5,8 @@ import {runBrowserClick, runBrowserClose, runBrowserHandOver, runBrowserOpen, ru
 
 /**
  * A website, connected by its address and signed in to in a browser on its page, whose pages agents
- * read and act on in a browser of their own, short of paying, which they hand to the person for a
- * step of theirs. Deleting it closes its browser, where one is open, whoever drives it, saving
+ * read and act on in a browser of their own, which they hand to the person for a step of theirs.
+ * Deleting it closes its browser, where one is open, whoever drives it, saving
  * nothing; moving it to another organization closes it too, one a task holds saving its sign-in
  * first.
  */

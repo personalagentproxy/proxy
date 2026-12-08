@@ -23,7 +23,7 @@ import {browserOffered, browserView, closeForPerson, finishPersonsTurn, startSig
 const NOT_OFFERED = 'Websites are not offered here.';
 
 // What agents may do with a new website by default, once it is signed in to: read its pages, and
-// click and type on them, short of paying.
+// click and type on them.
 const DEFAULTS = ['read', 'act'];
 
 /**
@@ -53,9 +53,6 @@ function readSite(address: string): Result<string, ApiError> {
 	const site = readSiteAddress(address);
 	if (site.kind === 'invalid') {
 		return Err(ApiErr.validationError('Enter a website’s address, such as amazon.com: a site on the internet, over https.'));
-	}
-	if (site.kind === 'refused') {
-		return Err(ApiErr.validationError(`${site.host} isn’t supported yet: payment apps, banks and brokers can’t be connected.`));
 	}
 	return Ok(site.host);
 }

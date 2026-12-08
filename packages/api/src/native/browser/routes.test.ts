@@ -201,12 +201,8 @@ describe('connecting a website', () => {
 		expect(made).toMatchObject({integrationId: 'website', account: 'shop.example.com', signInNeeded: true, defaults: ['read', 'act']});
 	});
 
-	test('refuses what is no website, and a site that moves money, saying which', async () => {
+	test('refuses what is no website, saying what one is', async () => {
 		expect((await routes.handleConnectWebsiteRoute(request({url: 'localhost:3000'}))).unwrapErr()).toMatchObject({kind: 'validation_error', message: expect.stringContaining('such as amazon.com')});
-		expect((await routes.handleConnectWebsiteRoute(request({url: 'www.paypal.com'}))).unwrapErr()).toMatchObject({
-			kind: 'validation_error',
-			message: expect.stringContaining('paypal.com isn’t supported yet'),
-		});
 		expect(createConnection).not.toHaveBeenCalled();
 	});
 

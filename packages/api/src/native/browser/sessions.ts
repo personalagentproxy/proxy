@@ -33,8 +33,8 @@ import {decryptSnapshot, encryptSnapshot, restoreSnapshot, takeSnapshot, type Sn
  * the person is done, what the browser holds of the site is saved as the connection's credential
  * and the browser closed. An agent's is one task's at a time (../lease.ts), opened with the sign-in
  * restored, and closed by the agent or once left unused, saving what it holds of the sign-in first,
- * since the site may have renewed it. An agent that reaches a step only the person can do, paying,
- * a sign-in or a code the site asks for, hands its browser to them with why: it is the person's,
+ * since the site may have renewed it. An agent that reaches a step only the person can do, a
+ * sign-in, a code the site asks for or a CAPTCHA, hands its browser to them with why: it is the person's,
  * shown on the connection's page, while the task keeps holding it, until they give it back, saving
  * the sign-in, for the agent to go on from the page as they left it. Every step reaches the browser
  * anew (`reach`), so either api instance serves it.
