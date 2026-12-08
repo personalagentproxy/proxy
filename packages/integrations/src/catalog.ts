@@ -2731,6 +2731,24 @@ const website: Integration = {
 			},
 		},
 		{
+			name: 'browser_screenshot',
+			title: 'Take a screenshot',
+			description:
+				'Takes a screenshot of the page the browser is at, as a PNG, and answers with it as a blob: its id, name and size. What the browser’s window shows, or with whole the whole page, top to bottom. A blob is a file passed between tools for a day: files_upload puts it in a drive, which is how the person is shown it, an email attaches it, and pap.download(blob) fetches it into a shell. Frames embedded in the page, as a checkout’s card fields or an ad, are blacked out, and a page off the site is not taken, only where it is said. The browser has to be open: browser_open first.',
+			action: 'read',
+			readOnly: true,
+			inputSchema: {
+				type: 'object',
+				properties: {
+					whole: {
+						type: 'boolean',
+						description:
+							'The whole page, top to bottom, not only what the window shows; not unless given',
+					},
+				},
+			},
+		},
+		{
 			name: 'browser_close',
 			title: 'Close the browser',
 			description:

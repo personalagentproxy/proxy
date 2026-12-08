@@ -1103,10 +1103,10 @@ describe('a website’s tools', () => {
 		const names = async () => (await listAgentTools(signedIn, 'site-1')).unwrap().map((tool) => tool.name);
 
 		loadConnection.mockResolvedValue(Ok({connection: website, integration: integration('website')}));
-		expect(await names()).toEqual(['browser_open', 'browser_read', 'browser_close', 'browser_hand_over', 'browser_click', 'browser_type', 'browser_select']);
+		expect(await names()).toEqual(['browser_open', 'browser_read', 'browser_screenshot', 'browser_close', 'browser_hand_over', 'browser_click', 'browser_type', 'browser_select']);
 
 		loadConnection.mockResolvedValue(Ok({connection: {...website, defaults: [{actionId: 'read'}]}, integration: integration('website')}));
-		expect(await names()).toEqual(['browser_open', 'browser_read', 'browser_close', 'browser_hand_over']);
+		expect(await names()).toEqual(['browser_open', 'browser_read', 'browser_screenshot', 'browser_close', 'browser_hand_over']);
 
 		loadConnection.mockResolvedValue(Ok({connection: {...website, defaults: [{actionId: 'act'}]}, integration: integration('website')}));
 		expect(await names()).toEqual([]);

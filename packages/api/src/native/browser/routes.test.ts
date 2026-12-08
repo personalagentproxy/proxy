@@ -101,7 +101,12 @@ mock.module('../../utils/env', () => ({env: {}}));
 
 let backend: FakeBrowserBackend | null = fakeBrowserBackend();
 
-mock.module('../../backends/backends', () => ({browserBackend: async () => backend, sandboxBackend: async () => null}));
+// No blob is made here: the store is there only as what the website's tools import.
+mock.module('../../backends/backends', () => ({
+	browserBackend: async () => backend,
+	sandboxBackend: async () => null,
+	blobBackend: () => Promise.reject(new Error('No blob store in these tests')),
+}));
 
 // The browser Playwright reaches: what was done in it, what it holds, and whether it can be reached.
 const SAVED = {

@@ -6,7 +6,9 @@ import type {BrowserSessionRow} from '@proxy/db/browser-session';
 import {fakeBrowserBackend, type FakeBrowserBackend} from '@proxy/backends/browser/fake';
 
 import type {NativeToolRefusal} from '../tool';
+import type {BlobFile, BlobOwner} from '../../blobs/blobs';
 import type {Step} from './act';
+import type {Screenshot} from './screenshot';
 
 /**
  * A website's tools on the fake browser backend, with the database's rows kept in memory, the
@@ -157,7 +159,27 @@ const act = mock(async (_context: unknown, _site: string, _step: Step): Promise<
 
 mock.module('./act', () => ({act}));
 
-const {runBrowserClick, runBrowserClose, runBrowserHandOver, runBrowserOpen, runBrowserRead, runBrowserSelect, runBrowserType} = await import('./tools');
+// Picturing the page (screenshot.ts): what it answers, a picture or that the page is off the site.
+const screenshotPage = mock(async (_context: unknown, _site: string, _whole: boolean): Promise<Result<Screenshot, ApiError>> =>
+	Ok({kind: 'taken', png: new Uint8Array([137, 80, 78, 71]), title: 'Your orders', url: 'https://shop.example.com/orders'}),
+);
+
+mock.module('./screenshot', () => ({screenshotPage}));
+
+// The blobs made, with the bytes each was given.
+const stored: Array<{owner: BlobOwner; file: BlobFile; bytes: number[]}> = [];
+
+mock.module('../../blobs/blobs', () => ({
+	ownerOf: (agent: {orgId: string; agentId: string}): BlobOwner => ({orgId: agent.orgId, agentId: agent.agentId}),
+	storeBlob: async (owner: BlobOwner, file: BlobFile, body: ReadableStream<Uint8Array>) => {
+		const bytes = [...new Uint8Array(await new Response(body).arrayBuffer())];
+		stored.push({owner, file, bytes});
+		return Ok({id: 'blob-1', name: file.name, type: file.type, size: bytes.length});
+	},
+	blobLines: (blob: {id: string; name: string | null; size: number}) => [`Blob: ${blob.id}`, `Name: ${blob.name}`, `Size: ${blob.size} B`],
+}));
+
+const {runBrowserClick, runBrowserClose, runBrowserHandOver, runBrowserOpen, runBrowserRead, runBrowserScreenshot, runBrowserSelect, runBrowserType} = await import('./tools');
 const {sweepIdleBrowsers} = await import('./sweeper');
 const {closeBeforeMove} = await import('./sessions');
 
@@ -176,6 +198,7 @@ beforeEach(() => {
 	browser.restored = [];
 	browser.connectedTo = [];
 	browser.broughtToFront = 0;
+	stored.length = 0;
 	delete mockEnv.APP_URL;
 });
 
@@ -287,6 +310,48 @@ describe('reading the page again', () => {
 	test('refuses another task’s browser', async () => {
 		await runBrowserOpen(run('task-1'));
 		expect((await runBrowserRead(run('task-2'))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('“Find the last order”')});
+	});
+});
+
+describe('taking a screenshot', () => {
+	test('makes a blob of the agent’s of a picture of the page the task’s browser is at, named for the site and when', async () => {
+		await runBrowserOpen(run('task-1'));
+		const answer = (await runBrowserScreenshot(run('task-1'))).unwrap();
+
+		expect(answer.split('\n')).toEqual([
+			'Took a screenshot of the page as the browser’s window shows it: “Your orders”, https://shop.example.com/orders.',
+			'Blob: blob-1',
+			expect.stringMatching(/^Name: shop\.example\.com \d{4}-\d{2}-\d{2} \d{2}\.\d{2}\.\d{2}\.png$/),
+			'Size: 4 B',
+		]);
+		expect(stored).toEqual([{owner: {orgId: 'org-1', agentId: 'agent-1'}, file: {name: expect.stringMatching(/\.png$/), type: 'image/png'}, bytes: [137, 80, 78, 71]}]);
+		expect(screenshotPage.mock.calls.map(([, site, whole]) => [site, whole])).toEqual([['shop.example.com', false]]);
+	});
+
+	test('takes the whole page with whole', async () => {
+		await runBrowserOpen(run('task-1'));
+		expect((await runBrowserScreenshot(run('task-1', {whole: true}))).unwrap()).toStartWith('Took a screenshot of the whole page:');
+		expect(screenshotPage.mock.calls.map(([, , whole]) => whole)).toEqual([true]);
+		expect((await runBrowserScreenshot(run('task-1', {whole: 'yes'}))).unwrapErr()).toMatchObject({kind: 'validation_error'});
+	});
+
+	test('of a page off the site, makes no blob and says only where it is', async () => {
+		await runBrowserOpen(run('task-1'));
+		screenshotPage.mockResolvedValueOnce(Ok({kind: 'off_site', url: 'https://pay.example.net/checkout'}));
+		expect((await runBrowserScreenshot(run('task-1'))).unwrap()).toBe(
+			'The browser is at https://pay.example.net/checkout, which is not a page of shop.example.com, so nothing of it is shown. Open a page of shop.example.com with browser_open to go on.',
+		);
+		expect(stored).toEqual([]);
+	});
+
+	test('with no browser open, says to open one, and starts none; refuses another task’s browser', async () => {
+		expect((await runBrowserScreenshot(run('task-1'))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('No browser is open on shop.example.com')});
+		expect(backend.running()).toEqual([]);
+
+		await runBrowserOpen(run('task-1'));
+		expect((await runBrowserScreenshot(run('task-2'))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('“Find the last order”')});
+		expect(screenshotPage).not.toHaveBeenCalled();
+		expect(stored).toEqual([]);
 	});
 });
 

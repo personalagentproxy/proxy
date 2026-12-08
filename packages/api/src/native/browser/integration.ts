@@ -1,7 +1,7 @@
 import type {ApiIntegration} from '../../connections/integration';
 import {handleCloseBrowserRoute, handleConnectWebsiteRoute, handleFinishSignInRoute, handleGetBrowserRoute, handleStartSignInRoute} from './routes';
 import {closeBeforeMove, closeBrowser} from './sessions';
-import {runBrowserClick, runBrowserClose, runBrowserHandOver, runBrowserOpen, runBrowserRead, runBrowserSelect, runBrowserType} from './tools';
+import {runBrowserClick, runBrowserClose, runBrowserHandOver, runBrowserOpen, runBrowserRead, runBrowserScreenshot, runBrowserSelect, runBrowserType} from './tools';
 
 /**
  * A website, connected by its address and signed in to in a browser on its page, whose pages agents
@@ -27,6 +27,7 @@ export const WEBSITE_INTEGRATION: ApiIntegration = {
 	tools: {
 		browser_open: runBrowserOpen,
 		browser_read: runBrowserRead,
+		browser_screenshot: runBrowserScreenshot,
 		browser_close: runBrowserClose,
 		browser_click: runBrowserClick,
 		browser_type: runBrowserType,
