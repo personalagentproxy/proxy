@@ -450,9 +450,10 @@ export type ChatAnswerRow = {
 /**
  * The persona's last answer in words in each of the member's chats that has one, whether it is
  * past the chat's read marker, and whether its turn is over, a chat at work being one with a turn
- * to run or any job due, as `threadState` reads its jobs. One query, and nothing made, for what is
- * asked every so often. Each chat's last answer is found from the newest entry back by the
- * `(threadId, seq)` index, so a long one is not read whole for it.
+ * to run or any job due, as `threadState` reads its jobs, its own or one of its sub-agents', which
+ * do its work: its answer as it hands the work to them is not the end of it. One query, and
+ * nothing made, for what is asked every so often. Each chat's last answer is found from the newest
+ * entry back by the `(threadId, seq)` index, so a long one is not read whole for it.
  */
 export async function listAnswers(
 	orgId: string,
@@ -474,7 +475,8 @@ export async function listAnswers(
 					last."seq" > c."readSeq" AS "unread",
 					EXISTS (
 						SELECT 1 FROM "AgentJob" AS job
-						WHERE job."threadId" = c."id" AND job."status" IN ('queued', 'running')
+						JOIN "AgentThread" AS t ON t."id" = job."threadId"
+						WHERE (t."id" = c."id" OR t."subAgentOfId" = c."id") AND job."status" IN ('queued', 'running')
 							AND (job."kind" = 'inference' OR job."runAt" <= now() AT TIME ZONE 'UTC')
 					) AS "working"
 				FROM "AgentThread" AS c
@@ -1372,24 +1374,23 @@ const shownEntrySelect = {
 	createdAt: true,
 } as const;
 
-/** The member's chat as it is shown, with what its agent is up to, the entries of it they see, and the files attached to them. */
+/** The member's chat as it is shown, with what its agent is up to, its sub-agents' work counted as its own (`chatState`), the entries of it they see, and the files attached to them. */
 export type ChatRow = ThreadRow & {
 	state: ThreadState;
 	// How many of the member's alerts come to the chat.
 	alerts: number;
 	entries: ShownEntryRow[];
 	attachments: AttachmentRow[];
-	// The sub-agents its agent started, each by its row, its title and the call that started it.
-	subAgents: ShownSubAgentRow[];
 };
 
-/** A sub-agent as the chat shows it: its row, its title, the call that started it, and what it is up to. */
-export type ShownSubAgentRow = {
-	id: string;
-	title: string | null;
-	parentCallId: string | null;
-	state: ThreadState;
-};
+// What the chat's agent is up to, as the member is shown it: at work while any of its sub-agents
+// is, since they do its work, whatever its own turn; otherwise as its own jobs say.
+function chatState(own: ThreadState, subAgents: ThreadState): ThreadState {
+	if (own.kind === 'working' || subAgents.kind !== 'working') {
+		return own;
+	}
+	return subAgents;
+}
 
 // An assistant entry with a call of the tool among its calls, as they are kept: as JSON, each
 // call's name written as JSON.stringify writes it.
@@ -1412,10 +1413,10 @@ function shownInChat(calls: string[]): Prisma.AgentEntryWhereInput {
 }
 
 /**
- * The member's chat, as ChatRow has it: what its agent is up to, the entries of it the member
- * sees, in order, what is pending last, the answers that made a call of one of `calls` among them,
- * the files attached to every one of them, and the sub-agents its agent started. `Ok(null)` for no
- * such chat.
+ * The member's chat, as ChatRow has it: what its agent is up to, its sub-agents' work counted, the
+ * entries of it the member sees, in order, what is pending last, the answers that made a call of
+ * one of `calls` among them, and the files attached to every one of them. `Ok(null)` for no such
+ * chat.
  */
 export async function getChat(
 	chatId: string,
@@ -1440,24 +1441,19 @@ export async function getChat(
 			return null;
 		}
 		const {jobs, entries, _count, ...row} = chat;
-		const [attachments, subAgents] = await Promise.all([
+		const [attachments, subAgentJobs] = await Promise.all([
 			attachmentsOf(entries.map((entry) => entry.id)),
-			db.agentThread.findMany({
-				where: {subAgentOfId: chat.id},
-				select: {id: true, title: true, parentCallId: true, jobs: openJobsSelect},
-				orderBy: {createdAt: 'asc'},
+			db.agentJob.findMany({
+				where: {status: {in: ['queued', 'running']}, thread: {subAgentOfId: chat.id}},
+				select: {kind: true, runAt: true},
 			}),
 		]);
 		return {
 			...toThread(row),
-			state: threadState(jobs, now),
+			state: chatState(threadState(jobs, now), threadState(subAgentJobs, now)),
 			alerts: _count.alerts,
 			entries: entries.map((entry) => ({...entry, toolCalls: toToolCalls(entry.toolCalls)})),
 			attachments,
-			subAgents: subAgents.map(({jobs: subJobs, ...subAgent}) => ({
-				...subAgent,
-				state: threadState(subJobs, now),
-			})),
 		};
 	});
 }

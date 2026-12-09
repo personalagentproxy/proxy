@@ -222,10 +222,6 @@ export const chatMessageSchema = z.object({
 	// An event in a line, as the person is shown it, its text being for the agent: an alert that
 	// landed by its title and what came (api harness/alerts.ts eventLine).
 	line: z.string().optional(),
-	// A sub-agent the persona started there, an event, by its id, its title and whether it is at
-	// work, or asleep until it wakes: shown as a quiet line in place of what it said, which the
-	// persona reads.
-	subAgent: z.object({id: z.string(), title: z.string(), working: z.boolean()}).optional(),
 });
 
 export type ChatMessage = z.infer<typeof chatMessageSchema>;

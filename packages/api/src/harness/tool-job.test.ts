@@ -80,7 +80,7 @@ beforeEach(() => {
 		write.mockResolvedValue(Ok(true));
 	}
 	store.getThreadAgent.mockResolvedValue(Ok(signedIn));
-	// The chat's task, under way (chat-task.ts).
+	// The thread's task, under way (chat-task.ts).
 	store.getAgentTask.mockResolvedValue(
 		Ok({
 			id: 'task-1',
@@ -103,21 +103,40 @@ beforeEach(() => {
 });
 
 describe('runToolJob', () => {
-	test('runs a gate tool through the MCP dispatch as the built-in agent, for the chat’s task', async () => {
+	// A sub-agent of the chat, which does the chat's work: the chat's agent runs no script itself.
+	const subAgent: ThreadRow = {...thread, id: 'sub-1', subAgentOfId: 'chat-1', parentCallId: 'c0', title: 'Find the invoices'};
+	const subJob = (callId: string, attempts = 1): JobRow => ({...job(callId, attempts), threadId: 'sub-1'});
+
+	beforeEach(() => {
+		getJobThread.mockResolvedValue(Ok(subAgent));
+	});
+
+	test('runs a gate tool through the MCP dispatch as the built-in agent, for the sub-agent’s task', async () => {
 		const {runToolJob} = await import('./tool-job');
 
-		const result = await runToolJob(store, job('c1'), 'w1', now);
+		const result = await runToolJob(store, subJob('c1'), 'w1', now);
 
 		expect(result.isOk()).toBe(true);
 		expect(callMcpTool).toHaveBeenCalledWith(signedIn, {code: 'return await pap.call("mail-1", "emails_list");', task: 'task-1'}, 'harness');
-		expect(completeToolJob).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', {callId: 'c1', text: '{"records":[]}', isError: false});
+		expect(completeToolJob).toHaveBeenCalledWith('job-1', 'w1', 'sub-1', {callId: 'c1', text: '{"records":[]}', isError: false});
 	});
 
-	test('a tool the chat hasn’t got is answered that there is no such tool', async () => {
+	test('a tool the sub-agent hasn’t got is answered that there is no such tool', async () => {
 		const {runToolJob} = await import('./tool-job');
 		getEntry.mockResolvedValue(Ok(entryWith([{id: 'c1', name: 'fly', arguments: '{"to":"Lisbon"}'}])));
-		await runToolJob(store, job('c1'), 'w1', now);
-		expect(completeToolJob).toHaveBeenLastCalledWith('job-1', 'w1', 'chat-1', {callId: 'c1', text: 'There is no tool fly.', isError: true});
+		await runToolJob(store, subJob('c1'), 'w1', now);
+		expect(completeToolJob).toHaveBeenLastCalledWith('job-1', 'w1', 'sub-1', {callId: 'c1', text: 'There is no tool fly.', isError: true});
+		expect(callMcpTool).not.toHaveBeenCalled();
+	});
+
+	test('the chat’s agent’s script, sleep or message to the person is answered that there is no such tool: its sub-agents do the work', async () => {
+		const {runToolJob} = await import('./tool-job');
+		getJobThread.mockResolvedValue(Ok(thread));
+		for (const name of ['script', 'sleep_until', 'send_to_person']) {
+			getEntry.mockResolvedValue(Ok(entryWith([{id: 'c1', name, arguments: '{"code":"return 1"}'}])));
+			await runToolJob(store, job('c1'), 'w1', now);
+			expect(completeToolJob).toHaveBeenLastCalledWith('job-1', 'w1', 'chat-1', {callId: 'c1', text: `There is no tool ${name}.`, isError: true});
+		}
 		expect(callMcpTool).not.toHaveBeenCalled();
 	});
 
@@ -125,29 +144,29 @@ describe('runToolJob', () => {
 		const {runToolJob} = await import('./tool-job');
 		callMcpTool.mockResolvedValue({content: [{type: 'text', text: 'This login may not run emails_list with this connection.'}], isError: true});
 
-		await runToolJob(store, job('c1'), 'w1', now);
+		await runToolJob(store, subJob('c1'), 'w1', now);
 
-		expect(completeToolJob).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', {callId: 'c1', text: 'This login may not run emails_list with this connection.', isError: true});
+		expect(completeToolJob).toHaveBeenCalledWith('job-1', 'w1', 'sub-1', {callId: 'c1', text: 'This login may not run emails_list with this connection.', isError: true});
 	});
 
 	test('a sleep answers with the time, since its job was due when the sleep ended, or a message woke it', async () => {
 		const {runToolJob} = await import('./tool-job');
 		getEntry.mockResolvedValue(Ok(entryWith([{id: 'c1', name: 'sleep_until', arguments: '{"seconds":60}'}])));
 
-		await runToolJob(store, job('c1'), 'w1', now);
+		await runToolJob(store, subJob('c1'), 'w1', now);
 
 		expect(callMcpTool).not.toHaveBeenCalled();
-		expect(completeToolJob).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', {callId: 'c1', text: 'Woken at 2026-10-21T10:00:00.000Z.', isError: false});
+		expect(completeToolJob).toHaveBeenCalledWith('job-1', 'w1', 'sub-1', {callId: 'c1', text: 'Woken at 2026-10-21T10:00:00.000Z.', isError: false});
 	});
 
 	test('a script a worker was interrupted in is not run again, since it may have changed something: the model is told the outcome is unknown', async () => {
 		const {runToolJob} = await import('./tool-job');
 		getEntry.mockResolvedValue(Ok(entryWith([{id: 'c1', name: 'script', arguments: '{"code":"await pap.call(\\"mail-1\\", \\"emails_send\\", {id: \\"m1\\"});"}'}])));
 
-		await runToolJob(store, job('c1', 2), 'w1', now);
+		await runToolJob(store, subJob('c1', 2), 'w1', now);
 
 		expect(callMcpTool).not.toHaveBeenCalled();
-		expect(completeToolJob).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', {callId: 'c1', text: expect.stringContaining('outcome of this call is unknown'), isError: true});
+		expect(completeToolJob).toHaveBeenCalledWith('job-1', 'w1', 'sub-1', {callId: 'c1', text: expect.stringContaining('outcome of this call is unknown'), isError: true});
 	});
 
 	test('bad arguments, an unknown tool and a missing call are answered or failed, never thrown', async () => {
@@ -161,17 +180,17 @@ describe('runToolJob', () => {
 			),
 		);
 
-		await runToolJob(store, job('c1'), 'w1', now);
-		expect(completeToolJob).toHaveBeenLastCalledWith('job-1', 'w1', 'chat-1', {callId: 'c1', text: 'The arguments were not a JSON object.', isError: true});
+		await runToolJob(store, subJob('c1'), 'w1', now);
+		expect(completeToolJob).toHaveBeenLastCalledWith('job-1', 'w1', 'sub-1', {callId: 'c1', text: 'The arguments were not a JSON object.', isError: true});
 
-		await runToolJob(store, job('c2'), 'w1', now);
-		expect(completeToolJob).toHaveBeenLastCalledWith('job-1', 'w1', 'chat-1', {callId: 'c2', text: 'There is no tool fly.', isError: true});
+		await runToolJob(store, subJob('c2'), 'w1', now);
+		expect(completeToolJob).toHaveBeenLastCalledWith('job-1', 'w1', 'sub-1', {callId: 'c2', text: 'There is no tool fly.', isError: true});
 
-		await runToolJob(store, job('c9'), 'w1', now);
+		await runToolJob(store, subJob('c9'), 'w1', now);
 		expect(failJob).toHaveBeenCalledWith('job-1', 'w1', 'No call c9 in entry entry-1', expect.any(Function));
 
 		getJobThread.mockResolvedValue(Ok(null));
-		await runToolJob(store, job('c1'), 'w1', now);
+		await runToolJob(store, subJob('c1'), 'w1', now);
 		expect(finishJob).toHaveBeenCalledWith('job-1', 'w1');
 	});
 });

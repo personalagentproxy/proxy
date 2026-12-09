@@ -7,9 +7,7 @@ import {
 	CREATE_SUBAGENT_TOOL,
 	isRecord,
 	parentMessageArgs,
-	personMessageArgs,
 	SEND_TO_PARENT_TOOL,
-	SEND_TO_PERSON_TOOL,
 	SEND_TO_SUBAGENT_TOOL,
 	SLEEP_TOOL,
 	sleepUntil,
@@ -24,7 +22,6 @@ import {SCRIPT_TOOL, scriptToolDescription} from '../mcp/tools';
 import {CANCEL_ALERT_TOOL, SET_ALERT_PARAMETERS, SET_ALERT_TOOL} from './alerts';
 import {
 	BAD_PARENT_MESSAGE_ARGS,
-	BAD_PERSON_MESSAGE_ARGS,
 	BAD_SUBAGENT_ARGS,
 	BAD_SUBAGENT_MESSAGE_ARGS,
 	checkedSubAgentArgs,
@@ -32,7 +29,6 @@ import {
 	jobLost,
 	notTheThreads,
 	SENT_TO_PARENT,
-	SENT_TO_PERSON,
 	sentToSubAgent,
 	started,
 	subAgentStart,
@@ -41,22 +37,24 @@ import type {HarnessStore} from './store';
 import {alertCall, BAD_SLEEP_ARGS, error, NOT_JSON, noSuchTool, runGateTool, setText, type ToolAnswerStore} from './tool-answers';
 
 /**
- * The tools a chat's agent has: the MCP server's script, as any agent gets it, less starting and
- * finishing tasks, since every call it makes is for the chat's own task and the loop fills it in
- * (tool-answers.ts); a message to the person while it goes on, which is answered at once, the call
- * being what the person reads; a sleep; and an alert, a wake-up of the chat at a time or when
- * something new in the person's accounts carries certain words, set or cancelled. Nothing else:
- * everything done to the person's accounts goes through the same gate as Claude's calls.
+ * The tools a chat's agent has: starting a sub-agent and messaging one, and an alert, a wake-up of
+ * the chat at a time or when something new in the person's accounts carries certain words, set or
+ * cancelled. It reaches none of the person's accounts itself: its sub-agents do the work, each with
+ * the MCP server's script, as any agent gets it, less starting and finishing tasks, since every
+ * call it makes is for its own task and the loop fills it in (tool-answers.ts); a message to the
+ * chat's agent while it goes on; and a sleep. Nothing else: everything done to the person's
+ * accounts goes through the same gate as Claude's calls.
  *
  * The harness (@proxy/backends/harness) is given them as a surface: the tools, none of which only
  * reads, since a script may change something, and `execute`, which runs one inline, mid-turn, for
  * a harness that runs its tools itself; a harness that leaves its calls open never calls it, and
  * the api runs each as a job (tool-job.ts). `execute` does what the job and the answer's plans
  * (chat-rules.ts planCall) do for the call, at once and in a transaction of its own, fenced by
- * the turn's job: a script, its calls through the gate; an alert set or cancelled; a sleep as a
- * wake job for the chat, the answer ending the turn. It never writes to the log: what the call
- * answered is the worker's to write, from the `tool_result` event the harness yields for it
- * (inference.ts), after what the model said at the step, so the log reads in order. An alert is
+ * the turn's job: a sub-agent started or messaged; an alert set or cancelled; a script, its calls
+ * through the gate; a sleep as a wake job for the sub-agent, the answer ending the turn. It never
+ * writes to the log: what the call answered is the worker's to write, from the `tool_result`
+ * event the harness yields for it (inference.ts), after what the model said at the step, so the
+ * log reads in order. An alert is
  * therefore set in its own transaction, no longer the one that answers the call: a turn that is
  * tried again after the worker died is given what the log has of the attempt before, the call and
  * its answer among it, or its closing as interrupted (inference.ts), so the call is not run again
@@ -71,19 +69,6 @@ import {alertCall, BAD_SLEEP_ARGS, error, NOT_JSON, noSuchTool, runGateTool, set
  * for the turn's end, where the model is given them with it. Where what came can't be read, the
  * answer goes without it, and it waits too.
  */
-
-const SEND_TO_PERSON: ModelTool = {
-	name: SEND_TO_PERSON_TOOL,
-	description: 'Tells the person something while you go on: progress on long work, or what they should know now. Not for a question you need answered, nor for what your answer will say.',
-	parameters: {
-		type: 'object',
-		properties: {
-			text: {type: 'string', description: 'The message, in short Markdown'},
-		},
-		required: ['text'],
-		additionalProperties: false,
-	},
-};
 
 const SLEEP: ModelTool = {
 	name: SLEEP_TOOL,
@@ -132,7 +117,7 @@ const SCRIPT: ModelTool = {
 const CREATE_SUBAGENT: ModelTool = {
 	name: CREATE_SUBAGENT_TOOL,
 	description:
-		'Starts a sub-agent with your access on a sizeable piece of this work that can run beside yours, and answers with its id. It knows only its brief and your messages, and can’t reach the person; what it says comes to you as a message, which wakes you.',
+		'Starts a sub-agent with your access on a piece of work, and answers with its id. It knows only its brief and your messages, and can’t reach the person; what it says comes to you as a message, which wakes you.',
 	parameters: {
 		type: 'object',
 		properties: {
@@ -195,8 +180,8 @@ const SEND_TO_PARENT: ModelTool = {
 	},
 };
 
-/** The tools a chat's agent is given: the MCP server's script, a message to the person, a sleep, setting an alert and cancelling one, and starting a sub-agent and messaging one. */
-export const THREAD_TOOLS: ModelTool[] = [SCRIPT, SEND_TO_PERSON, SLEEP, SET_ALERT, CANCEL_ALERT, CREATE_SUBAGENT, SEND_TO_SUBAGENT];
+/** The tools a chat's agent is given: starting a sub-agent and messaging one, and setting an alert and cancelling one. Its sub-agents do the work. */
+export const CHAT_TOOLS: ModelTool[] = [CREATE_SUBAGENT, SEND_TO_SUBAGENT, SET_ALERT, CANCEL_ALERT];
 
 /** The tools a sub-agent is given: the MCP server's script, a message to the chat's agent it works for, and a sleep. It reaches neither the person nor their alerts, and starts no sub-agents of its own. */
 export const SUB_AGENT_TOOLS: ModelTool[] = [SCRIPT, SEND_TO_PARENT, SLEEP];
@@ -206,7 +191,7 @@ export function threadTools(thread: ThreadRow, models: string[] = []): ModelTool
 	if (isSubAgent(thread)) {
 		return SUB_AGENT_TOOLS;
 	}
-	return models.length < 2 ? THREAD_TOOLS : THREAD_TOOLS.map((tool) => (tool === CREATE_SUBAGENT ? createSubAgentTool(models) : tool));
+	return models.length < 2 ? CHAT_TOOLS : CHAT_TOOLS.map((tool) => (tool === CREATE_SUBAGENT ? createSubAgentTool(models) : tool));
 }
 
 // A tool as the harness is given it. None only reads: a script may change something, and the
@@ -253,9 +238,8 @@ function sleepInline(store: ToolSurfaceStore, job: InlineJob, args: Record<strin
 	});
 }
 
-// What a call does, at once: the person told, which is the call itself, read where the chat is
-// shown, so nothing is written for it; a sleep as a wake job, the answer ending the turn; an alert
-// set or cancelled; or a script run.
+// What a call does, at once: a sub-agent started or messaged; the chat's agent told by a sub-agent;
+// a sleep as a wake job, the answer ending the turn; an alert set or cancelled; or a script run.
 function execute(store: ToolSurfaceStore, thread: ThreadRow, job: InlineJob, call: ToolCall, args: Record<string, unknown>, now: Date, models: string[]): Promise<Result<ToolAnswer, ApiError>> {
 	if (notTheThreads(thread, call.name)) {
 		return Promise.resolve(Ok(noSuchTool(call.name)));
@@ -289,9 +273,6 @@ function execute(store: ToolSurfaceStore, thread: ThreadRow, job: InlineJob, cal
 				return $(Err(jobLost()));
 			}
 			return {text: SENT_TO_PARENT, isError: false};
-		}
-		if (call.name === SEND_TO_PERSON_TOOL) {
-			return personMessageArgs(args) ? {text: SENT_TO_PERSON, isError: false} : error(BAD_PERSON_MESSAGE_ARGS);
 		}
 		if (call.name === SLEEP_TOOL) {
 			return $(await sleepInline(store, job, args, now));

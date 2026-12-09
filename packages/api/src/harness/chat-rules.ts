@@ -4,7 +4,6 @@ import {
 	CREATE_SUBAGENT_TOOL,
 	cut,
 	parentMessageArgs,
-	personMessageArgs,
 	preview,
 	SEND_TO_PARENT_TOOL,
 	SEND_TO_PERSON_TOOL,
@@ -20,15 +19,17 @@ import type {AlertRow} from '@proxy/db/alerts';
 import type {AfterAnswer, CallPlan, FailureNote, JobRow, SubAgentRow, SubAgentStart, TaskWork, ThreadEnd, ThreadRow} from '@proxy/db/harness';
 import type {NewAgentTask} from '@proxy/db/task';
 
+import {CANCEL_ALERT_TOOL, SET_ALERT_TOOL} from './alerts';
+
 /**
  * The rules of a chat, and of its sub-agents, that the store's transactions write by (store.ts):
  * the piece of work a message or an alert that takes the chat up is, for a task made anew, its
  * title and its goal cut from what was said; what is to happen with each call the model made; what
  * its answer without calls is, the end of its turn and its task's outcome, which tells nobody, the
  * member reading it in the chat; and what a failed job leaves in the chat, so the member is not
- * left waiting on it. The words a message to the person is answered with are here too, since a
- * harness that runs its tools itself answers it inline (tool-surface.ts) with the same words: the
- * call is what the member reads, where the chat is shown.
+ * left waiting on it. The words starting a sub-agent and messaging one are answered with are here
+ * too, since a harness that runs its tools itself answers them inline (tool-surface.ts) with the
+ * same words.
  */
 
 /** What a write fenced by the job's lease that went nowhere means: the job was no longer the worker's, and the turn goes no further. */
@@ -178,16 +179,20 @@ export function isSubAgent(thread: ThreadRow): boolean {
 	return thread.subAgentOfId !== null;
 }
 
+// The calls a chat's agent has (tool-surface.ts CHAT_TOOLS): starting a sub-agent and messaging one,
+// and setting an alert and cancelling one.
+const CHAT_CALLS = [CREATE_SUBAGENT_TOOL, SEND_TO_SUBAGENT_TOOL, SET_ALERT_TOOL, CANCEL_ALERT_TOOL];
+
 // The calls a sub-agent has (tool-surface.ts SUB_AGENT_TOOLS): the MCP server's script, a message to
 // the chat's agent it works for, and a sleep.
 const SUB_AGENT_CALLS = ['script', SEND_TO_PARENT_TOOL, SLEEP_TOOL];
 
-/** Whether the chat, or the sub-agent, hasn't got the tool, which its call is answered there is no such tool for: a sub-agent has its own few, and only a sub-agent has a message to the chat's agent it works for. */
+/** Whether the chat, or the sub-agent, hasn't got the tool, which its call is answered there is no such tool for: each has its own few, the chat's agent no script, since its sub-agents do the work. */
 export function notTheThreads(thread: ThreadRow, name: string): boolean {
 	if (isSubAgent(thread)) {
 		return !SUB_AGENT_CALLS.includes(name);
 	}
-	return name === SEND_TO_PARENT_TOOL;
+	return !CHAT_CALLS.includes(name);
 }
 
 /** A task for work in a chat, or a sub-agent's, the member's, as the chat is, run as the persona. */
@@ -204,29 +209,20 @@ export function taskFor(thread: ThreadRow, work: {title: string; goal: string}):
 	};
 }
 
-/** The calls a chat shows, as what the persona told the person as it went: its messages to them. */
+/** The calls a chat shows, as what the persona told the person as it went: its messages to them, which the chat's agent sent while it still did the work itself, and are kept in the chats from then. */
 export const SHOWN_CALLS = [SEND_TO_PERSON_TOOL];
 
-export const SENT_TO_PERSON = 'Sent.';
-
-/** What a message to the person is answered with where its arguments are no good. */
-export const BAD_PERSON_MESSAGE_ARGS = 'Give text, the message.';
-
 /**
- * What is to happen with one call: a sleep's job is due when it ends; a message to the person is
- * answered at once, the call being what the person reads, or where its arguments are no good; a
- * chat's call to start a sub-agent starts it as the answer is written, and its message to one,
- * and a sub-agent's message to the chat's agent it works for, are sent then, each answered at
+ * What is to happen with one call: a sub-agent's sleep's job is due when it ends; a chat's call
+ * to start a sub-agent starts it as the answer is written, and its message to one, and a
+ * sub-agent's message to the chat's agent it works for, are sent then, each answered at
  * once, where its arguments are no good too; every other call's job is due now, the tool job
  * answering one the chat or the sub-agent hasn't got (tool-job.ts).
  */
 export function planCall(thread: ThreadRow, call: ToolCall, now: Date, models: string[] = []): CallPlan {
 	const args = callArguments(call);
-	if (call.name === SLEEP_TOOL) {
+	if (call.name === SLEEP_TOOL && isSubAgent(thread)) {
 		return {kind: 'job', runAt: sleepUntil(args, now) ?? now};
-	}
-	if (call.name === SEND_TO_PERSON_TOOL && !isSubAgent(thread)) {
-		return personMessageArgs(args) ? {kind: 'answer', text: SENT_TO_PERSON, isError: false} : {kind: 'answer', text: BAD_PERSON_MESSAGE_ARGS, isError: true};
 	}
 	if (call.name === CREATE_SUBAGENT_TOOL && !isSubAgent(thread)) {
 		const parsed = checkedSubAgentArgs(args, models);

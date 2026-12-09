@@ -22,13 +22,7 @@ import {
 	MessageScrollerViewport,
 } from '@/components/chat/message-scroller';
 import {FileViewer, type ViewedFile} from '@/components/chat/file-viewer';
-import {
-	AlertsLine,
-	EventLine,
-	PersonBubble,
-	SubAgentLine,
-	TimeMarker,
-} from '@/components/chat/chat-parts';
+import {AlertsLine, EventLine, PersonBubble, TimeMarker} from '@/components/chat/chat-parts';
 import {WorkingLine} from '@/components/chat/working-line';
 import {LiveHead} from '@/components/head';
 import {type ImageOf, Markdown} from '@/components/markdown';
@@ -129,9 +123,6 @@ function saidPart(message: ChatMessage) {
 	if (message.kind === 'person') {
 		return <PersonBubble text={message.text} attachments={message.attachments} />;
 	}
-	if (message.subAgent) {
-		return <SubAgentLine title={message.subAgent.title} working={message.subAgent.working} />;
-	}
 	if (message.kind === 'event') {
 		return <EventLine line={message.line ?? message.text} text={message.text} />;
 	}
@@ -146,21 +137,6 @@ function saidPart(message: ChatMessage) {
 			</MessageContent>
 		</Message>
 	);
-}
-
-// The chat's messages as they are drawn: each on its own, but sub-agent lines one after another
-// together, close as a list rather than apart as messages.
-function runsOf(messages: ChatMessage[]): [ChatMessage, ...ChatMessage[]][] {
-	const runs: [ChatMessage, ...ChatMessage[]][] = [];
-	for (const message of messages) {
-		const last = runs.at(-1);
-		if (last && message.subAgent !== undefined && last.at(-1)?.subAgent !== undefined) {
-			last.push(message);
-			continue;
-		}
-		runs.push([message]);
-	}
-	return runs;
 }
 
 // What the person may be asked to send in a chat, when its agent behaves oddly, for the chat's id:
@@ -412,26 +388,12 @@ export function Conversation({
 			<MessageScroller className={cn('min-h-0 flex-1', empty && 'hidden')}>
 				<MessageScrollerViewport aria-label="Chat">
 					<MessageScrollerContent className={cn('w-full gap-3 pt-6 pb-4', column)}>
-						{runsOf(sending.entries).map((run, index, runs) => {
-							const key = sending.keyOf(run[0]);
+						{sending.entries.map((message, index, entries) => {
+							const key = sending.keyOf(message);
 							return (
-								<MessageScrollerItem key={key} scrollAnchor={run.some(sending.sentHere)}>
-									{marksTime(runs[index - 1]?.at(-1)?.at, run[0].at) && (
-										<TimeMarker at={run[0].at} />
-									)}
-									{run.length === 1 ? (
-										<Said message={run[0]} fresh={!opened.has(key)} />
-									) : (
-										<div className="flex flex-col gap-1.5">
-											{run.map((message) => (
-												<Said
-													key={sending.keyOf(message)}
-													message={message}
-													fresh={!opened.has(sending.keyOf(message))}
-												/>
-											))}
-										</div>
-									)}
+								<MessageScrollerItem key={key} scrollAnchor={sending.sentHere(message)}>
+									{marksTime(entries[index - 1]?.at, message.at) && <TimeMarker at={message.at} />}
+									<Said message={message} fresh={!opened.has(key)} />
 								</MessageScrollerItem>
 							);
 						})}

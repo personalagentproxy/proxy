@@ -141,7 +141,7 @@ beforeEach(async () => {
 	getMemberChat.mockResolvedValue(Ok(chat));
 	ensureMemberChat.mockResolvedValue(Ok(chat));
 	getChatDraft.mockResolvedValue(Ok(null));
-	store.getChat.mockResolvedValue(Ok({...chat, state: {kind: 'stopped'}, alerts: 0, entries: [], attachments: [], subAgents: []}));
+	store.getChat.mockResolvedValue(Ok({...chat, state: {kind: 'stopped'}, alerts: 0, entries: [], attachments: []}));
 });
 
 describe('the chat routes', () => {
@@ -442,7 +442,7 @@ describe('the chat', () => {
 
 	// The viewer's chat as the store shows it, stopped unless the test says otherwise.
 	function shownChat(row: Partial<ChatRow> = {}): ChatRow {
-		return {...chat, taskId: 'task-1', state: {kind: 'stopped'}, alerts: 0, entries: [], attachments: [], subAgents: [], ...row};
+		return {...chat, taskId: 'task-1', state: {kind: 'stopped'}, alerts: 0, entries: [], attachments: [], ...row};
 	}
 
 	const review = shownChat({
@@ -478,7 +478,7 @@ describe('the chat', () => {
 		const view = (await handleGetChatRoute(request({personaId: 'persona-1'}))).unwrap();
 
 		expect(store.ensureMemberChat).toHaveBeenCalledWith({orgId: 'org-1', agentId: 'login-1', personaId: 'persona-1', userId: 'user-1'});
-		expect(store.getChat).toHaveBeenCalledWith('chat-1', ['send_to_person', 'create_subagent', 'send_to_subagent'], expect.any(Date));
+		expect(store.getChat).toHaveBeenCalledWith('chat-1', ['send_to_person'], expect.any(Date));
 		expect(store.getChatDraft).toHaveBeenCalledWith('chat-1');
 		expect(view).toEqual({
 			id: 'chat-1',
@@ -520,57 +520,29 @@ describe('the chat', () => {
 		expect((await get()).unwrapErr()).toMatchObject({kind: 'not_found', resource: 'persona'});
 	});
 
-	test('shows each sub-agent the persona started as a line where it started it, at work while it is or asleep, in place of what it said, which the persona passes on', async () => {
+	test('shows neither the sub-agents the persona started nor what they said, which the persona passes on in its own words', async () => {
 		const {handleGetChatRoute} = routes;
 		const started = logEntry({
 			id: 'e7',
 			seq: 7,
 			kind: 'assistant',
-			text: '',
+			text: 'Looking at the contract.',
 			toolCalls: [call('c5', 'create_subagent', {title: 'Read the contract', brief: 'Find the notice period.'})],
 			createdAt: later(3),
 		});
 		const said = logEntry({id: 'e8', seq: 8, kind: 'event', text: 'Notice is 90 days.', callId: 'c5', createdAt: later(4)});
-		const sub = {id: 'sub-1', title: 'Read the contract', parentCallId: 'c5'};
-		const withSub = (state: ChatRow['state']) => Ok(shownChat({entries: [started, said], subAgents: [{...sub, state}]}));
-		const messages = async () => (await handleGetChatRoute(request({personaId: 'persona-1'}))).unwrap().messages;
-
-		store.getChat.mockResolvedValue(withSub({kind: 'working'}));
-		expect(await messages()).toEqual([
-			{id: 'e7:c5', kind: 'event', text: 'Read the contract', isError: false, at: later(3).toISOString(), attachments: [], subAgent: {id: 'sub-1', title: 'Read the contract', working: true}},
-		]);
-		store.getChat.mockResolvedValue(withSub({kind: 'asleep', until: later(60)}));
-		expect((await messages())[0]?.subAgent?.working).toBe(true);
-		store.getChat.mockResolvedValue(withSub({kind: 'stopped'}));
-		expect((await messages())[0]?.subAgent?.working).toBe(false);
-	});
-
-	test('shows a follow-up to a sub-agent as its line again, where it was sent, the latest line alone at work', async () => {
-		const {handleGetChatRoute} = routes;
-		const started = logEntry({
-			id: 'e7',
-			seq: 7,
-			kind: 'assistant',
-			text: '',
-			toolCalls: [call('c5', 'create_subagent', {title: 'Prime counter', brief: 'Count them.'})],
-			createdAt: later(3),
-		});
 		const followed = logEntry({
 			id: 'e9',
 			seq: 9,
 			kind: 'assistant',
 			text: '',
-			toolCalls: [call('c7', 'send_to_subagent', {subagent: 'sub-1', text: 'Below 2,000,000 too.'}), call('c8', 'send_to_subagent', {subagent: 'sub-9', text: 'Nobody.'})],
+			toolCalls: [call('c7', 'send_to_subagent', {subagent: 'sub-1', text: 'And the renewal date?'})],
 			createdAt: later(5),
 		});
-		const sub = {id: 'sub-1', title: 'Prime counter', parentCallId: 'c5', state: {kind: 'working' as const}};
-		store.getChat.mockResolvedValue(Ok(shownChat({entries: [started, followed], subAgents: [sub]})));
+		store.getChat.mockResolvedValue(Ok(shownChat({entries: [started, said, followed]})));
 
-		const lines = (await handleGetChatRoute(request({personaId: 'persona-1'}))).unwrap().messages;
-		expect(lines.map((message) => [message.id, message.subAgent])).toEqual([
-			['e7:c5', {id: 'sub-1', title: 'Prime counter', working: false}],
-			['e9:c7', {id: 'sub-1', title: 'Prime counter', working: true}],
-		]);
+		const messages = (await handleGetChatRoute(request({personaId: 'persona-1'}))).unwrap().messages;
+		expect(messages).toEqual([{id: 'e7', kind: 'assistant', text: 'Looking at the contract.', isError: false, at: later(3).toISOString(), attachments: []}]);
 	});
 
 	test('takes what the viewer says, trimmed, with the files they attach, its task’s work a line of it, and answers with the message', async () => {

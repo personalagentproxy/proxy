@@ -4,7 +4,7 @@ import type {JobRow, ThreadRow} from '@proxy/db/harness';
 
 import {ATTACHMENT_MARK} from '@proxy/utils/harness';
 
-import {afterAnswer, alertWork, failureNote, messageWork, planCall, STOPPED_NOTE, subAgentModels} from './chat-rules';
+import {afterAnswer, alertWork, failureNote, messageWork, notTheThreads, planCall, STOPPED_NOTE, subAgentModels} from './chat-rules';
 
 const now = new Date('2026-10-21T10:00:00Z');
 // The member's chat, set working on a task.
@@ -79,17 +79,22 @@ describe('a turn', () => {
 });
 
 describe('a call is planned', () => {
-	test('as a message to the person answered at once, the call being what they read, or that it is no good', () => {
-		expect(planCall(chat, {id: 'c1', name: 'send_to_person', arguments: '{"text":" Halfway. "}'}, now)).toEqual({kind: 'answer', text: 'Sent.', isError: false});
-		expect(planCall(chat, {id: 'c1', name: 'send_to_person', arguments: '{}'}, now)).toEqual({kind: 'answer', text: expect.stringContaining('Give text'), isError: true});
+	test('as a sub-agent’s sleep’s job due when it ends, and any other call’s job due now', () => {
+		expect(planCall(subAgent, {id: 'c1', name: 'sleep_until', arguments: '{"seconds":60}'}, now)).toEqual({kind: 'job', runAt: new Date('2026-10-21T10:01:00Z')});
+		expect(planCall(subAgent, {id: 'c1', name: 'sleep_until', arguments: '{}'}, now)).toEqual({kind: 'job', runAt: now});
+		expect(planCall(subAgent, {id: 'c1', name: 'script', arguments: '{}'}, now)).toEqual({kind: 'job', runAt: now});
+		// A tool the thread hasn't got: its job answers that there is no such tool.
+		expect(planCall(subAgent, {id: 'c1', name: 'fly', arguments: '{"to":"Lisbon"}'}, now)).toEqual({kind: 'job', runAt: now});
 	});
 
-	test('as a sleep’s job due when it ends, and any other call’s job due now', () => {
-		expect(planCall(chat, {id: 'c1', name: 'sleep_until', arguments: '{"seconds":60}'}, now)).toEqual({kind: 'job', runAt: new Date('2026-10-21T10:01:00Z')});
-		expect(planCall(chat, {id: 'c1', name: 'sleep_until', arguments: '{}'}, now)).toEqual({kind: 'job', runAt: now});
-		expect(planCall(chat, {id: 'c1', name: 'script', arguments: '{}'}, now)).toEqual({kind: 'job', runAt: now});
-		// A tool the chat hasn't got: its job answers that there is no such tool.
-		expect(planCall(chat, {id: 'c1', name: 'fly', arguments: '{"to":"Lisbon"}'}, now)).toEqual({kind: 'job', runAt: now});
+	test('of the chat’s agent, which does no work itself, as a job that answers there is no such tool where it is a script, a sleep or a message to the person', () => {
+		for (const name of ['script', 'sleep_until', 'send_to_person']) {
+			expect(planCall(chat, {id: 'c1', name, arguments: '{"seconds":60,"text":"Hi","code":"return 1"}'}, now)).toEqual({kind: 'job', runAt: now});
+			expect(notTheThreads(chat, name)).toBe(true);
+		}
+		for (const name of ['create_subagent', 'send_to_subagent', 'set_alert', 'cancel_alert']) {
+			expect(notTheThreads(chat, name)).toBe(false);
+		}
 	});
 });
 

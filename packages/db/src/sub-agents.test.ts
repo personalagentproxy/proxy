@@ -18,6 +18,7 @@ import {
 	getChat,
 	getJobThread,
 	getThreadModel,
+	listAnswers,
 	listEntries,
 	listSubAgents,
 	type PersonaRow,
@@ -123,7 +124,7 @@ describe.skipIf(!databaseUrl)('sub-agents, against the database', () => {
 		await db.user.deleteMany({where: {id: userId}});
 	});
 
-	test('a chat’s call starts one: a row of its own under the chat, which the chat shows as a line, with its own task under the chat’s, woken by its brief', async () => {
+	test('a chat’s call starts one: a row of its own under the chat, with its own task under the chat’s, woken by its brief', async () => {
 		const jobs = await claimDue('w1');
 		const job = jobs.get(chat.id);
 		if (!job) {
@@ -170,11 +171,8 @@ describe.skipIf(!databaseUrl)('sub-agents, against the database', () => {
 		expect(unwrap(await listEntries(subAgentId)).map((entry) => [entry.kind, entry.text])).toEqual([
 			['person', 'Find the notice period.'],
 		]);
-		// The chat shows it with what it is up to, for its line; its log is not the chat's.
+		// Its log is not the chat's.
 		const shown = unwrap(await getChat(chat.id, ['create_subagent']));
-		expect(shown?.subAgents).toEqual([
-			{id: subAgentId, title: 'Read the contract', parentCallId: 'c1', state: {kind: 'working'}},
-		]);
 		expect(
 			shown?.entries
 				.find((entry) => entry.kind === 'assistant')
@@ -209,6 +207,11 @@ describe.skipIf(!databaseUrl)('sub-agents, against the database', () => {
 		expect(
 			(await db.agentTask.findUniqueOrThrow({where: {id: chat.taskId ?? ''}})).finishedAt,
 		).toBeNull();
+		// And the chat is shown at work, its answer not the end of its turn, since its sub-agent does its work.
+		expect(unwrap(await getChat(chat.id, []))?.state).toEqual({kind: 'working'});
+		expect(
+			unwrap(await listAnswers(orgId, userId)).find((one) => one.personaId === persona.id),
+		).toMatchObject({answer: {text: 'Looking into it.'}, ended: false});
 		expect(
 			unwrap(
 				await completeInference(

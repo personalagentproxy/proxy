@@ -212,7 +212,6 @@ describe.skipIf(!databaseUrl)('a member’s chat, against the database', () => {
 		const shown = unwrap(await getChat(chat.id, []));
 		expect(shown?.state).toEqual({kind: 'working'});
 		expect(shown?.alerts).toBe(0);
-		expect(shown?.subAgents).toEqual([]);
 		expect(shown?.attachments).toEqual([{...file, entryId: entry.id, gone: true}]);
 		// Each entry as the chat shows it, without what the model was sent for it.
 		expect(Object.keys(shown?.entries[0] ?? {}).toSorted()).toEqual(

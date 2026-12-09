@@ -51,26 +51,28 @@ the first that is.
 
 Choose an agent in the list to open your conversation with it: everything you and it have said,
 with the message box at its foot. It is one conversation for as long as the agent is there, not a
-list of separate ones. Say what you want done, and the agent works on it and answers there, telling
-you what it found as it goes on longer work; the calls it made to get there are in the activity log,
-not on the page. While the agent is at work, or asleep until it goes on, a **Working** line shows at
-the end of the conversation.
+list of separate ones. Say what you want done, and the agent hands it to a
+[sub-agent](#sub-agents), tells you in a few words what it is looking into, and answers there once
+the work is done; the calls made to get there are in the activity log, not on the page. While the
+agent or any of its sub-agents is at work, a **Working** line shows at the end of the conversation.
 
-You can write while it is working: the agent reads your message as soon as the step it is on is
-done, and goes on with it in mind. Everything keeps running after you leave the page, and the chat
-shows the conversation as it is when you come back.
+You can write while it is working: the agent reads your message as soon as it is free, which is
+soon, since the work is its sub-agents', and passes it on to the sub-agent it is about, or starts
+another for something new. Everything keeps running after you leave the page, and the chat shows
+the conversation as it is when you come back.
 
 The agent works with your connections as the permissions say, through the same gate as any agent:
 a call it is not allowed is refused and logged as blocked. In the activity log, each stretch of its
-work is one task, with the agent's head beside it and every call it made under it. A task starts
-with the message, or the alert, that sets the agent working, and is finished each time the agent
-answers, with what it answered as the outcome. A reply, or an alert that comes, within twenty
+work is one task, with the agent's head beside it and its sub-agents' tasks, with every call they
+made, under it. A task starts with the message, or the alert, that sets the agent working, and is
+finished each time the agent answers with none of its sub-agents still at work, with what it
+answered as the outcome. A reply, or an alert that comes, within twenty
 minutes takes the same task up again; after that, a new task starts, named from your new message or
 the alert.
 
-The agent can also wait: asked to check on something later, or to do something at a time, it
-sleeps until then, and the conversation shows it working meanwhile. It wakes with the conversation
-and nothing else, so it says what it will do before it sleeps; a message from you wakes it earlier.
+Asked to check on something later, or to do something at a time, the agent sets an
+[alert](#alerts). A sub-agent can also wait within its work, sleeping until a time; a message from
+the agent wakes it earlier.
 
 A conversation can go on for as long as you like. Once it has grown long, the agent reads a summary
 of the earlier part in place of it, and keeps the last turns as they were; the chat shows everything
@@ -85,8 +87,8 @@ Ask to be told when something happens in your accounts, such as an email from a 
 arriving, an issue changing or a meeting being moved, and it sets a watch on the connections it may
 read: each new email, issue or calendar event there that contains any of the words the agent noted
 comes into the chat, with a link, for it to pass on. A watch matches words, not meaning, so say
-what to look for the way it will be written. When an alert comes, the agent may tell you, act on
-it, or let it pass without a word when nothing needs saying.
+what to look for the way it will be written. When an alert comes, the agent may tell you, hand what
+it calls for to a sub-agent, or let it pass without a word when nothing needs saying.
 
 The agent is told of the alerts set in its chat, and cancels one when you ask. **Alerts** in the
 sidebar lists every alert of yours, with the agent each came from and **Open chat** to go to its
@@ -94,17 +96,24 @@ chat; delete one there.
 
 ### Sub-agents
 
-For larger work whose parts can run side by side, the agent may start sub-agents, each working on
-a brief of its own with the agent's access, on the agent's model or a weaker one. They show in the
-conversation as quiet lines, each by its title, spinning while it is at work. What they find comes
-back to the agent, which passes on what matters; you don't talk to them yourself. Their calls are
-in the activity log under the chat's task.
+The agent you chat with does no work on your accounts itself: it hands every request to a
+sub-agent, which works on a brief of its own with the agent's access, on the agent's model or a
+weaker one the agent picks for it. A new request gets a new sub-agent; a follow-up on earlier work,
+an answer to its question or a change goes to the sub-agent already on it. Separate, sizeable parts
+of one request may go to several at once, side by side. So the agent stays free to read what you
+say while the work goes on.
+
+Sub-agents don't show in the conversation, and the agent speaks of their work as its own: what they
+find comes back to the agent, which passes on what matters, or lets it wait while others are still
+at work. You don't talk to them yourself. Each has its own task in the activity log, under the
+chat's, with every call it made.
 
 ## Unread and notifications
 
 What an agent says is unread until you open its chat. Each agent's row in the list has a mark while
 its last answer is unread, and **Chat** in the sidebar and the window's title count the agents whose
-turn ended with an answer you haven't seen. An answer with no words, as when the agent lets an
+turn ended with an answer you haven't seen, a turn ending only once its sub-agents' work is done
+too. An answer with no words, as when the agent lets an
 alert pass, is never unread.
 
 To be told as an agent finishes, turn on notifications on the **Account** page: a notification of

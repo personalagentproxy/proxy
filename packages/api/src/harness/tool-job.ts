@@ -14,9 +14,9 @@ import {isGateTool} from './tool-surface';
  * A tool job: one call the model made, run and answered in the log, which is how a harness that
  * leaves its calls open has them run (inference.ts). A chat's alert calls set an alert, at a
  * time or a watch on the connections it may read with the collection (alerts.ts), or cancel one;
- * its message to the person is answered as the answer is written (chat-rules.ts planCall). Its
- * scripts make their calls through the gate as the chat's agent acting as the member, for the
- * chat's task, logged like any agent's call. A sleep answers with the time, since its job was
+ * its calls to start a sub-agent or message one are answered as the answer is written
+ * (chat-rules.ts planCall). A sub-agent's scripts make their calls through the gate as the chat's
+ * agent acting as the member, for the sub-agent's task, logged like any agent's call. A sleep answers with the time, since its job was
  * due when the sleep ended, or when a reply woke it, which follows the answer. A script, which may
  * change something, is never run twice: a worker that was interrupted mid-script leaves the
  * outcome unknown, and the model is told so rather than the script being run again; a call that sets an alert sets it in the transaction that answers
