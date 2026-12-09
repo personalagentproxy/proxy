@@ -38,7 +38,9 @@ const MOUSE_TYPES = {down: 'mousePressed', up: 'mouseReleased', move: 'mouseMove
 export function inputCommand(input: LiveViewInput) {
 	if (input.type === 'mouse') {
 		const {action, x, y, button, buttons, clicks, modifiers} = input;
-		return {method: 'Input.dispatchMouseEvent', params: {type: MOUSE_TYPES[action], x, y, button, buttons, clickCount: clicks, modifiers}} as const;
+		// A button held presses as hard as a real mouse's says it does; none held, not at all.
+		const force = buttons > 0 ? {force: 0.5} : {};
+		return {method: 'Input.dispatchMouseEvent', params: {type: MOUSE_TYPES[action], x, y, button, buttons, clickCount: clicks, modifiers, ...force}} as const;
 	}
 	if (input.type === 'wheel') {
 		const {x, y, deltaX, deltaY, modifiers} = input;

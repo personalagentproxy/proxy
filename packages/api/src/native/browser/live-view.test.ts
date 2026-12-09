@@ -4,12 +4,22 @@ import {inputCommand, typedAddress} from './live-view';
 
 // What the person does in the live view, as the browser is told it.
 describe('the live view’s input', () => {
-	test('a press, a move and a wheel are mouse events where they were', () => {
+	test('a press, a move and a wheel are mouse events where they were, a button held pressing as a real mouse’s does', () => {
 		expect(inputCommand({type: 'mouse', action: 'down', x: 200, y: 100, button: 'left', buttons: 1, clicks: 2, modifiers: 8})).toEqual({
 			method: 'Input.dispatchMouseEvent',
-			params: {type: 'mousePressed', x: 200, y: 100, button: 'left', buttons: 1, clickCount: 2, modifiers: 8},
+			params: {type: 'mousePressed', x: 200, y: 100, button: 'left', buttons: 1, clickCount: 2, modifiers: 8, force: 0.5},
 		});
-		expect(inputCommand({type: 'mouse', action: 'move', x: 5, y: 6, button: 'none', buttons: 0, clicks: 0, modifiers: 0})?.params).toMatchObject({type: 'mouseMoved'});
+		expect(inputCommand({type: 'mouse', action: 'move', x: 5, y: 6, button: 'none', buttons: 0, clicks: 0, modifiers: 0})?.params).toEqual({
+			type: 'mouseMoved',
+			x: 5,
+			y: 6,
+			button: 'none',
+			buttons: 0,
+			clickCount: 0,
+			modifiers: 0,
+		});
+		expect(inputCommand({type: 'mouse', action: 'move', x: 7, y: 6, button: 'left', buttons: 1, clicks: 0, modifiers: 0})?.params).toMatchObject({type: 'mouseMoved', force: 0.5});
+		expect(inputCommand({type: 'mouse', action: 'up', x: 7, y: 6, button: 'left', buttons: 0, clicks: 1, modifiers: 0})?.params).not.toHaveProperty('force');
 		expect(inputCommand({type: 'wheel', x: 5, y: 6, deltaX: 0, deltaY: 120, modifiers: 0})).toEqual({
 			method: 'Input.dispatchMouseEvent',
 			params: {type: 'mouseWheel', x: 5, y: 6, deltaX: 0, deltaY: 120, modifiers: 0},
