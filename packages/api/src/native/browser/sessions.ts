@@ -40,6 +40,7 @@ import {bounded, inBrowser, unreachable} from './cdp';
 import {goTo} from './page';
 import {decryptSnapshot, encryptSnapshot, mergeSignIns, NO_SIGN_INS, rebase, restoreSnapshot, takeSnapshot, type Snapshot} from './snapshot';
 import {currentTab, openTab, targetIdOf, type Tab} from './targets';
+import type {Shown} from './live-view';
 
 /**
  * A browser profile's tabs (schema.prisma BrowserSession), each in a browser of its own: an agent's,
@@ -51,8 +52,9 @@ import {currentTab, openTab, targetIdOf, type Tab} from './targets';
  * unused, a tab is put to sleep: its browser closed, its row kept with the page it was at; its next
  * use, an agent's step or the person opening it, opens a browser for it again there, signed in. An
  * agent hands its tab over for a step only a person can do, its tools on it refused until the person
- * gives it back. No browser is shared, so none waits for another; only opening an asleep tab's again
- * takes a lock, so uses of it at once open one. Every call reaches its browser anew, so either api
+ * gives it back. The person may watch any tab through its live view, an agent's while it runs; an
+ * agent's asleep is not opened again for it. No browser is shared, so none waits for another; only
+ * opening an asleep tab's again takes a lock, so uses of it at once open one. Every call reaches its browser anew, so either api
  * instance serves it.
  */
 
@@ -375,29 +377,50 @@ function personsBrowser(connectionId: string, browserId: string): Promise<Result
 	});
 }
 
+// Why an agent's tab can't be watched: asleep, or its browser gone, at the page it was last seen at,
+// which its next step opens it at again. Watching it never opens it again.
+function agentsTabAsleep(at: TabAt): string {
+	const host = URL.canParse(at.url) ? new URL(at.url).hostname : '';
+	const page = at.title !== '' ? ` at “${at.title}”` : host !== '' ? ` at ${host}` : '';
+	return `The agent’s tab is asleep${page}, its browser closed. It opens again as the agent goes on in it.`;
+}
+
 /**
- * The tab of the profile the person drives, and where it is reached, for its live view: opened
- * again at its page where it is asleep; conflict where they don't drive it, or it is closed.
+ * Any tab of the profile, and where it is reached, for its live view: one the person drives, their
+ * own or one handed over, opened again at its page where it is asleep, as showing it is a use of it;
+ * an agent's only where it runs, since watching it is none. Conflict where it is closed, or is an
+ * agent's asleep.
  */
-export function reachPersonsTab(connection: StoredConnectionRow, browserId: string): Promise<Result<Running, ApiError>> {
+export function reachShownTab(connection: StoredConnectionRow, browserId: string): Promise<Result<Running, ApiError>> {
 	return Do(async ($) => {
-		const browser = $(await personsBrowser(connection.id, browserId));
-		// Opening it is a use: the sweeper leaves it however long the person watches before doing anything.
-		$(await touchBrowser(browser.id));
-		const opened = $(await ready(connection, browser));
-		return opened ?? $(Err(ApiErr.conflict(TAB_CLOSED)));
+		const browser = $(await getBrowser(connection.id, browserId));
+		if (browser === null) {
+			return $(Err(ApiErr.conflict(TAB_CLOSED)));
+		}
+		if (browser.controller === 'person') {
+			// Opening it is a use: the sweeper leaves it however long the person looks before doing anything.
+			$(await touchBrowser(browser.id));
+			return $(await ready(connection, browser)) ?? $(Err(ApiErr.conflict(TAB_CLOSED)));
+		}
+		const cdpUrl = isRunning(browser) ? $(await reach(browser)) : null;
+		if (!isRunning(browser) || cdpUrl === null) {
+			return $(Err(ApiErr.conflict(agentsTabAsleep(browser))));
+		}
+		return {browser, cdpUrl};
 	});
 }
 
-/** Why the live view of the tab ends: closed, an agent's again, or put to sleep; null while the person drives it running. */
-export function noLongerPersons(connectionId: string, browserId: string): Promise<Result<string | null, ApiError>> {
-	return Do(async ($) => {
+/** Who drives the tab its live view shows, the agent or the person; or why the view ends: closed, or put to sleep. */
+export function shownTab(connectionId: string, browserId: string): Promise<Result<Shown, ApiError>> {
+	return Do(async ($): Promise<Shown> => {
 		const browser = $(await getBrowser(connectionId, browserId));
-		const why = notPersons(browser);
-		if (why !== null || browser === null) {
-			return why;
+		if (browser === null) {
+			return {kind: 'ended', message: TAB_CLOSED};
 		}
-		return browser.state === 'asleep' ? TAB_ASLEEP : null;
+		if (browser.state === 'asleep') {
+			return {kind: 'ended', message: browser.controller === 'person' ? TAB_ASLEEP : agentsTabAsleep(browser)};
+		}
+		return {kind: 'driven', by: browser.controller};
 	});
 }
 

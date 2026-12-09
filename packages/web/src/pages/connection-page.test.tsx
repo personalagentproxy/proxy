@@ -965,6 +965,26 @@ describe('ConnectionPage', () => {
 		expect(screen.getByRole('button', {name: 'Open a tab'})).toBeDefined();
 		expect(screen.queryByRole('img', {name: 'The profile’s browser'})).toBeNull();
 	});
+
+	test('a tab an agent browses in is watched once chosen, until the person stops; an asleep one is not opened', async () => {
+		renderProfile({tabs: [agentsTab, {...agentsTab, id: 'tab-5', title: 'Orders', asleep: true}]});
+		const inUse = await screen.findAllByText('The task “Check the account”');
+		expect(inUse.map((each) => each.tagName)).toEqual(['BUTTON', 'LI']);
+		expect(screen.queryByRole('img', {name: 'The agent’s tab'})).toBeNull();
+
+		fireEvent.click(screen.getByRole('button', {name: 'The task “Check the account”'}));
+		expect(await screen.findByRole('img', {name: 'The agent’s tab'})).toBeDefined();
+		expect(screen.getByText(/is browsing in this tab\. You are watching\./)).toBeDefined();
+		expect(
+			screen
+				.getByRole('button', {name: 'The task “Check the account”'})
+				.getAttribute('aria-pressed'),
+		).toBe('true');
+		expect(screen.queryByRole('img', {name: 'The profile’s browser'})).toBeNull();
+
+		fireEvent.click(screen.getByRole('button', {name: 'Stop watching'}));
+		expect(screen.queryByRole('img', {name: 'The agent’s tab'})).toBeNull();
+	});
 });
 
 describe('a vault’s page', () => {

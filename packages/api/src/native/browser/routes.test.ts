@@ -75,7 +75,7 @@ mock.module('playwright-core', () => ({chromium: remote.chromium}));
 const routes = await import('./routes');
 const {sweepIdleBrowsers} = await import('./sweeper');
 const {BROWSER_INTEGRATION} = await import('./integration');
-const {reachPersonsTab} = await import('./sessions');
+const {reachShownTab, shownTab} = await import('./sessions');
 
 function request(body: unknown = {}, connectionId = 'profile-1', tabId?: string) {
 	return {user: {userId: 'user-1', email: 'alex@example.com', experiments: []}, params: {org: 'org-1', connectionId, ...(tabId === undefined ? {} : {tabId})}, body} as never;
@@ -182,7 +182,7 @@ describe('the person’s own browsers', () => {
 		await backend?.destroy('browser-1');
 		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({tabs: [ownView(opened.id)]});
 
-		expect((await reachPersonsTab(profileRow, opened.id)).isOk()).toBe(true);
+		expect((await reachShownTab(profileRow, opened.id)).isOk()).toBe(true);
 		expect(backend?.running()).toEqual(['browser-2']);
 		expect(browsers()).toEqual([expect.objectContaining({id: opened.id, state: 'running', backendRef: 'browser-2'})]);
 	});
@@ -355,7 +355,7 @@ describe('closing what was left open', () => {
 			tabs: [{...ownView(opened.id), url: 'https://shop.example.com/account', asleep: true}],
 		});
 
-		expect((await reachPersonsTab(profileRow, opened.id)).isOk()).toBe(true);
+		expect((await reachShownTab(profileRow, opened.id)).isOk()).toBe(true);
 		expect(backend?.running()).toEqual(['browser-2']);
 		expect(done()).toContain('T2-0 goto https://shop.example.com/account');
 	});
@@ -411,7 +411,7 @@ describe('a browser an agent handed to the person', () => {
 	test('opening its live view is a use, so the sweeper leaves it however long the person watches first', async () => {
 		const handed = await tasksBrowser('https://shop.example.com/cart', REASON);
 		setBrowserRow(handed.id, {lastUsedAt: new Date(Date.now() - 4 * 60_000)});
-		(await reachPersonsTab(profileRow, handed.id)).unwrap();
+		(await reachShownTab(profileRow, handed.id)).unwrap();
 
 		await sweepIdleBrowsers(new Date(Date.now() + 2 * 60_000));
 		expect(rows.browsers.get(handed.id)).toMatchObject({state: 'running'});
@@ -426,5 +426,59 @@ describe('a browser an agent handed to the person', () => {
 		expect(rows.browsers.get(handed.id)).toMatchObject({controller: 'agent', reason: null, state: 'asleep'});
 		expect(backend?.running()).toEqual([]);
 		expect(rows.saved).toHaveLength(1);
+	});
+});
+
+describe('the live view of a tab', () => {
+	const ASLEEP = 'The agent’s tab is asleep at “Your cart”, its browser closed. It opens again as the agent goes on in it.';
+
+	test('of one an agent browses in is reached as it runs, said to be the agent’s, and not noted as a use', async () => {
+		const agents = await tasksBrowser('https://shop.example.com/cart');
+		const reached = (await reachShownTab(profileRow, agents.id)).unwrap();
+
+		expect(reached).toMatchObject({cdpUrl: cdp(1), browser: {id: agents.id, controller: 'agent', targetId: agents.targetId}});
+		expect(rows.browsers.get(agents.id)!.lastUsedAt).toEqual(agents.lastUsedAt);
+		expect(backend?.running()).toEqual(['browser-1']);
+		expect((await shownTab('profile-1', agents.id)).unwrap()).toEqual({kind: 'driven', by: 'agent'});
+	});
+
+	test('of an agent’s asleep is not opened again, saying it is asleep at its page, nor is one whose browser the service ended', async () => {
+		const agents = await tasksBrowser('https://shop.example.com/cart');
+		await sweepIdleBrowsers(new Date(Date.now() + 6 * 60_000));
+		expect(rows.browsers.get(agents.id)).toMatchObject({state: 'asleep', controller: 'agent'});
+
+		expect((await reachShownTab(profileRow, agents.id)).unwrapErr()).toMatchObject({kind: 'conflict', message: ASLEEP});
+		expect((await shownTab('profile-1', agents.id)).unwrap()).toEqual({kind: 'ended', message: ASLEEP});
+		expect(backend?.running()).toEqual([]);
+		expect(rows.browsers.get(agents.id)).toMatchObject({state: 'asleep'});
+
+		const ended = await tasksBrowser('https://shop.example.com/cart');
+		await backend?.destroy('browser-2');
+		expect((await reachShownTab(profileRow, ended.id)).unwrapErr()).toMatchObject({kind: 'conflict', message: ASLEEP});
+		expect(backend?.running()).toEqual([]);
+	});
+
+	test('ends as an agent’s is closed, and goes on, watched, as one handed over is given back', async () => {
+		const handed = await tasksBrowser('https://shop.example.com/cart', 'Sign in, please.');
+		expect((await shownTab('profile-1', handed.id)).unwrap()).toEqual({kind: 'driven', by: 'person'});
+
+		(await routes.handleFinishTabRoute(request({}, 'profile-1', handed.id))).unwrap();
+		expect((await shownTab('profile-1', handed.id)).unwrap()).toEqual({kind: 'driven', by: 'agent'});
+
+		rows.browsers.delete(handed.id);
+		expect((await shownTab('profile-1', handed.id)).unwrap()).toEqual({kind: 'ended', message: 'The tab was closed.'});
+		expect((await reachShownTab(profileRow, handed.id)).unwrapErr()).toMatchObject({kind: 'conflict', message: 'The tab was closed.'});
+	});
+
+	test('of the person’s own asleep ends saying so, and is opened again as they open its view', async () => {
+		const opened = (await routes.handleOpenTabRoute(request())).unwrap();
+		await sweepIdleBrowsers(new Date(Date.now() + 6 * 60_000));
+		expect((await shownTab('profile-1', opened.id)).unwrap()).toEqual({
+			kind: 'ended',
+			message: 'The tab was put to sleep, left unused for 5 minutes. Open it again to go on from the page it was at.',
+		});
+
+		expect((await reachShownTab(profileRow, opened.id)).unwrap()).toMatchObject({browser: {id: opened.id, controller: 'person', state: 'running'}});
+		expect((await shownTab('profile-1', opened.id)).unwrap()).toEqual({kind: 'driven', by: 'person'});
 	});
 });

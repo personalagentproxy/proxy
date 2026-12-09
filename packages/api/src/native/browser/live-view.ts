@@ -4,7 +4,7 @@ import type {RawData, WebSocket} from 'ws';
 
 import type {ApiError} from '@proxy/utils';
 import type {TabAt} from '@proxy/db/browser-session';
-import {liveViewInputSchema, type LiveViewEvent, type LiveViewInput} from '@proxy/contracts/live-view';
+import {liveViewInputSchema, type LiveViewController, type LiveViewEvent, type LiveViewInput} from '@proxy/contracts/live-view';
 
 import {log, serializeError} from '../../observability/log';
 import {bounded, connect, UNREACHABLE} from './cdp';
@@ -12,14 +12,16 @@ import {currentTab} from './targets';
 
 /**
  * A browser of a browser profile shown to the person in the web app (`@proxy/contracts/live-view`):
- * pictures of its tab's page streamed to their socket over the Chrome DevTools Protocol, and what
- * they do put into it. A popup the page opens is shown in its place until it closes, then the page
- * shown before it. The view ends once the browser is no longer the person's, checked every few
- * seconds, or has no tab left.
+ * pictures of its tab's page streamed to their socket over the Chrome DevTools Protocol, and, while
+ * the tab is theirs to drive, what they do put into it; while an agent drives it, they only watch,
+ * what they send ignored and nothing of it a use of the tab. Who drives it is checked every few
+ * seconds and told the web app as it changes. A popup the page opens, as a sign-in's an agent's
+ * step opens, is shown in its place until it closes, then the page shown before it. The view ends
+ * once the tab is closed or asleep, or its browser has no tab left.
  */
 
-// How often the view checks the tab is still the person's, and pings the socket, so a proxy in
-// between doesn't close it while the page is still and no pictures go.
+// How often the view checks who drives the tab and that it is still there, and pings the socket, so
+// a proxy in between doesn't close it while the page is still and no pictures go.
 const CHECK_MS = 5_000;
 const PING_EVERY = 6;
 
@@ -97,17 +99,25 @@ function readInput(data: RawData): LiveViewInput | null {
 	return parsed.isOk() ? (liveViewInputSchema.safeParse(parsed.value).data ?? null) : null;
 }
 
-/** What the live view is of: where the browser is, the tab's id in it, why the tab is no longer the person's (null while it is), and how a use of it is noted, with where it is where known. */
+/** Who drives the tab a live view shows; or why the view ends, as it was closed or put to sleep. */
+export type Shown = {kind: 'driven'; by: LiveViewController} | {kind: 'ended'; message: string};
+
+/**
+ * What the live view is of: where the browser is, the tab's id in it, who drives it as the view
+ * opens, who does now or why the view ends, and how a use of it by the person is noted, with where
+ * it is where known.
+ */
 export type LiveViewTarget = {
 	cdpUrl: string;
 	targetId: string;
-	ended: () => Promise<Result<string | null, ApiError>>;
+	by: LiveViewController;
+	shown: () => Promise<Result<Shown, ApiError>>;
 	used: (at: TabAt | null) => Promise<Result<void, ApiError>>;
 	// What its log lines say it is.
 	describe: Record<string, string>;
 };
 
-/** Streams the tab at `target` to the socket, and what the person does there into it, until either ends. */
+/** Streams the tab at `target` to the socket, and what the person does there into it while they drive it, until either ends. */
 export async function runLiveView(socket: WebSocket, target: LiveViewTarget): Promise<void> {
 	const connected = await connect(target.cdpUrl);
 	if (connected.isErr()) {
@@ -156,6 +166,8 @@ function liveView(socket: WebSocket, browser: Browser, pages: Page[], first: Pag
 	let frames = 0;
 	let ticks = 0;
 	let over = false;
+	// Who drives the tab, as last told: the person's input goes into it only while they do.
+	let by = target.by;
 	// When a use of the tab was last noted; none yet, so the first input notes one.
 	let noted: number | null = null;
 
@@ -168,6 +180,28 @@ function liveView(socket: WebSocket, browser: Browser, pages: Page[], first: Pag
 		endSocket(socket, message);
 		await Result.wrapAsync(() => browser.close());
 		log.info('A live view ended', {...target.describe, why, frames, durationMs: Date.now() - started});
+	};
+
+	// Ends the view as the tab says, where it was closed or put to sleep, as its browser closing with
+	// it may come first; else with `fallback`.
+	const endAsShown = async (fallback: string, why: string): Promise<void> => {
+		if (over) {
+			return;
+		}
+		const shownNow = await target.shown();
+		const message = shownNow.isOk() && shownNow.value.kind === 'ended' ? shownNow.value.message : fallback;
+		await end(message, why);
+	};
+
+	// Who drives the tab now, told the web app where it changed; the first input of the person's
+	// once it is theirs is noted as a use.
+	const drivenBy = (now: LiveViewController): void => {
+		if (now === by) {
+			return;
+		}
+		by = now;
+		noted = null;
+		send(socket, {type: 'control', by});
 	};
 
 	const show = async (page: Page): Promise<void> => {
@@ -232,7 +266,7 @@ function liveView(socket: WebSocket, browser: Browser, pages: Page[], first: Pag
 			}
 			const back = trail.at(-1) ?? opened.at(-1);
 			if (back === undefined) {
-				void end(TAB_CLOSED, 'its last tab closed');
+				void endAsShown(TAB_CLOSED, 'its last tab closed');
 				return;
 			}
 			void show(back);
@@ -250,10 +284,15 @@ function liveView(socket: WebSocket, browser: Browser, pages: Page[], first: Pag
 			socket.ping();
 		}
 		// One that fails is asked again next time: a database that blinks doesn't end the view.
-		void target.ended().then(async (ended) => {
-			if (ended.isOk() && ended.value !== null) {
-				await end(ended.value, 'no longer the person’s');
+		void target.shown().then(async (shownNow) => {
+			if (shownNow.isErr() || over) {
+				return;
 			}
+			if (shownNow.value.kind === 'ended') {
+				await end(shownNow.value.message, 'closed or asleep');
+				return;
+			}
+			drivenBy(shownNow.value.by);
 		});
 	}, CHECK_MS);
 
@@ -276,7 +315,8 @@ function liveView(socket: WebSocket, browser: Browser, pages: Page[], first: Pag
 	};
 
 	socket.on('message', (data, isBinary) => {
-		const input = isBinary ? null : readInput(data);
+		// Watching a tab an agent drives, the person's input is none of the tab's, nor a use of it.
+		const input = isBinary || by !== 'person' ? null : readInput(data);
 		if (input === null) {
 			return;
 		}
@@ -298,11 +338,12 @@ function liveView(socket: WebSocket, browser: Browser, pages: Page[], first: Pag
 		log.warn('A live view’s socket failed', {...target.describe, ...serializeError(error)});
 		void end(null, 'its socket failed');
 	});
-	browser.on('disconnected', () => void end(CLOSED, 'its browser went away'));
+	browser.on('disconnected', () => void endAsShown(CLOSED, 'its browser went away'));
 	for (const page of opened) {
 		watch(page);
 	}
-	log.info('A live view started', target.describe);
+	log.info('A live view started', {...target.describe, by});
+	send(socket, {type: 'control', by});
 	void show(first);
 }
 

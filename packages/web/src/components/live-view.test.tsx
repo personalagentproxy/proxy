@@ -3,7 +3,7 @@
 import {afterEach, beforeEach, describe, expect, mock, test} from 'bun:test';
 import {act, cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {TooltipProvider} from '@proxy/ui/components/tooltip';
-import type {LiveViewEvent, LiveViewInput} from '@proxy/contracts/live-view';
+import type {LiveViewController, LiveViewEvent, LiveViewInput} from '@proxy/contracts/live-view';
 import {LiveView} from '@/components/live-view';
 
 // A socket standing in for the api's: what the view sent, and the api's side to answer it from.
@@ -58,7 +58,8 @@ afterEach(() => {
 	Object.assign(globalThis, {WebSocket: realWebSocket});
 });
 
-function renderView(onEnded = () => {}) {
+// The view, open, the api having said who drives the tab: the person, unless a test says otherwise.
+function renderView(onEnded = () => {}, by: LiveViewController | null = 'person') {
 	render(
 		<TooltipProvider>
 			<LiveView
@@ -75,7 +76,20 @@ function renderView(onEnded = () => {}) {
 		throw new Error('The view opened no socket');
 	}
 	act(() => socket.open());
+	if (by !== null) {
+		act(() => socket.say({type: 'control', by}));
+	}
 	return socket;
+}
+
+// A click on the view, at its middle, however large it is drawn.
+function click() {
+	const view = screen.getByRole('img', {name: 'A browser open on shop.example.com'});
+	view.getBoundingClientRect = () => new DOMRect(0, 0, 640, 360);
+	view.setPointerCapture = () => {};
+	fireEvent.pointerDown(view, {button: 0, buttons: 1, clientX: 320, clientY: 180, pointerId: 1});
+	fireEvent.pointerUp(view, {button: 0, buttons: 0, clientX: 320, clientY: 180, pointerId: 1});
+	fireEvent.wheel(view, {deltaY: 120, clientX: 320, clientY: 180});
 }
 
 describe('a browser profile’s live view', () => {
@@ -169,5 +183,37 @@ describe('a browser profile’s live view', () => {
 		expect(onEnded).toHaveBeenCalledTimes(1);
 		act(() => socket.onclose?.());
 		expect(FakeSocket.opened).toHaveLength(1);
+	});
+
+	test('of a tab an agent drives is only watched: it says so, and sends nothing the person does', () => {
+		const socket = renderView(() => {}, 'agent');
+		act(() => socket.say({type: 'page', url: 'https://shop.example.com/cart'}));
+		expect(screen.getByText('An agent is browsing: you are watching')).toBeDefined();
+		const address = screen.getByLabelText('Address') as HTMLInputElement;
+		expect(address.value).toBe('https://shop.example.com/cart');
+		expect(address.disabled).toBe(true);
+		expect((screen.getByRole('button', {name: 'Back'}) as HTMLButtonElement).disabled).toBe(true);
+		expect(screen.queryByLabelText('Type into the browser')).toBeNull();
+
+		click();
+		fireEvent.submit(address);
+		expect(socket.sent).toEqual([]);
+	});
+
+	test('is watched until the api says the tab is the person’s, and again once it is an agent’s', () => {
+		const socket = renderView(() => {}, null);
+		click();
+		expect(socket.sent).toEqual([]);
+		expect(screen.queryByText('An agent is browsing: you are watching')).toBeNull();
+
+		act(() => socket.say({type: 'control', by: 'person'}));
+		click();
+		expect(socket.sent.map((input) => input.type)).toEqual(['mouse', 'mouse']);
+		expect(screen.getByLabelText('Type into the browser')).toBeDefined();
+
+		act(() => socket.say({type: 'control', by: 'agent'}));
+		click();
+		expect(socket.sent).toHaveLength(2);
+		expect(screen.getByText('An agent is browsing: you are watching')).toBeDefined();
 	});
 });

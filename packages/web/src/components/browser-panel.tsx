@@ -51,11 +51,12 @@ function yourTabName(tab: BrowserTabView): string {
 }
 
 // The browser part of a browser profile's page, for the person whose own it is. The profile has the
-// tabs agents opened in it, each in a browser of its own, listed as in use, and tabs the person
-// drives, one shown at a time: their own, to sign in to sites, and ones an agent handed over for a
-// step only a person can do. A tab left unused for 5 minutes is asleep, its browser closed, and is
-// opened again at its page as its live view is shown, so one of the person's own asleep is shown
-// only once chosen. Every close saves what the tab's browser changed of the sign-ins as the
+// tabs agents opened in it, each in a browser of its own, listed as in use, one of them watched once
+// chosen, and tabs the person drives, one shown at a time: their own, to sign in to sites, and ones
+// an agent handed over for a step only a person can do. A tab left unused for 5 minutes is asleep,
+// its browser closed. One the person drives is opened again at its page as its live view is shown,
+// so one of their own asleep is shown only once chosen; an agent's asleep can't be watched, as
+// watching opens none again. Every close saves what the tab's browser changed of the sign-ins as the
 // profile's. The page doesn't poll: it loads again after each step, back in view, and with Refresh.
 export function BrowserPanel({connection, browser}: Props) {
 	const org = useOrgSlug();
@@ -64,6 +65,8 @@ export function BrowserPanel({connection, browser}: Props) {
 	const [error, setError] = useState<string | null>(null);
 	const [outcome, setOutcome] = useState<Outcome | null>(null);
 	const [chosen, setChosen] = useState<string | null>(null);
+	// The agent's tab the person chose to watch.
+	const [watching, setWatching] = useState<string | null>(null);
 
 	// Loaded again when the page comes back into view, where a hand-over may have come meanwhile.
 	useEffect(() => {
@@ -124,6 +127,8 @@ export function BrowserPanel({connection, browser}: Props) {
 		yours.find((tab) => tab.reason !== null) ??
 		yours.findLast((tab) => !tab.asleep) ??
 		null;
+	// The agent's tab watched, while it is still an agent's.
+	const watched = inUse.find((tab) => tab.id === watching) ?? null;
 
 	const open = async () => {
 		const opened = await act('opening', () => openBrowserTab(org, connection.id));
@@ -231,7 +236,8 @@ export function BrowserPanel({connection, browser}: Props) {
 					<div className="flex flex-wrap items-center justify-between gap-2">
 						<p className="text-sm text-muted-foreground">
 							In use by agents, each tab in a browser of its own, asleep once left for 5 minutes.
-							Should one need you, for signing in or a code, it hands you its tab here.
+							Should one need you, for signing in or a code, it hands you its tab here. Choose one
+							to watch it.
 						</p>
 						<PillButton variant="ghost" disabled={pending !== null} onClick={() => void refresh()}>
 							{pending === 'refreshing' ? 'Refreshing…' : 'Refresh'}
@@ -240,7 +246,18 @@ export function BrowserPanel({connection, browser}: Props) {
 					<ul className="flex flex-col gap-1 text-sm">
 						{inUse.map((tab) => (
 							<li key={tab.id}>
-								{inUseBy(tab)}
+								{tab.asleep ? (
+									inUseBy(tab)
+								) : (
+									<button
+										type="button"
+										className="text-left underline-offset-4 hover:underline"
+										aria-pressed={tab.id === watched?.id}
+										onClick={() => setWatching(tab.id)}
+									>
+										{inUseBy(tab)}
+									</button>
+								)}
 								<span className="text-muted-foreground">
 									{' '}
 									· {tabName(tab)}
@@ -249,6 +266,29 @@ export function BrowserPanel({connection, browser}: Props) {
 							</li>
 						))}
 					</ul>
+				</div>
+			)}
+			{watched !== null && (
+				<div key={watched.id} className="flex flex-col gap-3">
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<p className="text-sm text-muted-foreground">
+							{watched.asleep
+								? `This tab is asleep at ${tabName(watched)}, left unused for 5 minutes: it opens again as the agent goes on in it.`
+								: `${inUseBy(watched)} is browsing in this tab. You are watching.`}
+						</p>
+						<PillButton variant="ghost" onClick={() => setWatching(null)}>
+							Stop watching
+						</PillButton>
+					</div>
+					{!watched.asleep && (
+						<LiveView
+							org={org}
+							connectionId={connection.id}
+							tabId={watched.id}
+							title="The agent’s tab"
+							onEnded={() => void reload()}
+						/>
+					)}
 				</div>
 			)}
 		</div>

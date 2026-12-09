@@ -1,11 +1,13 @@
 import {
 	liveViewEventSchema,
 	liveViewPath,
+	type LiveViewController,
 	type LiveViewEvent,
 	type LiveViewInput,
 } from '@proxy/contracts/live-view';
+import {Badge} from '@proxy/ui/components/badge';
 import {Input} from '@proxy/ui/components/input';
-import {ArrowLeftIcon, ArrowRightIcon, RotateCwIcon} from 'lucide-react';
+import {ArrowLeftIcon, ArrowRightIcon, EyeIcon, RotateCwIcon} from 'lucide-react';
 import {PillButton} from '@proxy/ui/components/pill-button';
 import {
 	useCallback,
@@ -82,8 +84,10 @@ function pointOn(
 
 // A tab of a browser profile's browser as the api streams it (`@proxy/contracts/live-view`), its
 // popups in its place until they close: drawn on a canvas, with the person's pointer, wheel and keys
-// sent back at the browser's pixels. Keys go to a hidden text area focused on click, so typing
-// reaches the browser and not this page. A lost socket is opened again; one that won't open says so.
+// sent back at the browser's pixels while the api says the tab is theirs to drive. While an agent
+// drives it, or before the api has said, it is only watched: nothing is sent, the page under it
+// scrolls as any, and it says so. Keys go to a hidden text area focused on click, so typing reaches
+// the browser and not this page. A lost socket is opened again; one that won't open says so.
 export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 	const canvas = useRef<HTMLCanvasElement>(null);
 	const keys = useRef<HTMLTextAreaElement>(null);
@@ -97,6 +101,9 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 	const [status, setStatus] = useState<Status>({kind: 'connecting'});
 	const [viewport, setViewport] = useState<Viewport>(DEFAULT_VIEWPORT);
 	const [address, setAddress] = useState('');
+	// Who drives the tab, as the api last said; none until it has, which is watched.
+	const [control, setControl] = useState<LiveViewController | null>(null);
+	const driving = useRef(false);
 	// Opening the view again after it ended or failed, by the person's asking.
 	const [attempt, setAttempt] = useState(0);
 	// The last press, to count a double or triple click by.
@@ -107,7 +114,7 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 	const composing = useRef(false);
 
 	const send = useCallback((input: LiveViewInput) => {
-		if (socket.current?.readyState !== WebSocket.OPEN) {
+		if (!driving.current || socket.current?.readyState !== WebSocket.OPEN) {
 			return;
 		}
 		socket.current.send(JSON.stringify(input));
@@ -154,6 +161,11 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 				}
 				return;
 			}
+			if (event.type === 'control') {
+				driving.current = event.by === 'person';
+				setControl(event.by);
+				return;
+			}
 			stopped = true;
 			setStatus({kind: 'ended', message: event.message});
 			ended.current();
@@ -166,6 +178,9 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 			);
 			opened.binaryType = 'blob';
 			socket.current = opened;
+			// Watched until the new socket says who drives the tab.
+			driving.current = false;
+			setControl(null);
 			let wasOpen = false;
 			opened.onopen = () => {
 				wasOpen = true;
@@ -224,6 +239,9 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 			null;
 		let frame = 0;
 		const onWheel = (event: WheelEvent) => {
+			if (!driving.current) {
+				return;
+			}
 			event.preventDefault();
 			const unit =
 				event.deltaMode === 1 ? LINE_PX : event.deltaMode === 2 ? viewportRef.current.height : 1;
@@ -266,7 +284,7 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 	};
 
 	const onPointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
-		if (BUTTONS[event.button] === undefined) {
+		if (!driving.current || BUTTONS[event.button] === undefined) {
 			return;
 		}
 		event.preventDefault();
@@ -284,6 +302,9 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 	};
 
 	const onPointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
+		if (!driving.current) {
+			return;
+		}
 		const waiting = move.current !== null;
 		move.current = {
 			type: 'mouse',
@@ -354,6 +375,7 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 	};
 
 	const open = status.kind === 'open';
+	const yours = open && control === 'person';
 	return (
 		<div className="page-column relative left-1/2 w-[100cqw] -translate-x-1/2">
 			<div className="mx-auto w-full max-w-[calc(1280px+2px)] overflow-hidden rounded-xl border border-border bg-muted focus-within:border-ring">
@@ -362,7 +384,7 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 						<IconButton
 							key={action}
 							label={label}
-							disabled={!open}
+							disabled={!yours}
 							onClick={() => send({type: 'history', action})}
 						>
 							<Icon className="size-4" />
@@ -374,7 +396,7 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 							placeholder="Type an address, such as example.com"
 							className="h-8"
 							value={address}
-							disabled={!open}
+							disabled={!yours}
 							spellCheck={false}
 							onChange={(event) => setAddress(event.target.value)}
 							onFocus={(event) => {
@@ -386,6 +408,12 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 							}}
 						/>
 					</form>
+					{open && control === 'agent' && (
+						<Badge variant="secondary" className="font-normal">
+							<EyeIcon />
+							An agent is browsing: you are watching
+						</Badge>
+					)}
 				</div>
 				<div className="relative">
 					<canvas
@@ -399,33 +427,35 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 						onPointerMove={onPointerMove}
 						onContextMenu={(event) => event.preventDefault()}
 					/>
-					<textarea
-						ref={keys}
-						aria-label="Type into the browser"
-						className="pointer-events-none absolute top-0 left-0 size-px resize-none opacity-0"
-						autoCapitalize="off"
-						autoComplete="off"
-						autoCorrect="off"
-						spellCheck={false}
-						onKeyDown={onKey}
-						onKeyUp={onKey}
-						onInput={(event) => {
-							if (!composing.current) {
-								putText(event.currentTarget.value);
-							}
-						}}
-						onCompositionStart={() => {
-							composing.current = true;
-						}}
-						onCompositionEnd={(event) => {
-							composing.current = false;
-							putText(event.data);
-						}}
-						onPaste={(event) => {
-							event.preventDefault();
-							putText(event.clipboardData.getData('text/plain').slice(0, MAX_PASTE));
-						}}
-					/>
+					{yours && (
+						<textarea
+							ref={keys}
+							aria-label="Type into the browser"
+							className="pointer-events-none absolute top-0 left-0 size-px resize-none opacity-0"
+							autoCapitalize="off"
+							autoComplete="off"
+							autoCorrect="off"
+							spellCheck={false}
+							onKeyDown={onKey}
+							onKeyUp={onKey}
+							onInput={(event) => {
+								if (!composing.current) {
+									putText(event.currentTarget.value);
+								}
+							}}
+							onCompositionStart={() => {
+								composing.current = true;
+							}}
+							onCompositionEnd={(event) => {
+								composing.current = false;
+								putText(event.data);
+							}}
+							onPaste={(event) => {
+								event.preventDefault();
+								putText(event.clipboardData.getData('text/plain').slice(0, MAX_PASTE));
+							}}
+						/>
+					)}
 					{!open && (
 						<div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-muted/80 p-4 text-center text-sm text-muted-foreground">
 							<p>
