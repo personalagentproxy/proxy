@@ -111,6 +111,7 @@ mock.module('../../blobs/blobs', () => ({
 
 const {runBrowserClick, runBrowserClose, runBrowserHandOver, runBrowserOpen, runBrowserRead, runBrowserScreenshot, runBrowserSelect, runBrowserType} = await import('./tools');
 const {sweepIdleBrowsers} = await import('./sweeper');
+const {closeAgentsBrowsers} = await import('./sessions');
 
 const signedIn = {agentId: 'agent-1', orgId: 'org-1', ownerUserId: 'user-1', providerId: 'claude', name: 'Claude', orgSlug: 'acme', experiments: []};
 
@@ -385,8 +386,31 @@ describe('acting on the page', () => {
 			message: expect.stringContaining('Its refs are new, so nothing was done: read it with browser_read, then act on the refs it answers with.'),
 		});
 		expect(act).not.toHaveBeenCalled();
+		expect((await runBrowserClick(run({tab, ref: 12}))).unwrapErr()).toMatchObject({
+			kind: 'conflict',
+			message: `Tab ${tab} was opened again since you last read its page, so its refs are new and nothing was done: read it with browser_read, then act on the refs it answers with.`,
+		});
+		expect(act).not.toHaveBeenCalled();
+
+		(await runBrowserRead(run({tab}))).unwrap();
 		expect((await runBrowserClick(run({tab, ref: 12}))).isOk()).toBe(true);
 		expect(act).toHaveBeenCalledTimes(1);
+	});
+
+	test('in a tab a screenshot opened again, or whose site closed its page, does nothing either until it is read', async () => {
+		const tab = await newTab();
+		await sweepIdleBrowsers(later());
+		(await runBrowserScreenshot(run({tab}))).unwrap();
+		expect((await runBrowserType(run({tab, ref: 14, text: 'blue socks'}))).unwrapErr()).toMatchObject({
+			kind: 'conflict',
+			message: expect.stringContaining('opened again since you last read its page'),
+		});
+
+		(await runBrowserOpen(run({tab}))).unwrap();
+		remote.remoteAt(cdp(2)).tabs = [];
+		expect((await runBrowserScreenshot(run({tab}))).isOk()).toBe(true);
+		expect((await runBrowserSelect(run({tab, ref: 15, option: 'Large'}))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('opened again since you last read its page')});
+		expect(act).not.toHaveBeenCalled();
 	});
 
 	test('refuses what isn’t a ref, or typing without text, saying what each takes', async () => {
@@ -524,6 +548,18 @@ describe('putting tabs to sleep', () => {
 		expect(rows.saved).toEqual([]);
 	});
 
+	test('a tab that can’t be put to sleep just now is tried again 5 minutes later, not before the others', async () => {
+		const tab = await newTab();
+		remote.state.reachable = false;
+		await sweepIdleBrowsers(later());
+		expect(rows.browsers.get(tab)).toMatchObject({state: 'running'});
+		expect(rows.browsers.get(tab)!.lastUsedAt.getTime()).toBeGreaterThan(Date.now() - 1_000);
+
+		remote.state.reachable = true;
+		await sweepIdleBrowsers(later());
+		expect(rows.browsers.get(tab)).toMatchObject({state: 'asleep'});
+	});
+
 	test('a tab asleep for a week is deleted', async () => {
 		const tab = await newTab();
 		await sweepIdleBrowsers(later());
@@ -609,6 +645,32 @@ describe('closing a tab', () => {
 		(await runBrowserClose(run({tab}))).unwrap();
 		expect(rows.saved).toHaveLength(1);
 		expect(lastSaved()).toEqual({cookies: [renewed, bank], origins: SAVED.origins});
+	});
+
+	test('a close that comes as another use opens the tab again in a new browser leaves that browser and its row', async () => {
+		const tab = await newTab();
+		await backend.destroy('browser-1');
+		rows.meanwhile.deleteBrowser = async () => (await runBrowserRead(run({tab}))).unwrap();
+
+		expect((await runBrowserClose(run({tab}))).unwrap()).toBe(`There is no tab ${tab} of yours open in this profile’s browser: nothing was closed.`);
+		expect(backend.running()).toEqual(['browser-2']);
+		expect(browsers()).toEqual([expect.objectContaining({state: 'running', backendRef: 'browser-2'})]);
+	});
+
+	test('a deleted agent’s tabs are closed, every one, running or asleep, saving the sign-ins, and other agents’ left', async () => {
+		const running = await newTab();
+		const asleep = await newTab('https://bank.example.org/');
+		setBrowser(asleep, {lastUsedAt: later(-10)});
+		await sweepIdleBrowsers();
+		const others = await newTab('https://shop.example.com/', {agentId: 'agent-2'});
+		remote.remoteAt(cdp(1)).cookies = [renewed];
+
+		(await closeAgentsBrowsers('agent-1')).unwrap();
+		expect(rows.browsers.has(running)).toBe(false);
+		expect(rows.browsers.has(asleep)).toBe(false);
+		expect([...rows.browsers.keys()]).toEqual([others]);
+		expect(backend.running()).toEqual(['browser-3']);
+		expect(lastSaved().cookies).toEqual([renewed]);
 	});
 
 	test('a tab whose browser its service closed already just loses its row, saving nothing', async () => {

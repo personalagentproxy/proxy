@@ -48,11 +48,18 @@ export type NewBrowserSession = Pick<
 /** Where a tab is: its page's address and title. */
 export type TabAt = {url: string; title: string};
 
-/** Which tabs a delete takes: any, or only one driven by whom, or in the state, it says. */
-export type DeleteIf = {controller?: BrowserController; state?: BrowserState};
+/**
+ * Which tabs a delete takes: any, or only one driven by whom, in the state, or in the browser, it
+ * says; a running one by its browser, so a close never takes a tab another use just opened again.
+ */
+export type DeleteIf = {controller?: BrowserController; state?: BrowserState; backendRef?: string};
 
-/** Which tabs a sleep takes: any running; or only one unused since `since`, as the sweeper's. */
-export type SleepIf = {kind: 'any'} | {kind: 'unused'; since: Date};
+/**
+ * Which tab a sleep takes: the running one still in the browser `backendRef`, so a sleep never
+ * takes one opened again meanwhile, its new browser left running; and, as the sweeper's, only one
+ * unused since `since`.
+ */
+export type SleepIf = {backendRef: string; since?: Date};
 
 /** The profile's tab by its id, `Ok(null)` for none. */
 export function getBrowser(
@@ -60,6 +67,13 @@ export function getBrowser(
 	browserId: string,
 ): Promise<Result<BrowserSessionRow | null, ApiError>> {
 	return wrapDb(() => db.browserSession.findFirst({where: {id: browserId, connectionId}}));
+}
+
+/** The agent's tabs, of any profile, for closing as it is deleted. */
+export function listAgentsBrowsers(
+	agentId: string,
+): Promise<Result<BrowserSessionRow[], ApiError>> {
+	return wrapDb(() => db.browserSession.findMany({where: {agentId}}));
 }
 
 /** The profile's tabs, the first opened first. */
@@ -108,16 +122,19 @@ export function sleepBrowser(
 	only: SleepIf,
 	at: TabAt,
 ): Promise<Result<boolean, ApiError>> {
-	const unused = only.kind === 'unused' ? {lastUsedAt: {lt: only.since}} : {};
+	const unused = only.since === undefined ? {} : {lastUsedAt: {lt: only.since}};
 	return changed(
 		db.browserSession.updateMany({
-			where: {id: browserId, state: 'running', ...unused},
+			where: {id: browserId, state: 'running', backendRef: only.backendRef, ...unused},
 			data: {state: 'asleep', backendId: null, backendRef: null, targetId: null, ...at},
 		}),
 	);
 }
 
-/** The asleep tab running again in the browser just opened for it; `Ok(false)` where it isn't asleep any more, or is gone. */
+/**
+ * The asleep tab running again in the browser just opened for it, unread by its agent; `Ok(false)`
+ * where it isn't asleep any more, or is gone.
+ */
 export function wakeBrowser(
 	browserId: string,
 	running: RunningBrowser & Pick<BrowserSessionRow, 'synced'>,
@@ -125,7 +142,7 @@ export function wakeBrowser(
 	return changed(
 		db.browserSession.updateMany({
 			where: {id: browserId, state: 'asleep'},
-			data: {...running, state: 'running', lastUsedAt: new Date()},
+			data: {...running, state: 'running', unread: true, lastUsedAt: new Date()},
 		}),
 	);
 }
@@ -174,6 +191,16 @@ export function setBrowserTab(
 ): Promise<Result<void, ApiError>> {
 	return wrapDb(async () => {
 		await db.browserSession.updateMany({where: {id: browserId}, data: {targetId}});
+	});
+}
+
+/** Notes whether the tab was opened again since its agent last read its page. */
+export function setBrowserUnread(
+	browserId: string,
+	unread: boolean,
+): Promise<Result<void, ApiError>> {
+	return wrapDb(async () => {
+		await db.browserSession.updateMany({where: {id: browserId}, data: {unread}});
 	});
 }
 

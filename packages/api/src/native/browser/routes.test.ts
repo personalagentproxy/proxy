@@ -90,6 +90,9 @@ const ownView = (id: string) => ({id, controller: 'person' as const, task: null,
 // The profile's browsers, as their rows have them.
 const browsers = () => rows.ofProfile('profile-1');
 
+// A tab's row changed, as time passing would.
+const setBrowserRow = (id: string, change: object) => rows.browsers.set(id, {...rows.browsers.get(id)!, ...change});
+
 // What was done in the browsers that the person did: restoring, opening and closing tabs.
 const done = () => remote.state.done;
 
@@ -403,6 +406,16 @@ describe('a browser an agent handed to the person', () => {
 		expect(rows.saved).toHaveLength(1);
 		expect(backend?.running()).toEqual([]);
 		expect(rows.browsers.get(handed.id)).toMatchObject({controller: 'person', reason: REASON, state: 'asleep', url: 'https://shop.example.com/cart'});
+	});
+
+	test('opening its live view is a use, so the sweeper leaves it however long the person watches first', async () => {
+		const handed = await tasksBrowser('https://shop.example.com/cart', REASON);
+		setBrowserRow(handed.id, {lastUsedAt: new Date(Date.now() - 4 * 60_000)});
+		(await reachPersonsTab(profileRow, handed.id)).unwrap();
+
+		await sweepIdleBrowsers(new Date(Date.now() + 2 * 60_000));
+		expect(rows.browsers.get(handed.id)).toMatchObject({state: 'running'});
+		expect(backend?.running()).toEqual(['browser-1']);
 	});
 
 	test('given back asleep, it is the agent’s again, opening nothing until the agent comes to it', async () => {

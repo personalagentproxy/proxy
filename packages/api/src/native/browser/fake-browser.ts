@@ -34,8 +34,11 @@ export function fakeBrowserRows() {
 		return Ok(true);
 	};
 	const deletes = (browser: BrowserSessionRow, only: DeleteIf) =>
-		(only.controller === undefined || browser.controller === only.controller) && (only.state === undefined || browser.state === only.state);
-	const sleeps = (browser: BrowserSessionRow, only: SleepIf) => browser.state === 'running' && (only.kind === 'any' || browser.lastUsedAt < only.since);
+		(only.controller === undefined || browser.controller === only.controller) &&
+		(only.state === undefined || browser.state === only.state) &&
+		(only.backendRef === undefined || browser.backendRef === only.backendRef);
+	const unusedSince = (browser: BrowserSessionRow, since: Date) => browser.state === 'running' && browser.lastUsedAt < since;
+	const sleeps = (browser: BrowserSessionRow, only: SleepIf) => browser.state === 'running' && browser.backendRef === only.backendRef && (only.since === undefined || browser.lastUsedAt < only.since);
 	const ofProfile = (connectionId: string) => [...browsers.values()].filter((browser) => browser.connectionId === connectionId);
 
 	// Each lock's holders one after the other, the next once one ends however it does.
@@ -44,11 +47,12 @@ export function fakeBrowserRows() {
 		isRunning,
 		getBrowser: async (connectionId: string, browserId: string) => Ok(ofProfile(connectionId).find((browser) => browser.id === browserId) ?? null),
 		listBrowsers: async (connectionId: string) => Ok(ofProfile(connectionId)),
+		listAgentsBrowsers: async (agentId: string) => Ok([...browsers.values()].filter((browser) => browser.agentId === agentId)),
 		createBrowser: async (data: NewBrowserSession): Promise<Result<BrowserSessionRow, ApiError>> => {
 			made += 1;
 			// Each a millisecond after the one before, so the order they were made in is kept however fast they come.
 			const at = new Date(Date.now() + made);
-			const row: BrowserSessionRow = {...data, reason: null, state: 'running', url: '', title: '', lastUsedAt: at, createdAt: at};
+			const row: BrowserSessionRow = {...data, reason: null, state: 'running', url: '', title: '', unread: false, lastUsedAt: at, createdAt: at};
 			browsers.set(row.id, row);
 			return Ok(row);
 		},
@@ -73,7 +77,7 @@ export function fakeBrowserRows() {
 			return update(browserId, (browser) => sleeps(browser, only), {state: 'asleep', backendId: null, backendRef: null, targetId: null, ...at});
 		},
 		wakeBrowser: async (browserId: string, running: RunningBrowser & {synced: string}) =>
-			update(browserId, (browser) => browser.state === 'asleep', {...running, state: 'running', lastUsedAt: new Date()}),
+			update(browserId, (browser) => browser.state === 'asleep', {...running, state: 'running', unread: true, lastUsedAt: new Date()}),
 		handOverBrowser: async (browserId: string, agentId: string, reason: string) =>
 			update(browserId, (browser) => browser.controller === 'agent' && browser.agentId === agentId, {controller: 'person', reason, lastUsedAt: new Date()}),
 		handBackBrowser: async (browserId: string) =>
@@ -87,6 +91,10 @@ export function fakeBrowserRows() {
 		},
 		setBrowserTab: async (browserId: string, targetId: string) => {
 			update(browserId, () => true, {targetId});
+			return Ok(undefined);
+		},
+		setBrowserUnread: async (browserId: string, unread: boolean) => {
+			update(browserId, () => true, {unread});
 			return Ok(undefined);
 		},
 		setBrowserSynced: async (browserId: string, synced: string) => {
@@ -113,7 +121,7 @@ export function fakeBrowserRows() {
 			return run;
 		},
 		listBrowsersToSleep: async (since: Date) =>
-			Ok([...browsers.values()].filter((browser) => sleeps(browser, {kind: 'unused', since})).toSorted((one, other) => one.lastUsedAt.getTime() - other.lastUsedAt.getTime())),
+			Ok([...browsers.values()].filter((browser) => unusedSince(browser, since)).toSorted((one, other) => one.lastUsedAt.getTime() - other.lastUsedAt.getTime())),
 	};
 
 	return {

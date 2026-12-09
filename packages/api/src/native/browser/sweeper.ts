@@ -1,4 +1,4 @@
-import {deleteBrowsersAsleepSince, listBrowsersToSleep} from '@proxy/db/browser-session';
+import {deleteBrowsersAsleepSince, listBrowsersToSleep, touchBrowser} from '@proxy/db/browser-session';
 
 import {browserBackend} from '../../backends/backends';
 import {log, serializeError} from '../../observability/log';
@@ -8,7 +8,8 @@ import {sleepIdleTab} from './sessions';
  * Puts the tabs left unused to sleep, a few at a time every minute, so one walked away from stops
  * costing a browser: any tab, an agent's or one the person drives, after 5 minutes without a step
  * or input in its live view. Each saves what its browser changed of the sign-ins first and keeps the
- * page it was at, where its next use opens it again; one used since it was listed is left. A tab
+ * page it was at, where its next use opens it again; one used since it was listed is left, and one
+ * that can't be put to sleep just now is tried again 5 minutes later, not before the others. A tab
  * asleep for a week is deleted. Each api instance sweeps, the longest unused first, a sweep not
  * started while the one before is still going.
  */
@@ -29,6 +30,7 @@ export async function sweepIdleBrowsers(now = new Date()): Promise<void> {
 		const slept = await sleepIdleTab(browser, since);
 		if (slept.isErr()) {
 			log.warn('A tab could not be put to sleep', {browserId: browser.id, ...serializeError(slept.error)});
+			await touchBrowser(browser.id);
 		}
 	}
 	const deleted = await deleteBrowsersAsleepSince(new Date(now.getTime() - ASLEEP_KEPT_MS));

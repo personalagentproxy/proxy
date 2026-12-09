@@ -50,6 +50,17 @@ function underTab(tab: AgentTab, page: string): string {
 	return `${head}\n${page}`;
 }
 
+// The page read in the tab, the part asked for, under the tab's id: noted as read, so its refs are
+// the agent's to act on.
+async function readTab(tab: AgentTab, part: number): Promise<Result<string, ApiError>> {
+	const page = await readPage(tab.page, part);
+	if (page.isErr()) {
+		return page;
+	}
+	const read = await tab.read();
+	return read.isErr() ? read : Ok(underTab(tab, page.value));
+}
+
 const NEW_TAB_NEEDS_URL =
 	'browser_open without tab opens a new tab, on no page: give url, the whole address of the page to open, such as https://example.org/orders. To go on in a tab you have, give its id as tab.';
 
@@ -66,7 +77,7 @@ export const runBrowserOpen: NativeToolRunner = ({caller, connection, params}) =
 			return $(
 				await inAgentsTab(connection, agentId, tab, async (opened) => {
 					const went = url === undefined ? Ok(undefined) : await goTo(opened.page, url);
-					return went.isErr() ? went : (await readPage(opened.page, 1)).map((page) => underTab(opened, page));
+					return went.isErr() ? went : await readTab(opened, 1);
 				}),
 			);
 		}
@@ -79,7 +90,7 @@ export const runBrowserOpen: NativeToolRunner = ({caller, connection, params}) =
 		return $(
 			await inNewTab(connection, {agentId, taskId: caller.taskId}, async (opened) => {
 				const went = await goTo(opened.page, url);
-				return went.isErr() ? went : (await readPage(opened.page, 1)).map((page) => underTab(opened, page));
+				return went.isErr() ? went : await readTab(opened, 1);
 			}),
 		);
 	});
@@ -88,7 +99,7 @@ export const runBrowserOpen: NativeToolRunner = ({caller, connection, params}) =
 export const runBrowserRead: NativeToolRunner = ({caller, connection, params}) =>
 	Do(async ($) => {
 		const {tab, part = 1} = $(readParams('browser_read', 'tab, and part where wanted', readSchema, params));
-		return $(await inAgentsTab(connection, caller.agent.agentId, tab, async (opened) => (await readPage(opened.page, part)).map((page) => underTab(opened, page))));
+		return $(await inAgentsTab(connection, caller.agent.agentId, tab, (opened) => readTab(opened, part)));
 	});
 
 // A screenshot's name: the host of its page, Screenshot for a page with none, and when it was
@@ -113,12 +124,20 @@ export const runBrowserScreenshot: NativeToolRunner = ({caller, connection, para
 		return [...(woke === null ? [] : [woke]), `Took a screenshot of ${what}: “${shot.title}”, ${shot.url}.`, ...blobLines(blob)].join('\n');
 	});
 
-// The step done on the page the tab is at, and the page after. In a tab just opened again the refs
-// the agent has are of a page gone, so nothing is done.
+// The step done on the page the tab is at, and the page after. In a tab opened again since the
+// agent last read it, the refs it has are of a page gone, which may name other elements of the new
+// one, so nothing is done.
 function actOnPage(connection: StoredConnectionRow, agentId: string, tab: string, step: Step): Promise<Result<string, ApiError>> {
 	return inAgentsTab(connection, agentId, tab, async (opened) => {
 		if (opened.woke) {
 			return Err(ApiErr.conflict(`${wokeNote(opened)} Its refs are new, so nothing was done: read it with browser_read, then act on the refs it answers with.`));
+		}
+		if (opened.unread) {
+			return Err(
+				ApiErr.conflict(
+					`Tab ${opened.browser.id} was opened again since you last read its page, so its refs are new and nothing was done: read it with browser_read, then act on the refs it answers with.`,
+				),
+			);
 		}
 		return (await act(opened.page, step, opened.follow)).map((page) => underTab(opened, page));
 	});

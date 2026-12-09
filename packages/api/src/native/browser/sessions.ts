@@ -13,9 +13,11 @@ import {
 	handBackBrowser,
 	handOverBrowser,
 	isRunning,
+	listAgentsBrowsers,
 	listBrowsers,
 	setBrowserSynced,
 	setBrowserTab,
+	setBrowserUnread,
 	sleepBrowser,
 	swapProfileCredential,
 	touchBrowser,
@@ -26,7 +28,6 @@ import {
 	type NewBrowserSession,
 	type RunningBrowser,
 	type RunningBrowserRow,
-	type SleepIf,
 	type TabAt,
 } from '@proxy/db/browser-session';
 import {getHoldingTask} from '@proxy/db/task';
@@ -145,7 +146,9 @@ async function openWith(context: BrowserContext, kept: Snapshot | null, url: str
 function launch<T>(connection: StoredConnectionRow, tabId: string, url: string, record: (launched: Launched) => Promise<Result<T | null, ApiError>>): Promise<Result<T | null, ApiError>> {
 	return Do(async ($) => {
 		const backend = $(await requireBackend());
-		const backendRef = $(await backend.create({tenant: connection.orgId, sessionId: tabId}));
+		// A session of its own each time, the tab's id first: a browser of the tab's before, not yet
+		// gone from its backend, never stands in the way of the new one.
+		const backendRef = $(await backend.create({tenant: connection.orgId, sessionId: `${tabId}-${randomBytes(4).toString('hex')}`}));
 		const recorded = await Do<T | null, ApiError>(async ($$) => {
 			const {cdpUrl} = $$(await backend.reach(backendRef));
 			const kept = readSignIns(connection.id, $$(await getProfileCredential(connection.id)));
@@ -195,7 +198,7 @@ function wakeTab(connection: StoredConnectionRow, tabId: string): Promise<Result
 				if (cdpUrl !== null) {
 					return {browser, cdpUrl, woke: false};
 				}
-				$(await sleepBrowser(browser.id, {kind: 'any'}, {url: browser.url, title: browser.title}));
+				$(await sleepBrowser(browser.id, {backendRef: browser.backendRef}, {url: browser.url, title: browser.title}));
 			}
 			return $(
 				await launch(connection, browser.id, browser.url, async ({cdpUrl, ...launched}) =>
@@ -203,7 +206,7 @@ function wakeTab(connection: StoredConnectionRow, tabId: string): Promise<Result
 						if (!$$(await wakeBrowser(browser.id, launched))) {
 							return null;
 						}
-						return {browser: {...browser, ...launched, state: 'running' as const}, cdpUrl, woke: true};
+						return {browser: {...browser, ...launched, state: 'running' as const, unread: true}, cdpUrl, woke: true};
 					}),
 				),
 			);
@@ -279,7 +282,7 @@ function closeTab(browser: BrowserSessionRow, only: DeleteIf, save: boolean): Pr
 		if (save) {
 			$(await saveRunning(browser));
 		}
-		if (!$(await deleteBrowser(browser.id, only))) {
+		if (!$(await deleteBrowser(browser.id, {...only, backendRef: browser.backendRef}))) {
 			return false;
 		}
 		await destroy(browser);
@@ -290,10 +293,10 @@ function closeTab(browser: BrowserSessionRow, only: DeleteIf, save: boolean): Pr
 // Puts the running tab to sleep where `only` says, saving what its browser changed of the sign-ins
 // first, and where it is, then closes its browser; whether it did. One whose browser is gone sleeps
 // at the page it was last seen at, saving nothing.
-function sleepTab(browser: RunningBrowserRow, only: SleepIf): Promise<Result<boolean, ApiError>> {
+function sleepTab(browser: RunningBrowserRow, since: Date): Promise<Result<boolean, ApiError>> {
 	return Do(async ($) => {
 		const at = $(await saveRunning(browser)) ?? {url: browser.url, title: browser.title};
-		if (!$(await sleepBrowser(browser.id, only, at))) {
+		if (!$(await sleepBrowser(browser.id, {backendRef: browser.backendRef, since}, at))) {
 			return false;
 		}
 		await destroy(browser);
@@ -303,7 +306,22 @@ function sleepTab(browser: RunningBrowserRow, only: SleepIf): Promise<Result<boo
 
 /** Puts the tab to sleep where it is still unused since `since`, as the sweeper does with one left. */
 export function sleepIdleTab(browser: BrowserSessionRow, since: Date): Promise<Result<boolean, ApiError>> {
-	return isRunning(browser) ? sleepTab(browser, {kind: 'unused', since}) : Promise.resolve(Ok(false));
+	return isRunning(browser) ? sleepTab(browser, since) : Promise.resolve(Ok(false));
+}
+
+/**
+ * The agent's tabs closed, every one, as it is deleted: what each browser changed of the sign-ins
+ * saved where it can be, the person's still; a tab whose browser won't save is closed all the same.
+ */
+export function closeAgentsBrowsers(agentId: string): Promise<Result<void, ApiError>> {
+	return Do(async ($) => {
+		for (const browser of $(await listAgentsBrowsers(agentId))) {
+			const closed = await closeTab(browser, {}, true);
+			if (closed.isErr()) {
+				$(await closeTab(browser, {}, false));
+			}
+		}
+	});
 }
 
 /** The profile's tabs closed, every one, saving nothing: the connection deleted. */
@@ -364,6 +382,8 @@ function personsBrowser(connectionId: string, browserId: string): Promise<Result
 export function reachPersonsTab(connection: StoredConnectionRow, browserId: string): Promise<Result<Running, ApiError>> {
 	return Do(async ($) => {
 		const browser = $(await personsBrowser(connection.id, browserId));
+		// Opening it is a use: the sweeper leaves it however long the person watches before doing anything.
+		$(await touchBrowser(browser.id));
 		const opened = $(await ready(connection, browser));
 		return opened ?? $(Err(ApiErr.conflict(TAB_CLOSED)));
 	});
@@ -409,8 +429,20 @@ function saveAndHandBack(browser: BrowserSessionRow): Promise<Result<boolean, Ap
 	});
 }
 
-/** An agent's tab ready for its step: its row, its page as Playwright drives it, whether it was just opened again at the page it was at, and how a tab a step opened is gone on in. */
-export type AgentTab = {browser: RunningBrowserRow; page: Page; woke: boolean; follow: (opened: Page) => Promise<Result<void, ApiError>>};
+/**
+ * An agent's tab ready for its step: its row, its page as Playwright drives it, whether it was just
+ * opened again at the page it was at, whether it was opened again since the agent last read its
+ * page (so the refs it has are of a page gone), how the agent's reading it is noted, and how a tab a
+ * step opened is gone on in.
+ */
+export type AgentTab = {
+	browser: RunningBrowserRow;
+	page: Page;
+	woke: boolean;
+	unread: boolean;
+	read: () => Promise<Result<void, ApiError>>;
+	follow: (opened: Page) => Promise<Result<void, ApiError>>;
+};
 
 /** Why the agent can't use a tab by the id it gave: none of its own by that id. */
 export function noSuchTab(tabId: string): ApiError {
@@ -461,6 +493,9 @@ function inTab<T>(running: Ready, use: (tab: AgentTab) => Promise<Result<T, ApiE
 			if (lost && browser.url !== '') {
 				$(await goTo(tab.page, browser.url));
 			}
+			if (lost) {
+				$(await setBrowserUnread(browser.id, true));
+			}
 			if (tab.targetId !== browser.targetId) {
 				$(await setBrowserTab(browser.id, tab.targetId));
 			}
@@ -471,7 +506,9 @@ function inTab<T>(running: Ready, use: (tab: AgentTab) => Promise<Result<T, ApiE
 					$$(await setBrowserTab(browser.id, targetId));
 					tab = {page: opened, targetId};
 				});
-			const used = await use({browser: {...browser, targetId: tab.targetId}, page: tab.page, woke: running.woke || lost, follow});
+			const unread = browser.unread || running.woke || lost;
+			const read = () => (unread ? setBrowserUnread(browser.id, false) : Promise.resolve(Ok(undefined)));
+			const used = await use({browser: {...browser, targetId: tab.targetId}, page: tab.page, woke: running.woke || lost, unread, read, follow});
 			$(await touchBrowser(browser.id, await whereIs(tab.page)));
 			return $(used);
 		}),
@@ -485,6 +522,8 @@ function inTab<T>(running: Ready, use: (tab: AgentTab) => Promise<Result<T, ApiE
 export function inAgentsTab<T>(connection: StoredConnectionRow, agentId: string, tabId: string, use: (tab: AgentTab) => Promise<Result<T, ApiError>>): Promise<Result<T, ApiError>> {
 	return Do(async ($) => {
 		const browser = $(await agentsTab(connection, agentId, tabId));
+		// Noted as used before its browser is reached, so the sweeper doesn't put it to sleep meanwhile.
+		$(await touchBrowser(browser.id));
 		const running = $(await ready(connection, browser));
 		if (running === null) {
 			return $(Err(noSuchTab(tabId)));

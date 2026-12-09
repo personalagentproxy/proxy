@@ -894,6 +894,10 @@ model BrowserSession {
   // When it was opened or last used: what the sweeper reads, to put it to sleep and, asleep, to
   // delete it.
   lastUsedAt   DateTime          @default(now())
+  // Whether it was opened again, in a new browser, since its agent last read its page: the refs the
+  // agent has are then of a page gone, which may name other elements of the new one, so its clicks,
+  // typing and choices are refused until it reads the page.
+  unread       Boolean           @default(false)
 
   createdAt DateTime @default(now())
 
@@ -903,6 +907,7 @@ model BrowserSession {
 
   @@index([orgId])
   @@index([connectionId])
+  @@index([agentId])
   @@index([state, lastUsedAt])
 }
 

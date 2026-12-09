@@ -25,6 +25,7 @@ import type {AuthenticatedRequest} from '../server/middleware/require-auth';
 import {parseActionChanges, requireIntegration} from '../utils/connection-actions';
 import {manages} from '../utils/manages';
 import {requireViewer, type OrgViewer} from '../utils/user-org';
+import {closeAgentsBrowsers} from '../native/browser/sessions';
 import {respond, respondAll} from './agent-response';
 import {createAgentLogin, parseAgentName} from './create-agent-login';
 import {generatePassword} from './credentials';
@@ -150,6 +151,8 @@ export function handleDeleteAgentRoute(request: AuthenticatedRequest): Promise<R
 		const viewer = $(await requireViewer(request));
 		const agent = $(await requireManagedAgent(viewer, agentIdOf(request)));
 		$(requireNotBuiltIn(agent));
+		// Its tabs' browsers closed first: deleting it deletes their rows, which would leave them running.
+		$(await closeAgentsBrowsers(agent.id));
 		const deleted = $(await deleteAgent(viewer.orgId, agent.id));
 		if (!deleted) {
 			return $(Err(ApiErr.notFound('agent', agent.id)));
