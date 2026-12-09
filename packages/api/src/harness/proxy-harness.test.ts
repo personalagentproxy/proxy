@@ -207,7 +207,7 @@ describe('proxyHarness', () => {
 		expect(events).toEqual([
 			{
 				kind: 'text',
-				text: 'The plan, so far:\n\nI kept running out of room: GLM 5.3 stops at 32,000 tokens an answer, and I was cut off 3 times before I could finish. Say something to try again, or switch this thread to another model.',
+				text: 'The plan, so far:\n\nI kept running out of room: GLM 5.3 stops at 32,000 tokens an answer, and I was cut off 3 times before I could finish. Say something to try again, or switch to another model.',
 			},
 			{kind: 'done', session: null, system: 'You are signed in.', inputTokens: 5900, outputTokens: 96_000},
 		]);

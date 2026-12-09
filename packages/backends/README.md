@@ -9,7 +9,7 @@ picks one by its environment (`packages/api/src/backends`); hosted Personal Agen
 own as a service outside this repository, as anyone may who answers the protocol.
 
 The second capability is the harness (`src/harness`): the loop that runs one turn of the built-in
-Chat agent's model on one thread's log, so that the loop can be swapped. The contract
+Chat agent's model on one chat's log, so that the loop can be swapped. The contract
 (`backend.ts`) gives a harness the log, the system prompt and the tools as the api built them, and
 takes back what the model did as a stream of events; the api keeps everything around a turn. The
 tests every harness passes are in `conformance.ts`, driven by a scripted model, and `fake.ts` is

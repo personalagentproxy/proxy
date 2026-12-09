@@ -38,7 +38,7 @@ type Destination = {to: string; label: string; icon: LucideIcon};
 
 const CHAT = '/chat';
 
-// How many conversations have something unread, on Chat, at the row's end, or before its
+// How many chats ended with an answer unread, on Chat, at the row's end, or before its
 // chevron while that shows (`DrillChevron`).
 function UnreadBadge({count}: {count: number}) {
 	return (

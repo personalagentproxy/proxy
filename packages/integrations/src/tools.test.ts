@@ -2,8 +2,13 @@ import {describe, expect, test} from 'bun:test';
 
 import {effectiveActions} from './access';
 import {findIntegration, INTEGRATIONS} from './catalog';
-import {allowedTools, findTool, integrationTools, toolName} from './tools';
+import {findTool, integrationTools, missingAction, toolName, type Tool} from './tools';
 import type {Integration} from './types';
+
+// The tools an agent with `actions` can run.
+function allowedTools(integration: Integration, actions: string[]): Tool[] {
+	return integrationTools(integration).filter((tool) => missingAction(tool, actions) === undefined);
+}
 
 function integration(id: string): Integration {
 	const found = findIntegration(id);
@@ -36,11 +41,11 @@ describe('integrationTools', () => {
 			'replies_send',
 			'replies_draft',
 		]);
-		expect(integrationTools(integration('granola')).map((tool) => tool.name)).toEqual([
-			'notes_list',
-			'notes_get',
-			'transcripts_list',
-			'transcripts_get',
+		expect(integrationTools(integration('plaid')).map((tool) => tool.name)).toEqual([
+			'accounts_list',
+			'accounts_get',
+			'transactions_list',
+			'transactions_get',
 		]);
 	});
 
@@ -67,7 +72,7 @@ describe('integrationTools', () => {
 			additionalProperties: false,
 		});
 		expect(
-			Object.keys(findTool(integration('granola'), 'notes_list')?.inputSchema.properties ?? {}),
+			Object.keys(findTool(integration('plaid'), 'accounts_list')?.inputSchema.properties ?? {}),
 		).toEqual(['page']);
 	});
 
@@ -167,7 +172,7 @@ test('a reply is sent with the actions sending and reading email, or saved as a 
 	expect(findTool(integration('google'), 'replies_draft')).toMatchObject({action: 'writeEmails'});
 });
 
-describe('allowedTools', () => {
+describe('missingAction', () => {
 	test('only the tools whose action the agent has', () => {
 		expect(allowedTools(email, ['send']).map((tool) => tool.name)).toEqual([
 			'emails_send',
@@ -215,31 +220,6 @@ describe('nested collections', () => {
 	test('a collection that is not nested takes no parent', () => {
 		expect(findTool(email, 'emails_list')?.inputSchema.properties?.parent).toBeUndefined();
 		expect(findTool(email, 'emails_create')?.inputSchema.properties?.parent).toBeUndefined();
-	});
-});
-
-describe('linear', () => {
-	const linear = integration('linear');
-
-	test('lists, opens, creates and edits issues, but never deletes them', () => {
-		expect(integrationTools(linear).map((tool) => tool.name)).toEqual([
-			'issues_list',
-			'issues_get',
-			'issues_create',
-			'issues_update',
-		]);
-	});
-
-	test('a list is searched and narrowed by the type of status', () => {
-		const list = findTool(linear, 'issues_list');
-
-		expect(Object.keys(list?.inputSchema.properties ?? {})).toEqual([
-			'search',
-			'statusType',
-			'page',
-		]);
-		expect(list?.inputSchema.properties?.statusType?.enum).toContain('Started');
-		expect(findTool(linear, 'issues_create')?.inputSchema.properties?.statusType).toBeUndefined();
 	});
 });
 
@@ -393,6 +373,7 @@ describe('google', () => {
 			'tasks_complete',
 			'tasks_reopen',
 			'files_copy',
+			'files_move',
 			'files_blob',
 			'files_upload',
 			'files_versions',
@@ -522,6 +503,19 @@ describe('google', () => {
 		});
 		expect(copy?.inputSchema.required).toEqual(['id']);
 		expect(Object.keys(copy?.inputSchema.properties ?? {})).toEqual(['id', 'parent', 'name']);
+	});
+
+	test('moving a file is a tool of its own, needing Edit files, naming the file and the folder it goes into', () => {
+		const move = findTool(google, 'files_move');
+
+		expect(move).toMatchObject({
+			kind: 'native',
+			action: 'editFiles',
+			risk: 'medium',
+			readOnly: false,
+		});
+		expect(move?.inputSchema.required).toEqual(['id', 'parent']);
+		expect(Object.keys(move?.inputSchema.properties ?? {})).toEqual(['id', 'parent', 'name']);
 	});
 
 	test('putting a blob in Drive takes the same params as Files’, and convert, needing Create files; making one of a file needs Read files', () => {

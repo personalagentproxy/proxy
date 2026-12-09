@@ -10,6 +10,7 @@ import {GOOGLE_INTEGRATION} from '../connections/google/integration';
 import {toFileAuthor} from '../native/files/route';
 import type {AuthenticatedRequest} from '../server/middleware/require-auth';
 import {requireViewer} from '../utils/user-org';
+import {isMoved} from './google-history';
 import {isRestorable, readDriveHistory, restoreDriveVersion, undoDriveChange, type DriveFileHistory} from './google-versions';
 import {loadConnection, type LoadedConnection} from './target';
 
@@ -66,6 +67,7 @@ function toChange(change: FileChangeEntry): DriveChange {
 		kind: change.kind,
 		name: change.name,
 		beforeName: change.beforeName,
+		moved: isMoved(change),
 		by: toFileAuthor(change),
 		cells: change.undo === null ? null : {tab: change.undo.tab, range: change.undo.range},
 	};

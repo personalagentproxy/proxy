@@ -1,21 +1,16 @@
 import {
 	type ChatAttachment,
 	chatAnswersSchema,
-	chatThreadsSchema,
+	type chatModelSchema,
+	chatViewSchema,
 	type markReadBodySchema,
-	type threadDoneBodySchema,
-	type threadTitleBodySchema,
-	openedThreadSchema,
 	personaAnswerSchema,
 	personaListSchema,
 	type Persona,
 	type postMessageBodySchema,
-	postedReplySchema,
+	postedMessageSchema,
 	type removeAttachmentBodySchema,
 	type saveDraftBodySchema,
-	type saveThreadDraftBodySchema,
-	type threadModelSchema,
-	threadViewSchema,
 	uploadedAttachmentSchema,
 } from '@proxy/contracts/harness';
 import type {z} from 'zod';
@@ -23,9 +18,9 @@ import {apiRequest, apiSend, apiUpload, orgApi} from '@/client/request';
 import {rememberPersonaList} from '@/lib/persona-list';
 
 // The Chat page's api: the personas the person sees, their own and General, which every member
-// does, each named and given a head, and the person's own chat with each: its threads, each
-// opened by what they said in the chat and read on its own, what they reply in one, what they
-// typed in the chat and haven't sent, and how far they have read it.
+// does, each named and given a head, and the person's own chat with each, one conversation: what
+// was said in it, what they say next, what they typed and haven't sent, and how far they have read
+// it.
 
 // How long a list asked for ahead of Chat's opening is fresh enough not to ask again.
 const PREFETCH_GAP_MS = 10 * 1000;
@@ -71,16 +66,9 @@ export function deletePersona(org: string, personaId: string) {
 	return apiSend('DELETE', `${orgApi(org)}/chat/personas/${personaId}`);
 }
 
-export function listThreads(org: string, personaId: string) {
-	return apiRequest('GET', `${orgApi(org)}/chat/personas/${personaId}/threads`, chatThreadsSchema);
-}
-
-export function getChatThread(org: string, personaId: string, threadId: string) {
-	return apiRequest(
-		'GET',
-		`${orgApi(org)}/chat/personas/${personaId}/threads/${threadId}`,
-		threadViewSchema,
-	);
+/** The person's chat with the persona, begun where there was none. */
+export function getChat(org: string, personaId: string) {
+	return apiRequest('GET', `${orgApi(org)}/chat/personas/${personaId}`, chatViewSchema);
 }
 
 // What the person says, with the files they attach to it, each where it sits among the words, as
@@ -88,6 +76,7 @@ export function getChatThread(org: string, personaId: string, threadId: string) 
 function messageBody(
 	text: string,
 	attachments: ChatAttachment[],
+	fromInput: boolean,
 ): z.input<typeof postMessageBodySchema> {
 	return {
 		text,
@@ -96,53 +85,26 @@ function messageBody(
 			fileId,
 			version,
 		})),
+		fromInput,
 	};
 }
 
-/** Opens a thread in the person's chat with the persona with what they say: the chat's draft goes with it. */
-export function openThread(
+/**
+ * What the person says in their chat with the persona, which wakes it. Sent `fromInput`, from the
+ * chat's own input, the draft and the files in it go with it; sent from elsewhere, as from the
+ * command bar, what they typed in the chat stays there.
+ */
+export function postMessage(
 	org: string,
 	personaId: string,
 	text: string,
-	attachments: ChatAttachment[] = [],
+	{attachments = [], fromInput = false}: {attachments?: ChatAttachment[]; fromInput?: boolean} = {},
 ) {
 	return apiRequest(
 		'POST',
-		`${orgApi(org)}/chat/personas/${personaId}/threads`,
-		openedThreadSchema,
-		messageBody(text, attachments),
-	);
-}
-
-/** What the person replies in one of the chat's threads, which takes it up again. */
-export function replyInThread(
-	org: string,
-	personaId: string,
-	threadId: string,
-	text: string,
-	attachments: ChatAttachment[],
-) {
-	return apiRequest(
-		'POST',
-		`${orgApi(org)}/chat/personas/${personaId}/threads/${threadId}/messages`,
-		postedReplySchema,
-		messageBody(text, attachments),
-	);
-}
-
-/** Uploads a file put in a thread's input to the person's own drive: what to attach to what they reply next, which the page holds until then. */
-export function uploadThreadAttachment(
-	org: string,
-	personaId: string,
-	threadId: string,
-	file: File,
-) {
-	return apiUpload(
-		'POST',
-		`${orgApi(org)}/chat/personas/${personaId}/threads/${threadId}/attachments`,
-		{name: file.name},
-		file,
-		uploadedAttachmentSchema,
+		`${orgApi(org)}/chat/personas/${personaId}/messages`,
+		postedMessageSchema,
+		messageBody(text, attachments, fromInput),
 	);
 }
 
@@ -171,58 +133,13 @@ export function removeAttachment(org: string, personaId: string, attachment: Cha
 	} satisfies z.input<typeof removeAttachmentBodySchema>);
 }
 
-/** Switches what runs one of the person's threads from its next turn on, its persona left as it is. */
-export function setThreadModel(
+/** Switches what runs the persona, in every member's chat with it, from its next turn on. */
+export function setPersonaModel(
 	org: string,
 	personaId: string,
-	threadId: string,
-	model: z.input<typeof threadModelSchema>,
+	model: z.input<typeof chatModelSchema>,
 ) {
-	return apiSend(
-		'PUT',
-		`${orgApi(org)}/chat/personas/${personaId}/threads/${threadId}/model`,
-		model,
-	);
-}
-
-/** Says a thread waiting for the person is done: it no longer waits for them; with `cancelAlerts`, the alerts that come to it are cancelled too. */
-export function markThreadDone(
-	org: string,
-	personaId: string,
-	threadId: string,
-	cancelAlerts = false,
-) {
-	return apiSend('POST', `${orgApi(org)}/chat/personas/${personaId}/threads/${threadId}/done`, {
-		cancelAlerts,
-	} satisfies z.input<typeof threadDoneBodySchema>);
-}
-
-/** Renames one of the person's threads; the small model names it no more. */
-export function renameThread(org: string, personaId: string, threadId: string, title: string) {
-	return apiSend('PUT', `${orgApi(org)}/chat/personas/${personaId}/threads/${threadId}/title`, {
-		title,
-	} satisfies z.input<typeof threadTitleBodySchema>);
-}
-
-/** Archives a thread: the chat's list no longer has it, until something more comes into it; the alerts that come to it are cancelled with it. */
-export function archiveThread(org: string, personaId: string, threadId: string) {
-	return apiSend('POST', `${orgApi(org)}/chat/personas/${personaId}/threads/${threadId}/archive`);
-}
-
-/** Saves what is typed in a thread and not sent; an empty one forgets it. */
-export function saveThreadDraft(
-	org: string,
-	personaId: string,
-	threadId: string,
-	text: string,
-	options: {keepalive?: boolean} = {},
-) {
-	return apiSend(
-		'PUT',
-		`${orgApi(org)}/chat/personas/${personaId}/threads/${threadId}/draft`,
-		{text} satisfies z.input<typeof saveThreadDraftBodySchema>,
-		options,
-	);
+	return apiSend('PUT', `${orgApi(org)}/chat/personas/${personaId}/model`, model);
 }
 
 export function markRead(org: string, personaId: string, entryId: string) {

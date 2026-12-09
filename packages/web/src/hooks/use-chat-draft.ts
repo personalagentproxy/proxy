@@ -1,8 +1,8 @@
 import type {ChatAttachment} from '@proxy/contracts/harness';
 import {useCallback, useEffect, useRef, useState} from 'react';
-import {saveDraft, saveThreadDraft} from '@/client/harness-client';
+import {saveDraft} from '@/client/harness-client';
 
-// What the person types to a persona, in its chat or in one of its threads, kept on the server as
+// What the person types to a persona in its chat, with the files in its box, kept on the server as
 // they type, so it is there when they come back, on any device: a moment after they stop, and at once as the page goes out of view,
 // closes, or opens another conversation. One save at a time, in the order typed. A send forgets
 // the draft on the server itself, so what was typed for it is not saved, and a save still on its
@@ -15,9 +15,6 @@ const SAVE_AFTER_MS = 700;
 const KEEPALIVE_MAX_BYTES = 60_000;
 
 export type ChatDraft = {
-	// Whether the files in the box are kept with it on the server, as the chat's are; a thread's
-	// are the page's alone.
-	keepsFiles: boolean;
 	// What the server keeps, as far as the page knows: what is typed is saved when it is this.
 	saved: string;
 	// The person typed `text`, with `files` sitting among the words where its marks are.
@@ -40,24 +37,10 @@ export function useChatDraft(org: string, personaId: string, initial: string): C
 		(text, options) => saveDraft(org, personaId, text, options),
 		[org, personaId],
 	);
-	return useDraft(store, initial, true);
+	return useDraft(store, initial);
 }
 
-/** What is typed in one of the persona's threads, without its files, which the page holds. */
-export function useThreadDraft(
-	org: string,
-	personaId: string,
-	threadId: string,
-	initial: string,
-): ChatDraft {
-	const store = useCallback<Store>(
-		(text, {keepalive}) => saveThreadDraft(org, personaId, threadId, text, {keepalive}),
-		[org, personaId, threadId],
-	);
-	return useDraft(store, initial, false);
-}
-
-function useDraft(store: Store, initial: string, keepsFiles: boolean): ChatDraft {
+function useDraft(store: Store, initial: string): ChatDraft {
 	const [saved, setSaved] = useState(initial);
 	// Typed, and not yet saved, with the files among the words.
 	const pending = useRef<{text: string; files?: ChatAttachment[]} | null>(null);
@@ -145,5 +128,5 @@ function useDraft(store: Store, initial: string, keepsFiles: boolean): ChatDraft
 		};
 	}, [flush]);
 
-	return {keepsFiles, saved, typed, settle, sent};
+	return {saved, typed, settle, sent};
 }

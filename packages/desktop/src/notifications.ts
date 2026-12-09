@@ -6,13 +6,13 @@ import {APP_ORIGIN} from './env';
 import {fromApp} from './ipc';
 
 // Notifications, as the page asks for them: what an agent said while the person was elsewhere,
-// shown by the system, and the count of conversations with something unread on the app's badge.
-// A notification clicked opens its conversation, the page it names, in the window.
+// shown by the system, and the count of chats with something unread on the app's badge. A
+// notification clicked opens its chat, the page it names, in the window.
 
 // A page of the app, by its path: what it names, read as the page reads it, on the app's own
 // origin, and passed on as read, so nothing the URL parser forgives, such as a backslash for a
 // slash (`/\\host`) or a tab between two slashes, can name another host. The tag, one per
-// thread the notice ends a turn of, is optional while pages from before it still ask.
+// chat the notice ends a turn of, is optional while pages from before it still ask.
 const appPathSchema = z
 	.string()
 	.startsWith('/')
@@ -36,7 +36,7 @@ const noticeSchema = z.object({
 // and its click with it. One per tag: a newer notice of the same tag closes the one showing, and
 // is let go of then, as macOS may never say it closed. The system doesn't always say one was
 // dismissed either, so only the latest are held: an older one may stay in the Notification
-// Center, but its click opens no conversation.
+// Center, but its click opens no chat.
 const MAX_SHOWING = 20;
 const showing = new Set<Notification>();
 const tagged = new Map<string, Notification>();

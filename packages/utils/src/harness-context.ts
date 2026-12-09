@@ -44,14 +44,14 @@ export type ContextEntry = {
 };
 
 /**
- * A thread's log as the model reads it, here rather than in the api so that the admin (the
- * internal repo) can rebuild what the model was sent from a log it reads. An event, an alert set in
- * the thread that came, is read as a message, led in as not the person's. A log that has grown long
+ * A chat's log, or a sub-agent's, as the model reads it, here rather than in the api so that the
+ * admin (the internal repo) can rebuild what the model was sent from a log it reads. An event, an
+ * alert set in the chat that came or what a sub-agent said, is read as a message, led in as not the person's. A log that has grown long
  * is summarized: a summary entry stands for every entry up to the one it covers, and the model
  * reads the summary, then what came since. Of that, the person's last turns are kept as said,
  * except what tools answered and what events brought in the turns before the current one, which
  * is cleared: it is the bulk, and the model can ask again. A log with one turn of the person, the
- * message that opened the thread and the work on it, keeps its last steps instead. The log to be
+ * message that set it going and the work on it, as a sub-agent's brief, keeps its last steps instead. The log to be
  * summarized is given to the model as plain text, the calls and their answers written out.
  */
 
@@ -70,13 +70,13 @@ const SUMMARY_LEAD = 'A summary of what came before; not from the person.';
 const CLEARED = '(This was cleared from the conversation to save room. Ask again if you need it.)';
 
 /**
- * How an event, an alert set in the thread that came, is led in for the model. Exported for a
+ * How an event, an alert set in the chat that came, is led in for the model. Exported for a
  * harness that renders the log as text itself, so the model reads an event the same way on every
  * harness.
  */
 export const EVENT_LEAD = 'An alert you set; not from the person.';
 
-/** How what a sub-agent said to the thread's agent, an event answering the call that started it, is led in for the model. */
+/** How what a sub-agent said to the chat's agent, an event answering the call that started it, is led in for the model. */
 export const SUB_AGENT_LEAD = 'A message from a sub-agent you started; not from the person.';
 
 /** The lead of an event, as the model reads it: a sub-agent's message, which carries the call that started the sub-agent, or an alert that came. */

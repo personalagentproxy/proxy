@@ -151,9 +151,10 @@ export type NativeTool = {
 /**
  * One of the tools of the MCP server an integration is built on, passed on to agents as the server
  * lists it (`PassedTools`): the integration's action it needs, whose risk it has, and one it needs
- * beside it.
+ * beside it. A tool that makes a record without an `id` param and changes the one it names with
+ * one, as Linear's `save_issue`, needs `updating` instead of `action` for a change.
  */
-export type PassedTool = {action: string; requires?: string};
+export type PassedTool = {action: string; requires?: string; updating?: string};
 
 /**
  * The tools of the MCP server an integration is built on that agents get as the server lists them,

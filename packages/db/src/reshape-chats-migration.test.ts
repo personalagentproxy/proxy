@@ -7,7 +7,7 @@ import {afterAll, beforeAll, describe, expect, test} from 'bun:test';
 // database of its own, in this process, which PGlite, the embedded Postgres the local database
 // runs on too, keeps in memory, made with every migration before it, so the test holds whatever the
 // schema becomes after. Nothing here needs the local database. The rows are read as db/harness.ts
-// reads a chat's threads (listChatThreads), in SQL, since its client knows only the schema of now.
+// read a chat's threads then (listChatThreads), in SQL, since its client knows only the schema of now.
 const MIGRATION = 'v063_reshape_chats_into_threads';
 
 const migrations = new URL('../prisma/migrations/', import.meta.url);

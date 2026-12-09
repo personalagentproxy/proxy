@@ -16,7 +16,7 @@ import {useLoaded} from '@/hooks/use-loaded';
 import {useOrgSlug} from '@/hooks/use-org';
 import {useReload} from '@/hooks/use-reload';
 import {formatAgo, formatDateTime} from '@/lib/format';
-import {threadOf, threadTo} from '@/lib/alerts';
+import {chatOf, chatTo} from '@/lib/alerts';
 import {findIntegration, type Integration} from '@/lib/integrations';
 import {describeFetchError} from '@/lib/loader-utils';
 import type {alertsLoader} from '@/loaders';
@@ -51,65 +51,44 @@ function matched(alert: Alert): string {
 	return alert.lastMatchedAt === null ? 'Never' : formatAgo(alert.lastMatchedAt);
 }
 
-// A link back to the thread or the chat the page is narrowed to.
+// A link back to the chat the page is narrowed to.
 const BACK_LINK = 'text-foreground underline-offset-4 hover:underline';
 
-// The alerts the address narrows the page to: those that come to one thread (`?thread=`), as a
-// thread's line of its alerts links here, or those of one agent's chat that open threads of their
-// own (`?chat=`, the agent's id), as the chat's line links here; null for every one. It says which,
-// by the thread's title or the agent's name, a link back there.
+// The alerts the address narrows the page to: those that come to the chat with one agent
+// (`?agent=`), as a chat's line of its alerts links here; null for every one. It says which, by
+// the agent's name, a link back to the chat.
 function filterOf(
 	org: string,
 	params: URLSearchParams,
 	all: Alert[],
 ): {keeps: (alert: Alert) => boolean; label: ReactNode; none: string} | null {
-	const threadId = params.get('thread');
-	if (threadId !== null) {
-		const comes = all.find((alert) => alert.thread?.id === threadId);
-		return {
-			keeps: (alert) => alert.thread?.id === threadId,
-			label:
-				comes === undefined || comes.thread === null ? (
-					'Alerts of one thread'
-				) : (
-					<>
-						Alerts of the thread{' '}
-						<Link to={threadTo(org, comes)} className={BACK_LINK}>
-							“{comes.thread.title || 'Thread'}”
-						</Link>
-					</>
-				),
-			none: 'No alerts come to this thread.',
-		};
-	}
-	const personaId = params.get('chat');
+	const personaId = params.get('agent');
 	if (personaId === null) {
 		return null;
 	}
-	const persona = all.find((alert) => alert.persona.id === personaId)?.persona ?? null;
+	const comes = all.find((alert) => alert.persona.id === personaId);
 	return {
-		keeps: (alert) => alert.opens === 'new_thread' && alert.persona.id === personaId,
+		keeps: (alert) => alert.persona.id === personaId,
 		label:
-			persona === null ? (
+			comes === undefined ? (
 				'Alerts of one chat'
 			) : (
 				<>
-					Alerts that open threads in the chat with{' '}
-					<Link to={`/${org}/chat/${persona.id}`} className={BACK_LINK}>
-						{persona.name}
+					Alerts of your chat with{' '}
+					<Link to={chatTo(org, comes)} className={BACK_LINK}>
+						{comes.persona.name}
 					</Link>
 				</>
 			),
-		none: 'No alerts open threads in this chat.',
+		none: 'No alerts come to this chat.',
 	};
 }
 
-// The person's alerts in the organization, newest first: each what an agent set in one of the
-// threads of the person's conversation with it, and where it comes, into that thread or as a new
-// one, when it is due or something matches. Those of one thread or one chat alone where the
-// address says (`filterOf`), with a way back to them all. A row
-// opens the alert in full, and its menu the thread it comes to; the person deletes them here, and
-// asks the agent for new ones.
+// The person's alerts in the organization, newest first: each what an agent set in the person's
+// chat with it, coming back to that chat when it is due or something matches. Those of one chat
+// alone where the address says (`filterOf`), with a way back to them all. A row opens the alert in
+// full, and its menu the chat it comes to; the person deletes them here, and asks the agent for
+// new ones.
 export function AlertsPage() {
 	return (
 		<AppShell title={<PageTitle>Alerts</PageTitle>}>
@@ -129,8 +108,7 @@ function Alerts() {
 	const showAll = () =>
 		setParams((before) => {
 			const after = new URLSearchParams(before);
-			after.delete('thread');
-			after.delete('chat');
+			after.delete('agent');
 			return after;
 		});
 	const [shown, setShown] = useState<Alert | null>(null);
@@ -210,7 +188,7 @@ function Alerts() {
 							/>
 						}
 						title={alert.title}
-						subtitle={<span className="block truncate">{threadOf(alert)}</span>}
+						subtitle={<span className="block truncate">{chatOf(alert)}</span>}
 						cells={
 							<>
 								<span className={CELLS.where}>
@@ -226,18 +204,10 @@ function Alerts() {
 							</>
 						}
 						menu={
-							alert.thread === null ? undefined : (
-								<ContextMenuItem
-									onClick={() => {
-										if (alert.thread !== null) {
-											void navigate(threadTo(org, alert));
-										}
-									}}
-								>
-									<MessageSquareIcon />
-									Open thread
-								</ContextMenuItem>
-							)
+							<ContextMenuItem onClick={() => void navigate(chatTo(org, alert))}>
+								<MessageSquareIcon />
+								Open chat
+							</ContextMenuItem>
 						}
 						after={
 							<IconButton label={`Delete ${alert.title}`} onClick={() => setDeleting(alert)}>

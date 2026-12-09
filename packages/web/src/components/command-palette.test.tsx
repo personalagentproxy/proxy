@@ -65,12 +65,14 @@ const claude: AgentLogin = {
 const personas = [persona('finance', 'Finance', false), persona('general', 'General', true)];
 
 // What the bar sends the api, as far as the tests look at it: what is typed, sent with the files
-// attached, which from the bar are none, or kept as a draft, and the name of an agent made.
+// attached, which from the bar are none, and not from the chat's own input, or kept as a draft,
+// and the name of an agent made.
 type Body = {
 	text?: string;
 	widget?: string;
 	name?: string;
 	attachments?: Array<{connectionId: string; fileId: string; version: string}>;
+	fromInput?: boolean;
 };
 
 // What the api is asked, each request with its body, and what it answers: the widget picked for
@@ -104,24 +106,16 @@ async function answer(path: string, method: string): Promise<Response> {
 	if (path.endsWith('/chat/personas') && method === 'POST') {
 		return Response.json({persona: persona('made', 'Stretch reminders', false)});
 	}
-	if (path.endsWith('/threads')) {
+	if (path.endsWith('/messages')) {
 		await messageSent;
 		return Response.json({
-			thread: {
-				id: 't1',
-				title: 'Plan my trip',
-				state: {kind: 'working'},
-				standing: 'in_progress',
-				standingPending: false,
-				opener: {kind: 'person', text: '', attachments: []},
-				summary: null,
-				latest: null,
-				latestEntryId: null,
-				messageCount: 1,
-				lastMessageAt: '2026-10-20T10:00:00Z',
-				createdAt: '2026-10-20T10:00:00Z',
-				alerts: 0,
-				openedByAlert: false,
+			message: {
+				id: 'e1',
+				kind: 'person',
+				text: 'Plan my trip',
+				isError: false,
+				at: '2026-10-20T10:00:00Z',
+				attachments: [],
 			},
 		});
 	}
@@ -151,7 +145,7 @@ beforeEach(() => {
 		if (holdsConnections && input.endsWith('/connections')) {
 			return new Promise<Response>(() => undefined);
 		}
-		if (refusesMessages && input.endsWith('/threads')) {
+		if (refusesMessages && input.endsWith('/messages')) {
 			return Response.json({error: 'unavailable', message: 'Try again later.'}, {status: 503});
 		}
 		return answer(input, method);
@@ -352,7 +346,7 @@ describe('the command bar over any page', () => {
 		await arrivedAt('/acme/members');
 	});
 
-	test('what no quick action does is a message to General, sent on Enter, which leads to the conversation', async () => {
+	test('what no quick action does is a message to General, sent on Enter, which leads to its chat', async () => {
 		renderApp();
 		const input = await openBar();
 
@@ -367,8 +361,8 @@ describe('the command bar over any page', () => {
 		fireEvent.keyDown(input, {key: 'Enter'});
 
 		await arrivedAt('/acme/chat/general');
-		expect(posts('/chat/personas/general/threads').map((one) => one.body)).toEqual([
-			{text: 'plan my trip to Lisbon in March', attachments: []},
+		expect(posts('/chat/personas/general/messages').map((one) => one.body)).toEqual([
+			{text: 'plan my trip to Lisbon in March', attachments: [], fromInput: false},
 		]);
 		expect(barIsOpen()).toBe(false);
 	});
@@ -383,7 +377,7 @@ describe('the command bar over any page', () => {
 		fireEvent.click(within(card).getByRole('button', {name: 'Send'}));
 
 		await arrivedAt('/acme/chat/finance');
-		expect(posts('/chat/personas/finance/threads')).toHaveLength(1);
+		expect(posts('/chat/personas/finance/messages')).toHaveLength(1);
 	});
 
 	test('an agent picked for one message is not kept for a text said to another by name', async () => {
@@ -411,8 +405,8 @@ describe('the command bar over any page', () => {
 		fireEvent.keyDown(input, {key: 'Enter'});
 
 		await arrivedAt('/acme/chat/general');
-		expect(posts('/threads').map((one) => one.path)).toEqual([
-			'/api/orgs/acme/chat/personas/general/threads',
+		expect(posts('/messages').map((one) => one.path)).toEqual([
+			'/api/orgs/acme/chat/personas/general/messages',
 		]);
 	});
 
@@ -438,7 +432,7 @@ describe('the command bar over any page', () => {
 		expect(posts('/chat/personas').map((one) => one.body)).toMatchObject([
 			{name: 'Stretch reminders'},
 		]);
-		expect(posts('/chat/personas/general/threads')).toEqual([]);
+		expect(posts('/chat/personas/general/messages')).toEqual([]);
 	});
 
 	test('Enter pressed before the answer has come sends once it says no quick action does it, whole or not', async () => {
@@ -452,12 +446,12 @@ describe('the command bar over any page', () => {
 		fireEvent.change(input, {target: {value: 'hello there'}});
 		fireEvent.keyDown(input, {key: 'Enter'});
 		expect(await screen.findByRole('status', {name: 'Working it out'}, SOON)).toBeTruthy();
-		expect(posts('/threads')).toEqual([]);
+		expect(posts('/messages')).toEqual([]);
 		resolve({widget: 'incomplete'});
 
 		await arrivedAt('/acme/chat/general');
-		expect(posts('/chat/personas/general/threads').map((one) => one.body)).toEqual([
-			{text: 'hello there', attachments: []},
+		expect(posts('/chat/personas/general/messages').map((one) => one.body)).toEqual([
+			{text: 'hello there', attachments: [], fromInput: false},
 		]);
 	});
 
@@ -491,7 +485,7 @@ describe('the command bar over any page', () => {
 		fireEvent.change(input, {target: {value: 'plan my trip to Lisbon in March'}});
 		await cardNamed('Send to an agent');
 		fireEvent.keyDown(input, {key: 'Enter'});
-		await waitFor(() => expect(posts('/threads')).toHaveLength(1));
+		await waitFor(() => expect(posts('/messages')).toHaveLength(1));
 		fireEvent.keyDown(input, {key: 'Escape'});
 		await waitFor(() => expect(barIsOpen()).toBe(false));
 		settle();
@@ -513,8 +507,8 @@ describe('the command bar over any page', () => {
 		fireEvent.keyDown(input, {key: 'Enter'});
 
 		await arrivedAt('/acme/chat/finance');
-		expect(posts('/chat/personas/finance/threads').map((one) => one.body)).toEqual([
-			{text: 'what is on my calendar tomorrow', attachments: []},
+		expect(posts('/chat/personas/finance/messages').map((one) => one.body)).toEqual([
+			{text: 'what is on my calendar tomorrow', attachments: [], fromInput: false},
 		]);
 		expect(posts('/intent')).toEqual([]);
 	});
@@ -542,8 +536,8 @@ describe('the command bar over any page', () => {
 
 		await arrivedAt('/acme/chat/made');
 		expect(posts('/chat/personas').map((one) => one.body)).toMatchObject([{name: 'Stretch'}]);
-		expect(posts('/chat/personas/made/threads').map((one) => one.body)).toEqual([
-			{text: 'Remind me to stretch every hour.', attachments: []},
+		expect(posts('/chat/personas/made/messages').map((one) => one.body)).toEqual([
+			{text: 'Remind me to stretch every hour.', attachments: [], fromInput: false},
 		]);
 	});
 
@@ -562,7 +556,7 @@ describe('the command bar over any page', () => {
 		await arrivedAt('/acme/chat/made');
 		expect(posts('/chat/personas').map((one) => one.body)).toMatchObject([{name: 'Finance watch'}]);
 		// With nothing to tell it yet, it is made and opened, and told nothing.
-		expect(posts('/threads')).toEqual([]);
+		expect(posts('/messages')).toEqual([]);
 	});
 
 	test('a message the api refuses stays in the bar, with why, to send again', async () => {
@@ -579,10 +573,10 @@ describe('the command bar over any page', () => {
 		refusesMessages = false;
 		fireEvent.keyDown(input, {key: 'Enter'});
 		await arrivedAt('/acme/chat/general');
-		expect(posts('/chat/personas/general/threads')).toHaveLength(2);
+		expect(posts('/chat/personas/general/messages')).toHaveLength(2);
 	});
 
-	test('a new agent whose first message the api refuses is made all the same, the message kept in its conversation as typed', async () => {
+	test('a new agent whose first message the api refuses is made all the same, the message kept in its chat as typed', async () => {
 		refusesMessages = true;
 		picked = {widget: 'new_agent'};
 		fields = [
@@ -651,8 +645,8 @@ describe('the command bar over any page', () => {
 		fireEvent.keyDown(input, {key: 'Enter'});
 
 		await arrivedAt('/acme/chat/general');
-		expect(posts('/threads').map((one) => one.path)).toEqual([
-			'/api/orgs/acme/chat/personas/general/threads',
+		expect(posts('/messages').map((one) => one.path)).toEqual([
+			'/api/orgs/acme/chat/personas/general/messages',
 		]);
 	});
 

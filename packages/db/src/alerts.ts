@@ -1,4 +1,4 @@
-import {type AlertSplit, Prisma} from '@prisma/client';
+import {Prisma} from '@prisma/client';
 import type {Result} from 'ts-results-es';
 
 import {type ApiError, wrapDb} from '@proxy/utils';
@@ -9,19 +9,15 @@ import {
 	endJob,
 	type InlineJob,
 	lockChat,
-	lockThread,
-	openThreadIn,
 	type PersonaRow,
 	personaSelect,
-	type ThreadOpening,
+	type TaskWork,
 	type ThreadRow,
 	toPersona,
 	type Wakes,
 	wakeWith,
 	writeInline,
 } from './harness';
-
-export type {AlertSplit} from '@prisma/client';
 
 /**
  * The built-in agent's alerts (AgentAlert) and the polls their watches read (ConnectionPoll). An
@@ -31,25 +27,19 @@ export type {AlertSplit} from '@prisma/client';
  * each moved on as it is taken, so one api instance takes each, and what each comes to is written
  * in one transaction: a timed alert lands as it is deleted, or moved on to its next time where it
  * repeats, and a poll's look lands what matched, for every watch on it, as it moves the cursor on
- * from where the look started. What lands goes into the thread the alert comes to, waking it, or,
- * for one that opens new threads, into a new thread of the chat (`Landing`). A turn that fails, is
- * cut short, or was taken over by another instance writes nothing, and comes again from where it
- * was. An alert is deleted when it fires once and for all, when the agent cancels it, when the
- * person deletes it on the Alerts page, or cancels those of a thread as they mark it done or
- * archive it; a poll goes with its connection.
+ * from where the look started. What lands goes into the chat the alert was set in, the one it
+ * comes to, waking its agent. A turn that fails, is cut short, or was taken over by another
+ * instance writes nothing, and comes again from where it was. An alert is deleted when it fires
+ * once and for all, when the agent cancels it, when the person deletes it on the Alerts page, or
+ * with its chat; a poll goes with its connection.
  */
 
 export type AlertRow = {
 	id: string;
 	orgId: string;
 	userId: string;
-	// The member's chat it was set in a thread of.
+	// The member's chat it was set in, and comes to, where what it comes to lands.
 	chatId: string;
-	// The thread it comes to, where what it comes to lands; null for one that opens a new thread
-	// in the chat each time.
-	threadId: string | null;
-	// The thread it was set in; null once that is gone.
-	setInThreadId: string | null;
 	title: string;
 	brief: string;
 	// A timed alert's time, the first where it repeats; null for a watch.
@@ -64,60 +54,34 @@ export type AlertRow = {
 	collectionId: string | null;
 	connectionIds: string[];
 	terms: string[];
-	// How a watch that opens new threads splits what a look found; null otherwise.
-	split: AlertSplit | null;
 	// When a watch last matched a record; null before the first match, and for a timed alert.
 	lastMatchedAt: Date | null;
 	createdAt: Date;
 };
 
-/** Where an alert comes: into the thread it is set in, or into the chat, as a new thread each time. */
-export type AlertOpens = 'this_thread' | 'new_thread';
-
 /**
- * An alert to set: at a time, repeating by an RRULE in a time zone where it opens new threads, or
- * a watch on a collection of some connections, split as it says where it opens new threads.
+ * An alert to set, which comes to the chat it is set in: at a time, repeating or not by an RRULE
+ * in a time zone, or a watch on a collection of some connections.
  */
 export type NewAlert = {title: string; brief: string} & (
-	| {kind: 'time'; opens: 'this_thread'; at: Date}
-	| {kind: 'time'; opens: 'new_thread'; at: Date; every: {rule: string; timeZone: string} | null}
-	| {
-			kind: 'watch';
-			opens: 'this_thread';
-			collectionId: string;
-			connectionIds: string[];
-			terms: string[];
-	  }
-	| {
-			kind: 'watch';
-			opens: 'new_thread';
-			collectionId: string;
-			connectionIds: string[];
-			terms: string[];
-			split: AlertSplit;
-	  }
+	| {kind: 'time'; at: Date; every: {rule: string; timeZone: string} | null}
+	| {kind: 'watch'; collectionId: string; connectionIds: string[]; terms: string[]}
 );
 
 /** Where a connection's collection was last looked at: `cursor` null before the first look. */
 export type PollRow = {connectionId: string; collectionId: string; cursor: string | null};
 
 /**
- * What an alert comes to, once: the text that lands as an event, and, for one that opens new
- * threads, the thread it opens in the chat, as the api composes it; null for one that comes to its
- * thread.
+ * What a look tells a watch that matched: the text that lands in its chat, as an event, and the
+ * piece of work it is, for a task of the chat's that ended long before to be made anew as.
  */
-export type Landing = {text: string; opening: ThreadOpening | null};
-
-/** What a look tells a watch that matched: what lands, one for each thread it opens, or one for its thread. */
-export type WatchMatch = {alert: AlertRow; landings: Landing[]};
+export type WatchMatch = {alert: AlertRow; text: string; work: TaskWork};
 
 const alertSelect = {
 	id: true,
 	orgId: true,
 	userId: true,
 	chatId: true,
-	threadId: true,
-	setInThreadId: true,
 	title: true,
 	brief: true,
 	at: true,
@@ -127,33 +91,31 @@ const alertSelect = {
 	collectionId: true,
 	connectionIds: true,
 	terms: true,
-	split: true,
 	lastMatchedAt: true,
 	createdAt: true,
 } as const satisfies Prisma.AgentAlertSelect;
 
 // What of an alert to set is kept for when it comes: a timed one's times and how it repeats, or a
-// watch's rule and how it splits.
+// watch's rule.
 function whenData(alert: NewAlert): Partial<Prisma.AgentAlertUncheckedCreateInput> {
 	if (alert.kind === 'time') {
-		const every = alert.opens === 'new_thread' ? alert.every : null;
 		return {
 			at: alert.at,
 			nextAt: alert.at,
-			every: every?.rule ?? null,
-			timeZone: every?.timeZone ?? null,
+			every: alert.every?.rule ?? null,
+			timeZone: alert.every?.timeZone ?? null,
 		};
 	}
 	return {
 		collectionId: alert.collectionId,
 		connectionIds: alert.connectionIds,
 		terms: alert.terms,
-		split: alert.opens === 'new_thread' ? alert.split : null,
 	};
 }
 
-// Sets the alert in the thread, coming to it or to its chat: a timed one due at its time, or a
-// watch with the polls of its connections, made where there are none yet. With the thread locked.
+// Sets the alert in the chat, coming to it: a timed one due at its time, or a watch with the polls
+// of its connections, made where there are none yet: a sub-agent has none of its own, so one
+// set in it would be its chat's. With the chat locked.
 async function createAlert(
 	tx: Prisma.TransactionClient,
 	thread: ThreadRow,
@@ -163,9 +125,7 @@ async function createAlert(
 		data: {
 			orgId: thread.orgId,
 			userId: thread.userId,
-			chatId: thread.parentThreadId ?? thread.id,
-			threadId: alert.opens === 'this_thread' ? thread.id : null,
-			setInThreadId: thread.id,
+			chatId: thread.subAgentOfId ?? thread.id,
 			title: alert.title,
 			brief: alert.brief,
 			...whenData(alert),
@@ -185,7 +145,7 @@ async function createAlert(
 }
 
 /**
- * Finishes the tool job of a set_alert call: sets the alert in the thread, a timed one due
+ * Finishes the tool job of a set_alert call: sets the alert in the chat, a timed one due
  * at its time and a watch with the polls of its connections, and answers the call as `answer`
  * says of it, in one transaction. Wakes the agent where the log then `wakes` it. `Ok(false)` when
  * the job was no longer the worker's, and nothing is set.
@@ -221,7 +181,7 @@ export async function completeSetAlert(
  * Sets the alert of a set_alert call from the inference job that runs the turn, where the harness
  * runs the call itself: the alert alone, in its own transaction; the call's answer is the turn's
  * to write (appendTurnEntries), and the job goes on. The alert set: `Ok(null)` when the job was no
- * longer the worker's, or its thread is gone, and nothing is set.
+ * longer the worker's, or its chat is gone, and nothing is set.
  */
 export async function setAlertInline(
 	job: InlineJob,
@@ -244,26 +204,21 @@ export async function listWatches(
 	);
 }
 
-/** A thread an alert comes to, or was set in, by its id and title. */
-export type ThreadRef = {id: string; title: string};
-
-/**
- * One of a member's alerts, with the persona it was set with, the thread it comes to, null for one
- * that opens a new thread each time, and the thread it was set in, null once that is gone.
- */
-export type MemberAlertRow = AlertRow & {
-	persona: PersonaRow;
-	thread: ThreadRef | null;
-	setIn: ThreadRef | null;
-};
-
-const threadRefSelect = {select: {id: true, title: true}} as const;
-
-function toThreadRef(thread: {id: string; title: string | null} | null): ThreadRef | null {
-	return thread === null ? null : {id: thread.id, title: thread.title ?? ''};
+/** The alerts set in the chat, which come to it, oldest first: what its agent is told of. */
+export async function listChatAlerts(chatId: string): Promise<Result<AlertRow[], ApiError>> {
+	return wrapDb(() =>
+		db.agentAlert.findMany({
+			where: {chatId},
+			select: alertSelect,
+			orderBy: {createdAt: 'asc'},
+		}),
+	);
 }
 
-/** The member's alerts in the organization, newest first, each with the persona it was set with and its threads. */
+/** One of a member's alerts, with the persona whose chat it comes to. */
+export type MemberAlertRow = AlertRow & {persona: PersonaRow};
+
+/** The member's alerts in the organization, newest first, each with the persona whose chat it comes to. */
 export async function listMemberAlerts(
 	orgId: string,
 	userId: string,
@@ -275,25 +230,18 @@ export async function listMemberAlerts(
 				select: {
 					...alertSelect,
 					chat: {select: {persona: {select: personaSelect}}},
-					thread: threadRefSelect,
-					setIn: threadRefSelect,
 				},
 				orderBy: {createdAt: 'desc'},
 			}),
 		)
 	).map((alerts) =>
-		alerts.map(({chat, thread, setIn, ...alert}) => ({
-			...alert,
-			persona: toPersona(chat.persona),
-			thread: toThreadRef(thread),
-			setIn: toThreadRef(setIn),
-		})),
+		alerts.map(({chat, ...alert}) => ({...alert, persona: toPersona(chat.persona)})),
 	);
 }
 
 /**
- * Deletes one of the member's alerts, whichever of their threads it was set in: as a thread's
- * agent cancels one, as the Alerts page deletes one, and as their Chat connection does.
+ * Deletes one of the member's alerts, whichever of their chats it was set in: as a chat's agent
+ * cancels one, as the Alerts page deletes one, and as their Chat connection does.
  * `Ok(false)` when there is none such.
  */
 export async function deleteAlert(
@@ -303,11 +251,6 @@ export async function deleteAlert(
 	return (await wrapDb(() => db.agentAlert.deleteMany({where: {id: alertId, ...owner}}))).map(
 		({count}) => count > 0,
 	);
-}
-
-/** How many of the chat's alerts open a new thread in it each time, rather than come to one of its threads. */
-export async function countChatAlerts(chatId: string): Promise<Result<number, ApiError>> {
-	return wrapDb(() => db.agentAlert.count({where: {chatId, threadId: null}}));
 }
 
 // Prisma writes a DateTime as the UTC wall clock, in a column without a time zone; now() has one,
@@ -342,43 +285,35 @@ export async function claimDueAlerts(
 	);
 }
 
-// Lands what an alert comes to, with its chat locked: into the thread it comes to, as an event
-// that wakes it (wakeWith), or, for one that opens new threads, as the first entry of a thread it
-// opens in the chat, which wakes that thread's agent. False where the thread or the chat is gone,
-// or the alert opens new threads and nothing says how.
+// Lands what an alert comes to, with its chat locked: into the chat, as an event that wakes its
+// agent (wakeWith), a task of its that ended long before made anew as `work`. False where the chat
+// is gone.
 async function land(
 	tx: Prisma.TransactionClient,
 	alert: AlertRow,
-	landing: Landing,
+	text: string,
+	work: TaskWork,
 	wakes: Wakes,
 ): Promise<boolean> {
-	if (alert.threadId !== null) {
-		const thread = await lockThread(tx, alert.threadId);
-		if (!thread) {
-			return false;
-		}
-		await wakeWith(tx, thread, {kind: 'event', text: landing.text}, wakes);
-		return true;
-	}
 	const chat = await lockChat(tx, alert.chatId);
-	if (!chat || landing.opening === null) {
+	if (!chat) {
 		return false;
 	}
-	const thread = await openThreadIn(tx, chat, landing.opening, true);
-	await appendEntry(tx, thread, {kind: 'event', text: landing.text}, wakes);
+	await wakeWith(tx, chat, {kind: 'event', text}, wakes, {work});
 	return true;
 }
 
 /**
- * Fires a timed alert: what it comes to lands (`Landing`), in its thread or a new one of its chat,
- * and the alert is deleted, or, one that repeats, due again at `next`, in one transaction; deleted
- * where it comes no more, `next` null. Wakes the agent as a reply would: a thread asleep is woken
- * now, and its task taken up again. `Ok(false)` when the alert or where it lands is gone, and
- * nothing is written.
+ * Fires a timed alert: what it comes to, `text`, lands in its chat, and the alert is deleted,
+ * or, one that repeats, due again at `next`, in one transaction; deleted where it comes no more,
+ * `next` null. Wakes the agent as a message would: one asleep is woken now, and its task taken
+ * up again, or made anew as `work`. `Ok(false)` when the alert or its chat is gone, and nothing is
+ * written.
  */
 export async function fireAlert(
 	alert: AlertRow,
-	landing: Landing,
+	text: string,
+	work: TaskWork,
 	next: Date | null,
 	wakes: Wakes,
 ): Promise<Result<boolean, ApiError>> {
@@ -395,7 +330,7 @@ export async function fireAlert(
 			if (count === 0) {
 				return false;
 			}
-			return land(tx, alert, landing, wakes);
+			return land(tx, alert, text, work, wakes);
 		}),
 	);
 }
@@ -437,9 +372,9 @@ export async function claimDuePolls(
 
 /**
  * Notes a look at a poll: where it left off, `cursor`, and what it matched, which lands for each
- * matching watch, in its thread or in new ones of its chat, in one transaction, only from where the
- * look started, the cursor the poll was taken with. A watch deleted since is told nothing. The
- * chats are locked in the order of their ids, so two looks never wait on each other in a circle.
+ * matching watch, in its chat, in one transaction, only from where the look started, the cursor
+ * the poll was taken with. A watch deleted since is told nothing. The chats are locked in the
+ * order of their ids, so two looks never wait on each other in a circle.
  * Wakes each agent where its log then `wakes` it. `Ok(false)` when the poll was looked at from
  * there since, or is gone, and nothing is written.
  */
@@ -452,7 +387,7 @@ export async function recordLook(
 ): Promise<Result<boolean, ApiError>> {
 	return wrapDb(() =>
 		db.$transaction(async (tx) => {
-			// The chats first, then the poll, as a watch set takes its thread's chat, then its polls.
+			// The chats first, then the poll, as a watch set takes its chat, then its polls.
 			const chats = [...new Set(matched.map(({alert}) => alert.chatId))].toSorted();
 			const present = new Set<string>();
 			for (const chatId of chats) {
@@ -471,7 +406,7 @@ export async function recordLook(
 			if (count === 0) {
 				return false;
 			}
-			for (const {alert, landings} of matched) {
+			for (const {alert, text, work} of matched) {
 				if (!present.has(alert.chatId)) {
 					continue;
 				}
@@ -482,9 +417,7 @@ export async function recordLook(
 				if (marked.count === 0) {
 					continue;
 				}
-				for (const landing of landings) {
-					await land(tx, alert, landing, wakes);
-				}
+				await land(tx, alert, text, work, wakes);
 			}
 			return true;
 		}),

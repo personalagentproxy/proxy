@@ -32,7 +32,7 @@ import type {PapAnswer, ScriptHost} from './run-script';
  * - `pap.upload()`: a URL to PUT files to, each made a blob of the agent's (blobs/).
  * - `pap.download(blob)`: a URL to GET one of the agent's blobs from.
  * The task is the run's: the one it was started for, or the one the script started, kept here,
- * so a script can only use its agent's own, as any call can. The built-in agent's threads
+ * so a script can only use its agent's own, as any call can. The built-in agent's chats
  * have a task the loop keeps for them, so theirs start and finish none. Code in a sandbox calling
  * these over HTTP (cli/route.ts) has its task fixed by its token too, and reaches no Sandboxes
  * connection: `connections` leaves them out, and their tools are refused.
@@ -120,6 +120,9 @@ export function agentErrorMessage(error: ApiError, via: ScriptVia, tool?: string
 	}
 	if (error.kind === 'not_found') {
 		return `No ${error.resource}${error.id ? ` ${error.id}` : ''}.`;
+	}
+	if (error.kind === 'forbidden' && error.message) {
+		return error.message;
 	}
 	if (error.kind === 'forbidden') {
 		return `Not allowed: ${tool ?? 'that'}. The person who made this login can allow it.`;
@@ -218,8 +221,7 @@ function answer(signedIn: SignedInAgent, options: HostOptions, state: HostState,
 			}
 			// The task first, as asking the server changes what the connection keeps.
 			$(await requireOpenTask(signedIn, taskId));
-			const {tools, notAllowed} = $(await refreshAgentTools(signedIn, connection));
-			return {tools: tools.map(toolSummary), notAllowed};
+			return $(await refreshAgentTools(signedIn, connection)).map(toolSummary);
 		}
 		const [connection, tool, params] = $(argsOf(options.via, method, ARGS.call, args));
 		if (!options.sandboxes) {

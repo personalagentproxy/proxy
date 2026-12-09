@@ -19,7 +19,7 @@ import type {askForTurn as askForTurnOverRouter, ModelMessage, ModelTool} from '
  * complete, is asked again in the same turn, told so, a couple of times before the person is told.
  */
 
-// How a thread's long log is summarized, by the same model, for itself.
+// How a chat's long log is summarized, by the same model, for itself.
 const SUMMARIZE =
 	'Summarize this conversation between a person and their agent, with the agent’s calls and their answers, so the agent can go on from the summary alone. Keep what the person asked for and wants; what was done and found, with names, ids, dates and numbers; what they were told; and what is still open or planned, such as after a sleep or an alert. Plain prose, from the agent’s side, no title.';
 const SUMMARIZE_NOW = 'Write the summary now.';
@@ -46,7 +46,7 @@ function cutOffNote(model: ChatModel): string {
 
 // What the person is told where the model was cut off at its limit every time it was asked.
 function outOfRoom(model: ChatModel): string {
-	return `I kept running out of room: ${CHAT_MODELS[model]} stops at ${limitOf(model)} tokens an answer, and I was cut off ${MAX_CUT_OFF_RETRIES + 1} times before I could finish. Say something to try again, or switch this thread to another model.`;
+	return `I kept running out of room: ${CHAT_MODELS[model]} stops at ${limitOf(model)} tokens an answer, and I was cut off ${MAX_CUT_OFF_RETRIES + 1} times before I could finish. Say something to try again, or switch to another model.`;
 }
 
 function limitOf(model: ChatModel): string {

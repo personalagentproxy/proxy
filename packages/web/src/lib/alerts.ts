@@ -2,16 +2,12 @@ import type {Alert} from '@proxy/contracts/alerts';
 
 // Where an alert comes, as the Alerts page and its dialog show it.
 
-/** Where an alert comes, in a few words, under its title: its thread, by its title, or a new thread each time. */
-export function threadOf(alert: Alert): string {
-	if (alert.thread === null) {
-		return 'New thread each time';
-	}
-	return `In “${alert.thread.title || 'Thread'}”`;
+/** Where an alert comes, in a few words, under its title: the chat with its agent. */
+export function chatOf(alert: Alert): string {
+	return `In your chat with ${alert.persona.name}`;
 }
 
-/** The address of the thread an alert comes to, in its agent's chat; the chat's for one that opens a new thread each time. */
-export function threadTo(org: string, alert: Alert): string {
-	const chat = `/${org}/chat/${alert.persona.id}`;
-	return alert.thread === null ? chat : `${chat}/threads/${alert.thread.id}`;
+/** The address of the chat an alert comes to, its agent's. */
+export function chatTo(org: string, alert: Alert): string {
+	return `/${org}/chat/${alert.persona.id}`;
 }

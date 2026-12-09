@@ -1,7 +1,7 @@
 import {Err, type Result} from 'ts-results-es';
 
 import {type ApiError, ApiErr, Do} from '@proxy/utils';
-import type {AlertRow, Landing, PollRow, WatchMatch} from '@proxy/db/alerts';
+import type {AlertRow, PollRow, WatchMatch} from '@proxy/db/alerts';
 import type {ThreadRow} from '@proxy/db/harness';
 
 import {log, serializeError} from '../observability/log';
@@ -11,7 +11,7 @@ import type {Change, Changes, RecordTarget} from '../records/connector';
 import {integrationOf} from '../utils/connection-actions';
 import {DEFAULT_TIME_ZONE, nextTime} from './alert-repeat';
 import {dueText, matches, matchText, POLL_EVERY_MS} from './alerts';
-import {alertOpening} from './thread-rules';
+import {alertWork} from './chat-rules';
 import {watchableConnections, watchedCollection} from './watch-connections';
 import type {HarnessStore} from './store';
 
@@ -22,20 +22,16 @@ import type {HarnessStore} from './store';
  * next time. A poll is looked at once for every watch on it: its connector says what is new since
  * where the last look left off (`changes`), and what carries any of a watch's words lands, after a
  * check that the agent may still read the connection for the member whose watch it is, all in the
- * transaction that moves the poll's cursor on. What lands goes into the thread the alert comes to,
- * or into new threads of its chat: one for the alert's time, and, for a watch, one for the look or
- * one for each record, as it splits, those past the ninth together in a tenth. Every turn is one transaction, so one
- * that fails, or is cut short as the instance stops, writes nothing; it is logged, and comes again
- * in ten minutes from where it was.
+ * transaction that moves the poll's cursor on. What lands goes into the chat the alert was set in,
+ * the one it comes to, where it takes up the chat's task, or, one ended long before, starts a new
+ * one for the alert (chat-rules.ts alertWork). Every turn is one transaction, so one that fails, or
+ * is cut short as the instance stops, writes nothing; it is logged, and comes again in ten minutes
+ * from where it was.
  */
 
 // How often what is due is looked for, and how many of each kind one sweep takes at most.
 const SWEEP_MS = 60 * 1000;
 const SWEEP_LIMIT = 50;
-
-// How many threads a watch that splits by record opens for one look at most: the records past one
-// fewer go together in the last.
-const MAX_THREADS_PER_LOOK = 10;
 
 export type AlertSweeper = {stop: () => void};
 
@@ -57,17 +53,6 @@ function pollTarget(store: SweepStore, poll: PollRow): Promise<Result<RecordTarg
 	});
 }
 
-// The title of the thread the alert was set in, which one that opens new threads tells of; null
-// for one that comes to its thread, and once the thread is gone.
-function setInTitle(store: SweepStore, alert: AlertRow): Promise<Result<string | null, ApiError>> {
-	return Do(async ($) => {
-		if (alert.threadId !== null || alert.setInThreadId === null) {
-			return null;
-		}
-		return $(await store.getJobThread(alert.setInThreadId))?.title ?? null;
-	});
-}
-
 // Whether the watch's agent, acting in its chat as the member whose watch it is, may still read
 // the connection: a read revoked since the watch was set delivers nothing.
 function mayStillRead(store: SweepStore, chat: ThreadRow, poll: PollRow): Promise<Result<boolean, ApiError>> {
@@ -81,37 +66,12 @@ function mayStillRead(store: SweepStore, chat: ThreadRow, poll: PollRow): Promis
 	});
 }
 
-// The records a watch that splits by record opens a thread for each of, at most the most a look
-// opens, those past one fewer together in the last.
-function byRecord(changes: Change[]): Change[][] {
-	if (changes.length <= MAX_THREADS_PER_LOOK) {
-		return changes.map((change) => [change]);
-	}
-	const alone = changes.slice(0, MAX_THREADS_PER_LOOK - 1);
-	return [...alone.map((change) => [change]), changes.slice(MAX_THREADS_PER_LOOK - 1)];
-}
-
-// What a watch's records that matched come to: one landing in its thread, or, opening new threads
-// in its chat, one for them all, or one for each record, as it splits, each thread titled with the
-// alert's title and the record's.
-function watchLandings(watch: AlertRow, chat: ThreadRow, matched: Change[], setIn: string | null): Landing[] {
-	if (watch.threadId !== null) {
-		return [{text: matchText(watch, matched, setIn), opening: null}];
-	}
-	const groups = watch.split === 'per_record' ? byRecord(matched) : [matched];
-	return groups.map((group) => {
-		const only = group.length === 1 ? group[0] : undefined;
-		const title = only === undefined ? watch.title : `${watch.title}: ${only.title}`;
-		return {text: matchText(watch, group, setIn), opening: alertOpening(chat, {title, brief: watch.brief})};
-	});
-}
-
 // What each watch is told of the changes: those that carry its words, where its agent may still
 // read the connection; a check per chat, since the watches set in one share the member and the
 // agent.
 function watchMatches(store: SweepStore, watches: AlertRow[], changes: Change[], poll: PollRow): Promise<Result<WatchMatch[], ApiError>> {
 	return Do(async ($) => {
-		const allowed = new Map<string, ThreadRow | null>();
+		const allowed = new Map<string, boolean>();
 		const told: WatchMatch[] = [];
 		for (const watch of watches) {
 			const matched = changes.filter((change) => matches(watch.terms, change));
@@ -120,11 +80,10 @@ function watchMatches(store: SweepStore, watches: AlertRow[], changes: Change[],
 			}
 			if (!allowed.has(watch.chatId)) {
 				const chat = $(await store.getJobThread(watch.chatId));
-				allowed.set(watch.chatId, chat !== null && $(await mayStillRead(store, chat, poll)) ? chat : null);
+				allowed.set(watch.chatId, chat !== null && $(await mayStillRead(store, chat, poll)));
 			}
-			const chat = allowed.get(watch.chatId);
-			if (chat) {
-				told.push({alert: watch, landings: watchLandings(watch, chat, matched, $(await setInTitle(store, watch)))});
+			if (allowed.get(watch.chatId) === true) {
+				told.push({alert: watch, text: matchText(watch, matched), work: alertWork(watch)});
 			}
 		}
 		return told;
@@ -132,22 +91,12 @@ function watchMatches(store: SweepStore, watches: AlertRow[], changes: Change[],
 }
 
 /**
- * Fires a timed alert: what it lands, in its thread or, opening new threads, a new one of its chat,
- * and its next time where it repeats, after now, so one missed while the sweep was down is skipped.
+ * Fires a timed alert: what it lands in its chat, and its next time where it repeats, after now,
+ * so one missed while the sweep was down is skipped.
  */
 export function fireDue(store: SweepStore, alert: AlertRow, now: Date): Promise<Result<boolean, ApiError>> {
-	return Do(async ($) => {
-		const text = dueText(alert, $(await setInTitle(store, alert)));
-		const next = alert.every !== null && alert.at !== null ? nextTime({at: alert.at, every: alert.every, timeZone: alert.timeZone ?? DEFAULT_TIME_ZONE}, now) : null;
-		if (alert.threadId !== null) {
-			return $(await store.fireAlert(alert, {text, opening: null}, next));
-		}
-		const chat = $(await store.getJobThread(alert.chatId));
-		if (!chat) {
-			return false;
-		}
-		return $(await store.fireAlert(alert, {text, opening: alertOpening(chat, alert)}, next));
-	});
+	const next = alert.every !== null && alert.at !== null ? nextTime({at: alert.at, every: alert.every, timeZone: alert.timeZone ?? DEFAULT_TIME_ZONE}, now) : null;
+	return store.fireAlert(alert, dueText(alert), alertWork(alert), next);
 }
 
 /** One look at a connection's collection, for every watch on it. */

@@ -8,7 +8,7 @@ import type {TranscriptStore} from './store';
 
 /**
  * The Claude Agent SDK's session store, on the database: what the SDK writes its transcripts
- * through when it is given one instead of its files, so that a thread's session can be resumed
+ * through when it is given one instead of its files, so that a chat's session can be resumed
  * from any api instance. The store's shape is the SDK's, as @proxy/backends/harness/session-store
  * has it, which the SDK harness there gives the SDK. Each line is kept as it was given,
  * serialized; a line with a uuid is kept once, since the SDK may deliver a batch again when it

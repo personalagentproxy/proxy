@@ -19,7 +19,7 @@ import {getDriveFileHistory, listDriveHistory} from '@/client/drive-history-clie
 import {getFile, listFiles, listTrashedFiles} from '@/client/files-client';
 import {getGitHubInstallations} from '@/client/github-client';
 import {listAlerts} from '@/client/alerts-client';
-import {getChatThread, listPersonas, listThreads} from '@/client/harness-client';
+import {getChat, listPersonas} from '@/client/harness-client';
 import {getClaudeAccount, getMe, listSessions} from '@/client/me-client';
 import {getAuthorizationRequest} from '@/client/oauth-client';
 import {getInvitation, getOrg, listMembers, listOrgs} from '@/client/orgs-client';
@@ -36,7 +36,6 @@ import {desktopAuthLink} from '@/lib/desktop';
 import {drivePlace} from '@/lib/files';
 import {LOADED_MINUTES, windowStart} from '@/lib/timeline-window';
 import {describeApiError, later, unwrapLoaderResult, unwrapOrNull} from '@/lib/loader-utils';
-import {personaChatPath} from '@/lib/last-thread';
 import {pendingAgent} from '@/lib/pending-agent';
 import {redirect, type ShouldRevalidateFunctionArgs} from 'react-router';
 
@@ -218,7 +217,7 @@ export const connectionLoader = later(
 );
 
 // Chat opens on the persona the person was last active with, the first the api lists, which makes
-// one where the organization has none yet, on the thread it last had open in this browser.
+// one where the organization has none yet.
 export const chatIndexLoader = later(async (args: OrgParams) => {
 	const org = orgOf(args);
 	const {personas} = unwrapLoaderResult(await listPersonas(org));
@@ -226,49 +225,27 @@ export const chatIndexLoader = later(async (args: OrgParams) => {
 	if (!first) {
 		throw redirect(`/${org}/connections`);
 	}
-	throw redirect(personaChatPath(org, first.id));
+	throw redirect(`/${org}/chat/${first.id}`);
 });
 
-// The person's chat with an agent, its threads, the agents to switch between, and the harnesses
-// one can run on.
+// The person's chat with an agent, begun where there was none, the agents to switch between, and
+// the harnesses one can run on.
 export const chatLoader = later(async (args: OrgParams & {params: {id?: string}}) => {
 	const org = orgOf(args);
 	const [chat, personas] = await Promise.all([
-		listThreads(org, args.params.id ?? ''),
+		getChat(org, args.params.id ?? ''),
 		listPersonas(org),
 	]);
 	const {personas: listed, harnesses} = unwrapLoaderResult(personas);
 	return {chat: unwrapLoaderResult(chat), personas: listed, harnesses};
 });
 
-// The chat is loaded again as another agent's opens, or as the page asks, not as one of its
-// threads opens beside it or closes.
-export function shouldRevalidateChat({
-	currentUrl,
-	nextUrl,
-	currentParams,
-	nextParams,
-	defaultShouldRevalidate,
-}: ShouldRevalidateFunctionArgs) {
-	if (currentUrl.pathname === nextUrl.pathname || currentParams.id !== nextParams.id) {
-		return defaultShouldRevalidate;
-	}
-	return false;
+// A thread of a chat, from when a chat had threads: a saved link opens the chat.
+export function oldThreadLoader({params}: {params: {org?: string; id?: string}}) {
+	return redirect(`/${params.org ?? ''}/chat/${params.id ?? ''}`);
 }
 
-// One of the chat's threads, open beside it; null where the chat has no such thread.
-export const chatThreadLoader = later(
-	async (args: OrgParams & {params: {id?: string; threadId?: string}}) => {
-		const thread = await getChatThread(
-			orgOf(args),
-			args.params.id ?? '',
-			args.params.threadId ?? '',
-		);
-		return {thread: unwrapOrNull(thread)};
-	},
-);
-
-// The person's alerts, those the agents set in their conversations.
+// The person's alerts, those the agents set in their chats.
 export const alertsLoader = later(async (args: OrgParams) => {
 	return unwrapLoaderResult(await listAlerts(orgOf(args)));
 });

@@ -51,8 +51,8 @@ type Props = {
 	onChange: (typed: Typed) => void;
 	// A chip was deleted from the text, or taken out by its cross.
 	onRemove: (file: PendingAttachment) => void;
-	// Files were pasted into the box; left out where the conversation takes none.
-	onFiles?: (files: File[]) => void;
+	// Files were pasted into the box.
+	onFiles: (files: File[]) => void;
 	// Enter was pressed.
 	onSubmit: () => void;
 };
@@ -388,7 +388,7 @@ export function MessageEditor({
 	// words.
 	const onPaste = (event: ClipboardEvent<HTMLDivElement>) => {
 		const pasted = [...event.clipboardData.files];
-		if (!onFiles || pasted.length === 0 || event.clipboardData.getData('text/plain') !== '') {
+		if (pasted.length === 0 || event.clipboardData.getData('text/plain') !== '') {
 			return;
 		}
 		event.preventDefault();

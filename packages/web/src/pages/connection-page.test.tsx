@@ -676,6 +676,7 @@ describe('ConnectionPage', () => {
 							kind: 'edit',
 							name: 'Budget 2026',
 							beforeName: null,
+							moved: false,
 							by: agent,
 							cells: {tab: 'Q1', range: 'B2:B3'},
 						},
@@ -685,7 +686,18 @@ describe('ConnectionPage', () => {
 							kind: 'move',
 							name: 'Budget 2026',
 							beforeName: 'Budget',
+							moved: false,
 							by: dana,
+							cells: null,
+						},
+						{
+							id: 'c0',
+							at,
+							kind: 'move',
+							name: 'Budget',
+							beforeName: null,
+							moved: true,
+							by: agent,
 							cells: null,
 						},
 					],
@@ -714,6 +726,7 @@ describe('ConnectionPage', () => {
 		);
 		expect(changes[0]?.textContent).toContain('Cells B2:B3 of “Q1” edited');
 		expect(changes[1]?.textContent).toContain('Renamed from “Budget”');
+		expect(changes[2]?.textContent).toContain('Moved to another folder');
 		expect(within(dialog).getAllByRole('button', {name: 'Undo this change'})).toHaveLength(1);
 
 		// Nothing is sent until the person confirms.

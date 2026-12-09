@@ -64,8 +64,11 @@ export type CollectionTool = ToolBase & {
 	inputSchema: JsonSchemaObject;
 };
 
-/** A custom MCP server's own tool, its params as the server describes them. */
-export type ServerTool = ToolBase & {kind: 'call'; inputSchema: McpInputSchema};
+/**
+ * A custom MCP server's own tool, its params as the server describes them; or one an integration
+ * passes on, with the action a run changing the record its `id` names needs instead (`PassedTool`).
+ */
+export type ServerTool = ToolBase & {kind: 'call'; inputSchema: McpInputSchema; updating?: string};
 
 /** One of an integration's own tools (`NativeTool`), run by the api, its params as the catalog describes them. */
 export type ApiTool = ToolBase & {kind: 'native'; inputSchema: McpInputSchema};
@@ -317,6 +320,7 @@ function serverTools(integration: Integration, tools: McpTool[]): ServerTool[] {
 					operation: tool.name,
 					action: action.id,
 					...(rule.requires ? {requires: rule.requires} : {}),
+					...(rule.updating ? {updating: rule.updating} : {}),
 					readOnly: mcpToolReadsOnly(tool),
 					risk: action.risk,
 					reachesOthers: action.reachesOthers ?? false,
@@ -384,11 +388,20 @@ export function findTool(integration: Integration, name: string): Tool | undefin
 	return integrationTools(integration).find((tool) => tool.name === name);
 }
 
-/** The tools the actions allow, as `effectiveActions` gives them for an agent. */
-export function allowedTools(integration: Integration, actions: string[]): Tool[] {
-	return integrationTools(integration).filter(
-		(tool) =>
-			actions.includes(tool.action) &&
-			(tool.requires === undefined || actions.includes(tool.requires)),
-	);
+/**
+ * The action, of those a tool needs, that `actions`, as `effectiveActions` gives them for an agent,
+ * lack: none where the agent can run it. A server's tool that both makes and changes records needs
+ * either, each run checked for the one it does.
+ */
+export function missingAction(tool: Tool, actions: string[]): string | undefined {
+	const updating = tool.kind === 'call' ? tool.updating : undefined;
+	const acts =
+		actions.includes(tool.action) || (updating !== undefined && actions.includes(updating));
+	if (!acts) {
+		return tool.action;
+	}
+	if (tool.requires !== undefined && !actions.includes(tool.requires)) {
+		return tool.requires;
+	}
+	return undefined;
 }

@@ -36,16 +36,30 @@ const CELLS = {
 // The tables' columns in a file's history: when, what, by whom, and what can be done with it.
 const COLUMNS = 'grid grid-cols-[5.5rem_minmax(0,1fr)_minmax(0,13rem)_4.5rem] items-center gap-3';
 
+// A move to another folder, a rename, or both; the list's latest change, with no more than its
+// kind, says either.
+function moveText(change: Partial<Pick<DriveChange, 'beforeName' | 'moved'>>): string {
+	if (change.moved === undefined) {
+		return 'Renamed or moved';
+	}
+	if (!change.moved) {
+		return change.beforeName ? `Renamed from “${change.beforeName}”` : 'Renamed';
+	}
+	return change.beforeName
+		? `Moved to another folder and renamed from “${change.beforeName}”`
+		: 'Moved to another folder';
+}
+
 // What a change did, as a line of the history says it; the list's latest change of a file has no
 // more than its kind.
 function changeText(
-	change: Pick<DriveChange, 'kind'> & Partial<Pick<DriveChange, 'beforeName' | 'cells'>>,
+	change: Pick<DriveChange, 'kind'> & Partial<Pick<DriveChange, 'beforeName' | 'moved' | 'cells'>>,
 ): string {
 	if (change.kind === 'create') {
 		return 'Made';
 	}
 	if (change.kind === 'move') {
-		return change.beforeName ? `Renamed from “${change.beforeName}”` : 'Renamed';
+		return moveText(change);
 	}
 	if (change.kind === 'trash') {
 		return 'Moved to the trash';

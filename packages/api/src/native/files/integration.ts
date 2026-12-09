@@ -5,7 +5,7 @@ import {filesConnector} from './connector';
 import {filesDrive} from './drive';
 import {runFilesCreate, runFilesMove, runFilesRead, runFilesRestore, runFilesTrash, runFilesUntrash, runFilesVersions, runFilesWrite} from './tools';
 
-/** Files, in Personal Agent Proxy itself: a drive's tree as records, read, and every write and every read of a version as tools of its own, a file made a blob and a blob put in the drive among them; a version the person attached in a thread is read by its agent whatever its access; and its files by path from a sandbox (`pap files`, drive.ts). */
+/** Files, in Personal Agent Proxy itself: a drive's tree as records, read, and every write and every read of a version as tools of its own, a file made a blob and a blob put in the drive among them; a version the person attached in a chat is read by its agent whatever its access; and its files by path from a sandbox (`pap files`, drive.ts). */
 export const FILES_INTEGRATION: ApiIntegration = {
 	id: 'files',
 	connectors: {files: filesConnector},

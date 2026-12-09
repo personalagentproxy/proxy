@@ -212,7 +212,9 @@ describe('POST /api/cli/call', () => {
 		const res = await call({method: 'connections'});
 
 		expect(res.status).toBe(200);
-		expect(res.body.result).toEqual([{connection: 'mail-1', integration: 'Email', account: 'alex@example.com', shared: false, can: 'Read'}]);
+		expect(res.body.result).toEqual([
+			{connection: 'mail-1', integration: 'Email', account: 'alex@example.com', shared: false, can: 'Read', off: 'Mark read or unread, Flag, Archive, Write drafts, Move to Trash, Send'},
+		]);
 	});
 
 	test('call goes through the gate, as the token’s agent for its task, in by the CLI', async () => {
@@ -255,10 +257,10 @@ describe('POST /api/cli/call', () => {
 	});
 
 	test('refreshTools asks a custom server for its tools again', async () => {
-		refreshAgentTools.mockResolvedValue(Ok({tools: [], notAllowed: ['get_timeline']}));
+		refreshAgentTools.mockResolvedValue(Ok([]));
 		const res = await call({method: 'refreshTools', args: ['mcp-1']});
 
-		expect(res).toEqual({status: 200, body: {result: {tools: [], notAllowed: ['get_timeline']}}});
+		expect(res).toEqual({status: 200, body: {result: []}});
 		expect(refreshAgentTools).toHaveBeenCalledWith(signedIn, 'mcp-1');
 	});
 

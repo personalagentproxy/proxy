@@ -1,7 +1,7 @@
 import {useRef, useState} from 'react';
 import {AGENT_NAME_MAX} from '@proxy/utils/agent-providers';
 import {AVATAR_COLORS, shuffleLook} from '@proxy/utils/harness';
-import {createPersona, openThread, saveDraft} from '@/client/harness-client';
+import {createPersona, postMessage, saveDraft} from '@/client/harness-client';
 import type {Intent} from '@/client/intent-client';
 import {LiveHead} from '@/components/head';
 import {EnterButton} from '@/components/widgets/enter-button';
@@ -24,7 +24,7 @@ function freshHead() {
 
 // New agent: one of Chat's, the person's own, named after what it is for and told what to do as
 // its first message, both as the model read them from what was typed and as the person changes
-// them here. Enter in the bar's input makes it, and the app goes to the conversation with it,
+// them here. Enter in the bar's input makes it, and the app goes to the chat with it,
 // where it is already at work.
 export function NewAgentWidget({
 	intent,
@@ -62,8 +62,8 @@ export function NewAgentWidget({
 		const {id} = made.value.persona;
 		const said = task.trim();
 		if (said !== '') {
-			const sent = await openThread(org, id, said);
-			// The agent is made all the same: what it was to be told waits in its conversation, as
+			const sent = await postMessage(org, id, said);
+			// The agent is made all the same: what it was to be told waits in its chat, as
 			// typed and not sent.
 			if (sent.isErr()) {
 				await saveDraft(org, id, said);
@@ -111,7 +111,7 @@ export function NewAgentWidget({
 					/>
 					<WidgetTextarea
 						aria-label="What it does"
-						placeholder="What should it do? You can also tell it in the conversation."
+						placeholder="What should it do? You can also tell it in the chat."
 						rows={1}
 						className="text-muted-foreground"
 						value={task}

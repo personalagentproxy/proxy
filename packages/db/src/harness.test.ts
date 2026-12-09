@@ -19,7 +19,6 @@ import {
 	failJob,
 	finishJob,
 	getChatDraft,
-	getThreadDraft,
 	getJobThread,
 	getPersona,
 	isAttachedForTask,
@@ -29,13 +28,11 @@ import {
 	listEntries,
 	listJobEvents,
 	listPersonas,
-	markThreadRead,
-	openThread,
+	markChatRead,
+	postMessage,
 	removeDraftAttachment,
-	replyInThread,
 	requeueJob,
 	saveChatDraft,
-	saveThreadDraft,
 	type ThreadRow,
 } from './harness';
 import {removeMembership} from './organization';
@@ -65,38 +62,29 @@ describe.skipIf(!databaseUrl)('the harness, against the database', () => {
 	let userId = '';
 	let orgId = '';
 	let agentId = '';
-	// The member's chat with General, and the thread the tests below go on in.
+	// The member's chat with General, which the tests below go on in.
 	let chat: ThreadRow;
-	let thread: ThreadRow;
 
-	// Opens a thread in the chat with what the member says, with the files they attach, which wakes it.
-	async function open(
+	// What the member says in a chat, from its own input, with the files they attach, which wakes
+	// it; a task ended long before is made anew as what they say.
+	async function post(
 		of: ThreadRow,
 		text: string,
-		attachments: Parameters<typeof openThread>[4] = [],
+		attachments: Parameters<typeof postMessage>[4] = [],
 	) {
-		const task = {
-			orgId,
-			agentId,
-			ownerUserId: userId,
-			personaId: of.personaId,
-			parentId: null,
-			title: text,
-			goal: text,
-			via: 'harness' as const,
-		};
-		const opened = unwrap(
-			await openThread(of.id, text, {title: text, task}, readyForInference, attachments),
+		const work = {title: text, goal: text};
+		const entry = unwrap(
+			await postMessage(of.id, text, work, readyForInference, attachments, true),
 		);
-		if (!opened) {
+		if (!entry) {
 			throw new Error('no chat');
 		}
-		return opened;
+		return entry;
 	}
 
-	// What the member replies in the thread, with the files they attach, which wakes it.
-	async function reply(text: string, attachments: Parameters<typeof replyInThread>[4] = []) {
-		return unwrap(await replyInThread(chat.id, thread.id, text, readyForInference, attachments));
+	// What the member says in their chat with General, which wakes it.
+	async function reply(text: string, attachments: Parameters<typeof postMessage>[4] = []) {
+		return post(chat, text, attachments);
 	}
 
 	// The next job due, which must be `threadId`'s, claimed by `workerId`.
@@ -127,10 +115,10 @@ describe.skipIf(!databaseUrl)('the harness, against the database', () => {
 		agentId = agent.id;
 		const persona = unwrap(await ensureFirstPersona(orgId));
 		chat = unwrap(await ensureMemberChat({orgId, agentId, personaId: persona.id, userId}));
-		thread = (await open(chat, 'Find my invoices')).thread;
+		await reply('Find my invoices');
 	});
 
-	// The thread's task as it is now.
+	// The chat's task as it is now.
 	async function taskOf(of: ThreadRow) {
 		const now = unwrap(await getJobThread(of.id));
 		return db.agentTask.findUniqueOrThrow({where: {id: now?.taskId ?? ''}});
@@ -152,7 +140,7 @@ describe.skipIf(!databaseUrl)('the harness, against the database', () => {
 			throw new Error('nothing to claim');
 		}
 		expect(job).toMatchObject({
-			threadId: thread.id,
+			threadId: chat.id,
 			kind: 'inference',
 			claimedBy: 'worker-a',
 			attempts: 1,
@@ -161,7 +149,7 @@ describe.skipIf(!databaseUrl)('the harness, against the database', () => {
 			await appendSummary(
 				job.id,
 				'worker-a',
-				thread.id,
+				chat.id,
 				{text: 'Nothing yet.', inputTokens: 5, outputTokens: 1},
 				0,
 			),
@@ -170,7 +158,7 @@ describe.skipIf(!databaseUrl)('the harness, against the database', () => {
 			await completeInference(
 				job.id,
 				'worker-a',
-				thread.id,
+				chat.id,
 				{
 					text: 'Looking.',
 					toolCalls: [
@@ -191,14 +179,14 @@ describe.skipIf(!databaseUrl)('the harness, against the database', () => {
 			),
 		);
 
-		const entries = unwrap(await listEntries(thread.id));
+		const entries = unwrap(await listEntries(chat.id));
 		expect(entries.map((entry) => [entry.kind, entry.jobId, entry.system, entry.callId])).toEqual([
 			['person', null, null, null],
 			['summary', job.id, null, null],
 			['assistant', job.id, 'You are signed in.', null],
 			['tool_result', job.id, null, 'c0'],
 		]);
-		const events = unwrap(await listJobEvents(thread.id));
+		const events = unwrap(await listJobEvents(chat.id));
 		expect(events.map((event) => [event.jobId, event.kind, event.workerId, event.error])).toEqual([
 			[job.id, 'claimed', 'worker-a', null],
 			[job.id, 'done', 'worker-a', null],
@@ -220,7 +208,7 @@ describe.skipIf(!databaseUrl)('the harness, against the database', () => {
 			await completeToolJob(
 				tool.id,
 				'worker-b',
-				thread.id,
+				chat.id,
 				{
 					callId: 'c1',
 					text: 'Three invoices.',
@@ -237,7 +225,7 @@ describe.skipIf(!databaseUrl)('the harness, against the database', () => {
 			await requeueJob(
 				next.id,
 				'worker-c',
-				thread.id,
+				chat.id,
 				new Date(),
 				'The model could not be reached: down',
 				readyForInference,
@@ -262,12 +250,12 @@ describe.skipIf(!databaseUrl)('the harness, against the database', () => {
 			),
 		);
 
-		const entries = unwrap(await listEntries(thread.id));
+		const entries = unwrap(await listEntries(chat.id));
 		expect(entries.slice(-2).map((entry) => [entry.kind, entry.jobId, entry.isError])).toEqual([
 			['tool_result', tool.id, false],
 			['assistant', next.id, true],
 		]);
-		const events = unwrap(await listJobEvents(thread.id));
+		const events = unwrap(await listJobEvents(chat.id));
 		expect(
 			events.slice(2).map((event) => [event.jobId, event.kind, event.workerId, event.error]),
 		).toEqual([
@@ -280,7 +268,7 @@ describe.skipIf(!databaseUrl)('the harness, against the database', () => {
 		]);
 	});
 
-	test('each thread’s last answer is unread until the thread is read up to it, never back, each thread on its own; a reply reads the thread up to it', async () => {
+	test('the chat’s last answer is unread until the chat is read up to it, never back; the member’s message reads it up to the message', async () => {
 		const persona = unwrap(await ensureFirstPersona(orgId));
 		const lastAnswer = async () =>
 			unwrap(await listAnswers(orgId, userId)).find(
@@ -295,7 +283,7 @@ describe.skipIf(!databaseUrl)('the harness, against the database', () => {
 				await completeInference(
 					job.id,
 					workerId,
-					thread.id,
+					chat.id,
 					said(text),
 					{end: {outcome: text}},
 					readyForInference,
@@ -310,59 +298,35 @@ describe.skipIf(!databaseUrl)('the harness, against the database', () => {
 
 		await reply('Anything new?');
 		const first = await answer('worker-r', 'Nothing new.');
-		expect((await lastAnswer())?.unread).toEqual([
-			{threadId: thread.id, answer: {id: first, text: 'Nothing new.'}, ended: true},
-		]);
+		expect(await lastAnswer()).toMatchObject({unread: true, ended: true});
 
-		// The reply wakes the thread and reads it up to the reply: its last answer stands, read, while
-		// the agent works on the reply.
+		// The message wakes the chat and reads it up to the message: its last answer stands, read,
+		// while the agent works on the message.
 		await reply('And now?');
 		expect(await lastAnswer()).toEqual({
 			personaId: persona.id,
 			personaName: persona.name,
 			answer: {id: first, text: 'Nothing new.'},
-			unread: [],
+			unread: false,
+			ended: false,
 		});
 
 		const second = await answer('worker-r2', 'Still nothing.');
-		expect((await lastAnswer())?.unread).toEqual([
-			{threadId: thread.id, answer: {id: second, text: 'Still nothing.'}, ended: true},
-		]);
-		expect(unwrap(await markThreadRead(chat.id, first))).toBe(true);
-		expect((await lastAnswer())?.unread).toHaveLength(1);
-
-		expect(unwrap(await markThreadRead(chat.id, second))).toBe(true);
-		expect((await lastAnswer())?.unread).toEqual([]);
-		expect(unwrap(await markThreadRead(chat.id, first))).toBe(true);
-		expect((await lastAnswer())?.unread).toEqual([]);
-
-		// Another thread of the chat answers: it is the chat's last answer, and read on its own,
-		// the first thread staying read as it was.
-		const other = await db.agentThread.create({
-			data: {
-				orgId,
-				agentId,
-				personaId: persona.id,
-				userId,
-				parentThreadId: chat.id,
-				title: 'Find the receipts',
-			},
-		});
-		const found = await db.agentEntry.create({
-			data: {threadId: other.id, kind: 'assistant', text: 'Found them.'},
-		});
 		expect(await lastAnswer()).toMatchObject({
-			answer: {id: found.id, text: 'Found them.'},
-			unread: [{threadId: other.id, answer: {id: found.id, text: 'Found them.'}, ended: true}],
+			answer: {id: second, text: 'Still nothing.'},
+			unread: true,
+			ended: true,
 		});
-		expect(unwrap(await markThreadRead(chat.id, found.id))).toBe(true);
-		expect((await lastAnswer())?.unread).toEqual([]);
-		await db.agentThread.delete({where: {id: other.id}});
+		expect(unwrap(await markChatRead(chat.id, first))).toBe(true);
+		expect((await lastAnswer())?.unread).toBe(true);
 
-		expect(unwrap(await markThreadRead(chat.id, 'no-such-entry'))).toBe(false);
-		expect(unwrap(await markThreadRead('no-such-chat', second))).toBe(false);
-		// A thread is no chat to be read.
-		expect(unwrap(await markThreadRead(thread.id, second))).toBe(false);
+		expect(unwrap(await markChatRead(chat.id, second))).toBe(true);
+		expect((await lastAnswer())?.unread).toBe(false);
+		expect(unwrap(await markChatRead(chat.id, first))).toBe(true);
+		expect((await lastAnswer())?.unread).toBe(false);
+
+		expect(unwrap(await markChatRead(chat.id, 'no-such-entry'))).toBe(false);
+		expect(unwrap(await markChatRead('no-such-chat', second))).toBe(false);
 	});
 
 	test('the personas are listed the one last active first: the last thing said in it, or its making before anything was', async () => {
@@ -382,13 +346,13 @@ describe.skipIf(!databaseUrl)('the harness, against the database', () => {
 		const travelChat = unwrap(
 			await ensureMemberChat({orgId, agentId, personaId: travel.id, userId}),
 		);
-		const travelThread = (await open(travelChat, 'Book the train to Lyon.')).thread;
+		await post(travelChat, 'Book the train to Lyon.');
 		expect(await listed()).toEqual([travel.id, billing.id, general.id]);
 
 		// The job the message woke is done with, so the tests after this claim only their own.
 		const job = unwrap(await claimJob('worker-p', 60_000));
-		if (job?.threadId !== travelThread.id) {
-			throw new Error(`expected the travel thread's job, got ${JSON.stringify(job)}`);
+		if (job?.threadId !== travelChat.id) {
+			throw new Error(`expected the travel chat's job, got ${JSON.stringify(job)}`);
 		}
 		unwrap(await finishJob(job.id, 'worker-p'));
 	});
@@ -445,88 +409,76 @@ describe.skipIf(!databaseUrl)('the harness, against the database', () => {
 		expect(unwrap(await getChatDraft(draftChat.id))).toBeNull();
 
 		unwrap(await saveChatDraft(draftChat.id, 'Move the pricing review'));
-		const sent = (await open(draftChat, 'Move the pricing review')).thread;
+		await post(draftChat, 'Move the pricing review');
 		expect(unwrap(await getChatDraft(draftChat.id))).toBeNull();
 		expect(unwrap(await saveChatDraft('no-such-chat', 'Hello'))).toBe(false);
-		// A thread keeps none.
-		expect(unwrap(await saveChatDraft(sent.id, 'Hello'))).toBe(false);
+		// A sub-agent keeps none.
+		const sub = await db.agentThread.create({
+			data: {
+				orgId,
+				agentId,
+				personaId: drafts.id,
+				userId,
+				subAgentOfId: draftChat.id,
+				title: 'Look it up',
+			},
+		});
+		expect(unwrap(await saveChatDraft(sub.id, 'Hello'))).toBe(false);
+		await db.agentThread.delete({where: {id: sub.id}});
 
 		// The job the message woke is done with, so the tests after this claim only their own.
-		const job = await claimFor('worker-dr', sent.id);
+		const job = await claimFor('worker-dr', draftChat.id);
 		unwrap(await finishJob(job.id, 'worker-dr'));
-	});
-
-	test('a thread keeps what is typed in it until it is replaced, forgotten or replied', async () => {
-		expect(unwrap(await getThreadDraft(chat.id, thread.id))).toBeNull();
-
-		expect(unwrap(await saveThreadDraft(chat.id, thread.id, 'Only'))).toBe(true);
-		expect(unwrap(await saveThreadDraft(chat.id, thread.id, 'Only mornings'))).toBe(true);
-		expect(unwrap(await getThreadDraft(chat.id, thread.id))).toBe('Only mornings');
-		expect(unwrap(await saveThreadDraft(chat.id, thread.id, null))).toBe(true);
-		expect(unwrap(await getThreadDraft(chat.id, thread.id))).toBeNull();
-
-		// Another chat's thread, or the chat itself, keeps nothing here.
-		expect(unwrap(await saveThreadDraft('no-such-chat', thread.id, 'Hello'))).toBe(false);
-		expect(unwrap(await saveThreadDraft(chat.id, chat.id, 'Hello'))).toBe(false);
-		expect(unwrap(await getThreadDraft('no-such-chat', thread.id))).toBeNull();
-
-		unwrap(await saveThreadDraft(chat.id, thread.id, 'Only mornings'));
-		await reply('Only mornings');
-		expect(unwrap(await getThreadDraft(chat.id, thread.id))).toBeNull();
-
-		// The job the reply woke is done with, so the tests after this claim only their own.
-		const job = await claimFor('worker-td', thread.id);
-		unwrap(await finishJob(job.id, 'worker-td'));
 	});
 
 	test('a finish with nothing written is a done event too', async () => {
 		await reply('Try again');
-		const job = await claimFor('worker-e', thread.id);
+		const job = await claimFor('worker-e', chat.id);
 		unwrap(await finishJob(job.id, 'worker-e'));
-		const events = unwrap(await listJobEvents(thread.id));
+		const events = unwrap(await listJobEvents(chat.id));
 		expect(events.slice(-2).map((event) => [event.jobId, event.kind, event.workerId])).toEqual([
 			[job.id, 'claimed', 'worker-e'],
 			[job.id, 'done', 'worker-e'],
 		]);
 		expect(
-			await db.agentJob.count({where: {threadId: thread.id, status: {in: ['queued', 'running']}}}),
+			await db.agentJob.count({where: {threadId: chat.id, status: {in: ['queued', 'running']}}}),
 		).toBe(0);
 	});
 
-	test('a reply wakes a thread asleep: the sleep is answered as any wake-up is, and the reply follows it; a job no longer the worker’s writes nothing; a task that ended long ago is taken up as a new one for the same work', async () => {
+	test('a message wakes a chat asleep: the sleep is answered as any wake-up is, and the message follows it; a job no longer the worker’s writes nothing; a task that ended long ago is left as it was, a new one made of the message', async () => {
 		await reply('Check again in an hour');
-		const turn = await claimFor('worker-f', thread.id);
+		const turn = await claimFor('worker-f', chat.id);
 		const later = new Date(Date.now() + 60 * 60 * 1000);
 		unwrap(
 			await completeInference(
 				turn.id,
 				'worker-f',
-				thread.id,
+				chat.id,
 				{...said(''), toolCalls: [{id: 'z1', name: 'sleep_until', arguments: '{"seconds":3600}'}]},
 				{plans: {z1: {kind: 'job', runAt: later}}},
 				readyForInference,
 			),
 		);
 		const sleeping = await db.agentJob.findFirstOrThrow({
-			where: {threadId: thread.id, status: 'queued'},
+			where: {threadId: chat.id, status: 'queued'},
 		});
 		expect([sleeping.kind, sleeping.callId, sleeping.runAt]).toEqual(['tool', 'z1', later]);
 
 		// The reply has the sleep's job due now, and waits for its answer.
 		await reply('Check now instead.');
-		const woken = await claimFor('worker-g', thread.id);
+		const woken = await claimFor('worker-g', chat.id);
 		expect(woken.id).toBe(sleeping.id);
 		unwrap(
 			await completeToolJob(
 				woken.id,
 				'worker-g',
-				thread.id,
+				chat.id,
 				{callId: 'z1', text: 'Woken.', isError: false},
 				readyForInference,
 			),
 		);
 		expect(
-			unwrap(await listEntries(thread.id))
+			unwrap(await listEntries(chat.id))
 				.slice(-2)
 				.map((entry) => [entry.kind, entry.callId, entry.text]),
 		).toEqual([
@@ -535,14 +487,14 @@ describe.skipIf(!databaseUrl)('the harness, against the database', () => {
 		]);
 
 		// The turn the reply woke: a worker that no longer holds it writes nothing.
-		const next = await claimFor('worker-h', thread.id);
+		const next = await claimFor('worker-h', chat.id);
 		expect(next.kind).toBe('inference');
 		expect(
 			unwrap(
 				await completeInference(
 					next.id,
 					'worker-z',
-					thread.id,
+					chat.id,
 					said('Late.'),
 					{end: {outcome: 'Late.'}},
 					readyForInference,
@@ -553,29 +505,29 @@ describe.skipIf(!databaseUrl)('the harness, against the database', () => {
 			await completeInference(
 				next.id,
 				'worker-h',
-				thread.id,
+				chat.id,
 				said('Nothing new.'),
 				{end: {outcome: 'Nothing new.'}},
 				readyForInference,
 			),
 		);
-		const ended = await taskOf(thread);
+		const ended = await taskOf(chat);
 		expect(ended).toMatchObject({outcome: 'Nothing new.', finishedAt: expect.any(Date)});
 
-		// One that ended more than 20 minutes ago keeps its task finished as it was, and takes a reply
-		// up with a new task for the same work.
+		// One that ended more than 20 minutes ago keeps its task finished as it was, and takes a
+		// message up with a new task of what it says.
 		const anHourAgo = new Date(Date.now() - 60 * 60 * 1000);
 		await db.agentTask.update({
 			where: {id: ended.id},
 			data: {finishedAt: anHourAgo, lastActiveAt: anHourAgo},
 		});
 		await reply('Any from July?');
-		const renewed = await taskOf(thread);
+		const renewed = await taskOf(chat);
 		expect(renewed.id).not.toBe(ended.id);
 		expect(renewed).toMatchObject({
-			title: ended.title,
-			goal: ended.goal,
-			personaId: thread.personaId,
+			title: 'Any from July?',
+			goal: 'Any from July?',
+			personaId: chat.personaId,
 			finishedAt: null,
 			outcome: null,
 		});
@@ -583,11 +535,11 @@ describe.skipIf(!databaseUrl)('the harness, against the database', () => {
 			outcome: 'Nothing new.',
 			finishedAt: anHourAgo,
 		});
-		const taken = await claimFor('worker-i', thread.id);
+		const taken = await claimFor('worker-i', chat.id);
 		unwrap(await finishJob(taken.id, 'worker-i'));
 	});
 
-	test('what the person attaches lands with what they said, in order, and is the thread’s to read: that version, of that file, for its task alone', async () => {
+	test('what the person attaches lands with what they said, in order, and is the chat’s to read: that version, of that file, for its task alone', async () => {
 		const file = {
 			connectionId: 'drive-1',
 			fileId: 'file-1',
@@ -603,11 +555,11 @@ describe.skipIf(!databaseUrl)('the harness, against the database', () => {
 		const withFiles = await reply('What do these say?', [file, picture]);
 		await reply('And nothing with this one.');
 		// The turn they woke is done with, so the tests after this claim only their own.
-		const woken = await claimFor('worker-at', thread.id);
+		const woken = await claimFor('worker-at', chat.id);
 		unwrap(await finishJob(woken.id, 'worker-at'));
 
 		// Versions of no drive here, so gone from it.
-		expect(unwrap(await listAttachments(thread.id))).toEqual([
+		expect(unwrap(await listAttachments(chat.id))).toEqual([
 			{...file, entryId: withFiles?.id ?? '', gone: true},
 			{...picture, entryId: withFiles?.id ?? '', gone: true},
 		]);
@@ -634,7 +586,7 @@ describe.skipIf(!databaseUrl)('the harness, against the database', () => {
 				type: file.type,
 			},
 		});
-		expect(unwrap(await listAttachments(thread.id)).map((attachment) => attachment.gone)).toEqual([
+		expect(unwrap(await listAttachments(chat.id)).map((attachment) => attachment.gone)).toEqual([
 			false,
 			false,
 		]);
@@ -642,7 +594,7 @@ describe.skipIf(!databaseUrl)('the harness, against the database', () => {
 		await db.fileBlob.delete({where: {id: blob.id}});
 		await db.connection.delete({where: {id: drive.id}});
 
-		const task = await taskOf(thread);
+		const task = await taskOf(chat);
 		const other = await db.agentTask.create({
 			data: {orgId, agentId, title: 'Something else', goal: 'Else', via: 'harness'},
 		});
@@ -657,7 +609,7 @@ describe.skipIf(!databaseUrl)('the harness, against the database', () => {
 				await isAttachedForTask({orgId, taskId: task.id}, {...attached, connectionId: 'drive-2'}),
 			),
 		).toBe(false);
-		// A task that is no thread's, and one of another organization.
+		// A task that is no chat's, and one of another organization.
 		expect(unwrap(await isAttachedForTask({orgId, taskId: other.id}, attached))).toBe(false);
 		expect(unwrap(await isAttachedForTask({orgId: 'another-org', taskId: task.id}, attached))).toBe(
 			false,
@@ -668,9 +620,9 @@ describe.skipIf(!databaseUrl)('the harness, against the database', () => {
 			data: {
 				orgId,
 				agentId,
-				personaId: thread.personaId,
+				personaId: chat.personaId,
 				userId,
-				parentThreadId: chat.id,
+				subAgentOfId: chat.id,
 				title: 'Chart it',
 			},
 		});
@@ -756,6 +708,8 @@ describe.skipIf(!databaseUrl)('the harness, against the database', () => {
 		});
 		const notes = file('file-1', 'notes.txt');
 		const chart = file('file-2', 'chart.png');
+		// The files of what was said in the chat before.
+		const logged = unwrap(await listAttachments(chat.id));
 
 		expect(unwrap(await addDraftAttachment(chat.id, notes, 2))).toBe(true);
 		expect(unwrap(await addDraftAttachment(chat.id, chart, 2))).toBe(true);
@@ -784,7 +738,7 @@ describe.skipIf(!databaseUrl)('the harness, against the database', () => {
 		expect(unwrap(await saveChatDraft(chat.id, null, [notes]))).toBe(true);
 
 		// What waits in the input is no part of a log, and lets no agent read it.
-		expect(unwrap(await listAttachments(chat.id))).toEqual([]);
+		expect(unwrap(await listAttachments(chat.id))).toEqual(logged);
 
 		expect(unwrap(await removeDraftAttachment(chat.id, notes))).toBe(true);
 		expect(unwrap(await listDraftAttachments(chat.id))).toEqual([chart]);
@@ -793,15 +747,27 @@ describe.skipIf(!databaseUrl)('the harness, against the database', () => {
 		expect(unwrap(await listDraftAttachments(chat.id))).toEqual([chart]);
 
 		const sent = {...chart, text: null, cut: false};
-		const opened = await open(chat, 'Here it is.', [sent]);
+		const entry = await reply('Here it is.', [sent]);
 		expect(unwrap(await listDraftAttachments(chat.id))).toEqual([]);
-		expect(unwrap(await listAttachments(opened.thread.id))).toEqual([
-			{...sent, entryId: opened.entry.id, gone: true},
+		expect(unwrap(await listAttachments(chat.id))).toEqual([
+			...logged,
+			{...sent, entryId: entry.id, gone: true},
 		]);
 		// Only a chat keeps an input.
-		expect(unwrap(await addDraftAttachment(thread.id, notes, 2))).toBe(false);
+		const sub = await db.agentThread.create({
+			data: {
+				orgId,
+				agentId,
+				personaId: chat.personaId,
+				userId,
+				subAgentOfId: chat.id,
+				title: 'Look it up',
+			},
+		});
+		expect(unwrap(await addDraftAttachment(sub.id, notes, 2))).toBe(false);
+		await db.agentThread.delete({where: {id: sub.id}});
 		expect(unwrap(await addDraftAttachment('no-such-chat', notes, 2))).toBe(false);
-		const job = await claimFor('worker-in', opened.thread.id);
+		const job = await claimFor('worker-in', chat.id);
 		unwrap(await finishJob(job.id, 'worker-in'));
 	});
 });

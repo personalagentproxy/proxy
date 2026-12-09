@@ -85,7 +85,7 @@ export function asFolderName(name: string): string | null {
 
 /**
  * Where a chat's files are kept in the person's own drive, as a path: the persona's folder under
- * Chats, where what the person attaches goes, and what its threads make.
+ * Chats, where what the person attaches goes, and what its agent makes.
  */
 export function chatFolder(persona: string): string {
 	return [CHATS_FOLDER, asFolderName(persona) ?? 'Agent'].join('/');

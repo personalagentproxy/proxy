@@ -210,7 +210,7 @@ describe('handleListConnectionsRoute', () => {
 		const {handleListConnectionsRoute} = await import('./route');
 		const [connection] = (await handleListConnectionsRoute(makeRequest())).unwrap().connections;
 
-		expect(connection).toMatchObject({integrationId: 'linear', unavailable: ['read', 'create', 'edit'], signInNeeded: true});
+		expect(connection).toMatchObject({integrationId: 'linear', unavailable: ['read', 'create', 'comment', 'edit', 'delete', 'share', 'review'], signInNeeded: true});
 	});
 
 	test('makes the person’s own browser profile where profiles are offered, and lists profiles kept only while they are', async () => {
