@@ -117,9 +117,9 @@ function AnswerMarkdown({message}: {message: ChatMessage}) {
 	);
 }
 
-// Something said in the chat: what the person said, on the left, in a grey bubble; what the
-// persona answered, or told them as it went, as plain Markdown, without a bubble, in a red one
-// where its turn failed; or an event, a quiet line. It is drawn again only as it changes, since
+// Something said in the chat: what the person said, on the right, in a dark bubble; what the
+// persona answered, or told them as it went, as Markdown on the left, in a gray bubble, a red one
+// where its turn failed, its code and tables on the page's color so they stand out of the gray; or an event, a quiet line. It is drawn again only as it changes, since
 // drawing an answer parses its Markdown; one that came while the chat was open rises into place.
 const Said = memo(function Said({message, fresh}: {message: ChatMessage; fresh: boolean}) {
 	return <div data-enter={fresh ? 'rise' : undefined}>{saidPart(message)}</div>;
@@ -138,8 +138,8 @@ function saidPart(message: ChatMessage) {
 	return (
 		<Message>
 			<MessageContent>
-				<Bubble variant={message.isError ? 'destructive' : 'ghost'}>
-					<BubbleContent>
+				<Bubble variant={message.isError ? 'destructive' : 'muted'} className="max-w-[80%]">
+					<BubbleContent className="[&_code]:bg-background [&_pre]:bg-background [&_th]:bg-background">
 						<AnswerMarkdown message={message} />
 					</BubbleContent>
 				</Bubble>
@@ -402,7 +402,7 @@ export function Conversation({
 	);
 
 	// Its column as wide at most, and as far in from the edges, as the input under it.
-	const column = 'page-column mx-auto max-w-4xl';
+	const column = 'page-column mx-auto max-w-3xl';
 	// Nothing said in it yet, nor on its way, nor the agent at work.
 	const empty = sending.entries.length === 0 && traces.length === 0 && !busy && view.alerts === 0;
 
@@ -411,7 +411,7 @@ export function Conversation({
 			{empty && <NothingSaid persona={view.persona} />}
 			<MessageScroller className={cn('min-h-0 flex-1', empty && 'hidden')}>
 				<MessageScrollerViewport aria-label="Chat">
-					<MessageScrollerContent className={cn('w-full gap-4.5 pt-6 pb-4', column)}>
+					<MessageScrollerContent className={cn('w-full gap-3 pt-6 pb-4', column)}>
 						{runsOf(sending.entries).map((run, index, runs) => {
 							const key = sending.keyOf(run[0]);
 							return (

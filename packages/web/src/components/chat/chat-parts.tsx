@@ -6,6 +6,7 @@ import {Link} from 'react-router';
 import {SentChip} from '@/components/chat/attachments';
 import {Bubble, BubbleContent} from '@/components/chat/bubble';
 import {FileViewer, type ViewedFile} from '@/components/chat/file-viewer';
+import {Message, MessageContent} from '@/components/chat/message';
 import {Trace, TraceLine, TraceTitle} from '@/components/chat/trace';
 import {markedTime} from '@/lib/chat-time';
 import {cn} from '@proxy/ui/lib/utils';
@@ -13,7 +14,7 @@ import {cn} from '@proxy/ui/lib/utils';
 // The parts a chat is drawn with.
 
 /**
- * What the person said, on the left, in a grey bubble, as they typed it, with the files they
+ * What the person said, on the right, in a dark bubble (a light one in dark mode), as they typed it, with the files they
  * attached where they put them. A file opens in the viewer, which steps through the message's files
  * in the order they sit in it, those deleted since left out.
  */
@@ -28,26 +29,28 @@ export function PersonBubble({text, attachments}: {text: string; attachments: Ch
 		[parts],
 	);
 	return (
-		<>
-			<Bubble variant="muted" className="max-w-[40rem]">
-				<BubbleContent className="whitespace-pre-wrap">
-					{parts.map((part, index) => {
-						if ('text' in part) {
-							return <Fragment key={index}>{part.text}</Fragment>;
-						}
-						const at = files.findIndex((one) => one.attachment === part.file);
-						return (
-							<SentChip
-								key={index}
-								attachment={part.file}
-								onOpen={at === -1 ? undefined : () => setViewing(at)}
-							/>
-						);
-					})}
-				</BubbleContent>
-			</Bubble>
+		<Message align="end">
+			<MessageContent>
+				<Bubble align="end" variant="inverted" className="max-w-[80%]">
+					<BubbleContent className="whitespace-pre-wrap">
+						{parts.map((part, index) => {
+							if ('text' in part) {
+								return <Fragment key={index}>{part.text}</Fragment>;
+							}
+							const at = files.findIndex((one) => one.attachment === part.file);
+							return (
+								<SentChip
+									key={index}
+									attachment={part.file}
+									onOpen={at === -1 ? undefined : () => setViewing(at)}
+								/>
+							);
+						})}
+					</BubbleContent>
+				</Bubble>
+			</MessageContent>
 			{files.length > 0 && <FileViewer files={files} index={viewing} onIndex={setViewing} />}
-		</>
+		</Message>
 	);
 }
 
