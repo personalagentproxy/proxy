@@ -286,6 +286,20 @@ describe("actions the connection's sign-in didn't cover", () => {
 
 		expect(tools.filter((tool) => tool.off === null)).toEqual([]);
 		expect(tools.find(({tool}) => tool.name === 'files_list')?.off).toBe('needs “Read files”, which Google’s sign-in didn’t allow');
+		// Read files, which Create files needs, is turned on: what the person would turn on is Create files.
+		expect(tools.find(({tool}) => tool.name === 'files_copy')?.off).toBe('needs “Create files”, which the person hasn’t turned on for you');
+	});
+
+	test('running one the person hasn’t turned on names it, not the one it needs that they have', async () => {
+		useConnection(googleConnection);
+
+		const {runAgentTool} = await import('./tools');
+		const result = await runAgentTool(caller, 'google-1', 'files_copy', {id: '1Paper'});
+
+		expect(result.unwrapErr()).toMatchObject({
+			kind: 'forbidden',
+			message: `“Create files” isn’t turned on for you with Google (${googleConnection.account}), so nothing was sent. Ask the person to turn it on under Permissions at https://app.example.com/org-1/agents/agent-1?tab=permissions, rather than working around it.`,
+		});
 	});
 
 	test('running one is refused, saying how to allow it, and logged as denied', async () => {

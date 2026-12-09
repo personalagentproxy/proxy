@@ -147,7 +147,7 @@ function agentTools(agent: AgentRow, connection: ConnectionRow & {credential: st
 	const actions = actionsOf(agent, connection, integration, unavailable);
 	return integrationTools(integration).map((tool) => {
 		const missing = missingAction(tool, actions);
-		return {tool, off: missing === undefined ? null : offReason(integration, agent, connection, unavailable, actions, missing)};
+		return {tool, off: missing === undefined ? null : offReason(integration, agent, connection, unavailable, missing)};
 	});
 }
 
@@ -342,7 +342,8 @@ export function permissionsAt(signedIn: Pick<SignedInAgent, 'orgSlug' | 'agentId
 
 /**
  * The action to name for `actionId` being off: where it only counts with another, as Create files
- * with Read files, the furthest of those that is off, else itself.
+ * with Read files, the furthest of those that is off, else itself. `actions` are those the person
+ * turned on, the sign-in's gaps left in, so one they did turn on is never named as off.
  */
 export function firstOff(integration: Integration, actions: string[], actionId: string, seen: string[] = []): string {
 	const required = integration.actions.find((action) => action.id === actionId)?.requires;
@@ -358,9 +359,10 @@ function labelOf(integration: Integration, actionId: string): string {
 
 // Why the agent can't take an action, in a few words, as a tool it can't run is listed with: the
 // connection not signed in, the sign-in not covering it, or the person not having turned it on.
-function offReason(integration: Integration, agent: AgentRow, connection: ConnectionRow & {credential: string | null}, unavailable: string[], actions: string[], actionId: string): string {
-	if (!actionsOf(agent, connection, integration, []).includes(actionId)) {
-		return `needs “${labelOf(integration, firstOff(integration, actions, actionId))}”, which the person hasn’t turned on for you`;
+function offReason(integration: Integration, agent: AgentRow, connection: ConnectionRow & {credential: string | null}, unavailable: string[], actionId: string): string {
+	const chosen = actionsOf(agent, connection, integration, []);
+	if (!chosen.includes(actionId)) {
+		return `needs “${labelOf(integration, firstOff(integration, chosen, actionId))}”, which the person hasn’t turned on for you`;
 	}
 	if (needsSignIn(connection)) {
 		return `${integration.name} isn’t signed in`;
@@ -387,8 +389,9 @@ export function actionRefusal(
 	unavailable: string[],
 	actionId: string,
 ): ApiError {
-	if (!actionsOf(agent, connection, integration, []).includes(actionId)) {
-		const label = labelOf(integration, firstOff(integration, actionsOf(agent, connection, integration, unavailable), actionId));
+	const chosen = actionsOf(agent, connection, integration, []);
+	if (!chosen.includes(actionId)) {
+		const label = labelOf(integration, firstOff(integration, chosen, actionId));
 		return ApiErr.forbidden(
 			`“${label}” isn’t turned on for you with ${integration.name} (${connection.account}), so nothing was sent. Ask the person to turn it on ${permissionsAt(signedIn)}, rather than working around it.`,
 		);

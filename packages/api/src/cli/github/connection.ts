@@ -85,12 +85,12 @@ export function githubTarget(caller: CliCaller, named: string | undefined): Prom
  * didn't cover, or the action it doesn't have, with what needed it.
  */
 export function refusalMessage(target: GitHubTarget, actionId: string, neededFor: string): string {
-	const {signedIn, integration, agent, connection, unavailable, actions} = target;
+	const {signedIn, integration, agent, connection, unavailable} = target;
 	const refused = actionRefusal(signedIn, integration, agent, connection, unavailable, actionId);
 	if (refused.kind !== 'forbidden' && 'message' in refused && refused.message) {
 		return refused.message;
 	}
-	const missing = firstOff(integration, actions, actionId);
+	const missing = firstOff(integration, actionsOf(agent, connection, integration, []), actionId);
 	const label = integration.actions.find((action) => action.id === missing)?.label ?? missing;
 	return `Not allowed: ${label} (${missing}), which ${neededFor} needs, on GitHub connection ${connection.id}. Ask the person to turn it on ${permissionsAt(signedIn)}.`;
 }
