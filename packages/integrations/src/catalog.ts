@@ -1966,7 +1966,7 @@ const google: Integration = {
 			name: 'files_move',
 			title: 'Move file',
 			description:
-				'Moves a file or a folder, with everything in it, into another folder, a shared drive or My Drive, as Drive’s Move does, out of the folders it was in, and renames it too where name is given. Moving it into a shared folder or a shared drive shows it to whoever that one is shared with. Answers with its id and its link.',
+				'Moves a file or a folder, with everything in it, into another folder, a shared drive or My Drive, as Drive’s Move does, out of the folders it was in, and renames it too where name is given. Moving it into a shared folder or a shared drive shows it to whoever that one is shared with, and moving it out of one hides it from those who saw it only through that one. Answers with its id and its link.',
 			action: 'editFiles',
 			inputSchema: {
 				type: 'object',

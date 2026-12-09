@@ -419,7 +419,7 @@ describe.skipIf(!databaseUrl)('blobs into and out of Google Drive', () => {
 			'validation_error: A file uploaded is its own bytes, of their own type, never one of Google’s: to make a Doc, Sheet or Slides file, upload a docx, xlsx or pptx, or Markdown or CSV, with convert',
 			'validation_error: convert makes a Doc of a docx or Markdown, a Sheet of an xlsx or CSV, and a Slides file of a pptx, and this is application/pdf: leave convert out to keep it as it is',
 			'validation_error: A spreadsheet holds tabs: upload the file into a folder',
-			'validation_error: Nothing can be made in Recent: make it in a folder, My Drive or a shared drive',
+			'validation_error: Nothing can go in Recent: put it in a folder, My Drive or a shared drive',
 		]);
 		expect(uploadsToDrive()).toEqual([]);
 	});
