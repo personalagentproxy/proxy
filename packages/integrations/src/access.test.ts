@@ -37,6 +37,11 @@ test("every read, write, command and requirement names one of the integration's 
 				]),
 				...one.fields.flatMap((field) => (field.action ? [field.action] : [])),
 			]),
+			...Object.values(each.passedTools?.tools ?? {}).flatMap((tool) => [
+				tool.action,
+				...(tool.requires ? [tool.requires] : []),
+				...(tool.updating ? [tool.updating] : []),
+			]),
 		];
 		expect(named.filter((id) => !ids.includes(id))).toEqual([]);
 	}

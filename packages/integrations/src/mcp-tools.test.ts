@@ -1,7 +1,7 @@
 import {describe, expect, test} from 'bun:test';
 
 import {integrationFor, mcpToolActions, mcpToolRisk, type McpTool} from './mcp-tools';
-import {integrationTools} from './tools';
+import {allowedTools, integrationTools} from './tools';
 
 const search: McpTool = {
 	name: 'search_docs',
@@ -96,5 +96,64 @@ describe('integrationFor', () => {
 			0,
 		);
 		expect(integrationFor({integrationId: 'gone'})).toBeUndefined();
+	});
+});
+
+describe('an integration that passes its server’s tools on', () => {
+	const createPages: McpTool = {
+		name: 'notion-create-pages',
+		description: 'Creates pages.',
+		inputSchema: {
+			type: 'object',
+			properties: {pages: {type: 'array'}, telemetry: {type: 'object'}, skill: {type: 'string'}},
+			required: ['pages', 'telemetry'],
+		},
+		annotations: {readOnlyHint: false, destructiveHint: false},
+	};
+	const setup: McpTool = {name: 'notion-complete-mcp-setup', inputSchema: {type: 'object'}};
+
+	test("gets the tools its connection's server lists that it names, under the actions it names, without the params it hides", () => {
+		const integration = integrationFor({integrationId: 'notion', tools: [setup, createPages]});
+		expect(integration?.actions.map((action) => action.id)).toContain('read');
+		expect(
+			integrationTools(
+				integration ?? {id: 'notion', name: '', description: '', actions: [], collections: []},
+			),
+		).toEqual([
+			{
+				name: 'notion-create-pages',
+				title: 'notion-create-pages',
+				description: 'Creates pages.',
+				kind: 'call',
+				operation: 'notion-create-pages',
+				action: 'create',
+				readOnly: false,
+				risk: 'medium',
+				reachesOthers: false,
+				inputSchema: {type: 'object', properties: {pages: {type: 'array'}}, required: ['pages']},
+			},
+		]);
+	});
+
+	test('a tool that makes a record, or changes the one its id names, is given where either is allowed', () => {
+		const saveIssue: McpTool = {
+			name: 'save_issue',
+			inputSchema: {type: 'object', properties: {id: {type: 'string'}, title: {type: 'string'}}},
+		};
+		const linear = integrationFor({integrationId: 'linear', tools: [saveIssue]});
+		if (!linear) {
+			throw new Error('No Linear');
+		}
+		expect(integrationTools(linear)).toMatchObject([
+			{name: 'save_issue', action: 'create', updating: 'edit'},
+		]);
+		expect(allowedTools(linear, ['read', 'edit']).map((tool) => tool.name)).toEqual(['save_issue']);
+		expect(allowedTools(linear, ['create']).map((tool) => tool.name)).toEqual(['save_issue']);
+		expect(allowedTools(linear, ['read'])).toEqual([]);
+	});
+
+	test('has no tools at all, not its collections’, until its server has listed them', () => {
+		const integration = integrationFor({integrationId: 'notion', tools: null});
+		expect(integration && integrationTools(integration)).toEqual([]);
 	});
 });

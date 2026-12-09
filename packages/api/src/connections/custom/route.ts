@@ -19,7 +19,7 @@ import {beginBuiltInSignIn, connectWithKey, startMcpSignIn} from '../mcp/mcp-con
 import {exchangeMcpCode, mcpEndpoints, mcpEndpointsSchema} from '../mcp/mcp-oauth';
 import {mcpAccount, readCustomCredential, readOnlyToolNames, type CustomCredential} from './custom-mcp';
 import {discoverMcpServer, parseMcpServerUrl, probeMcpServer} from './mcp-discovery';
-import {refreshCustomTools} from './refresh-tools';
+import {refreshServerTools} from './refresh-tools';
 
 /**
  * Connecting a custom MCP server by its address, under a name the person gives it, since a server
@@ -134,7 +134,7 @@ export function handleRefreshCustomMcpToolsRoute(request: AuthenticatedRequest):
 		const viewer = $(await requireViewer(request));
 		const connectionId = request.params.connectionId ?? '';
 		const row = $(await requireManagedOf(viewer, connectionId, 'mcp', ApiErr.validationError('Only a custom MCP server has tools to ask for again')));
-		const {connection} = $(await refreshCustomTools(row));
+		const {connection} = $(await refreshServerTools(row));
 		return $(await respond(connection));
 	});
 }

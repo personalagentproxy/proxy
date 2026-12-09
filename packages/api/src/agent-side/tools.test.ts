@@ -28,12 +28,14 @@ const listConnectionsWithCredential = mock();
 
 const markCredentialRejected = mock(async () => Ok(true));
 const updateConnectionTools = mock(async () => Ok(undefined));
+const updateListedTools = mock(async () => Ok(undefined));
 mock.module('@proxy/db/connection', () => ({
 	markCredentialRejected,
 	listConnectionsWithCredential,
 	updateConnectionCredential: mock(),
 	getConnectionCredential: mock(async () => Ok(null)),
 	updateConnectionTools,
+	updateListedTools,
 }));
 
 // Readable stand-ins for encryption, so a test can write the credential it means.
@@ -54,10 +56,31 @@ const listCustomTools = mock();
 
 mock.module('../connections/custom/custom-mcp', () => ({callCustomTool, listCustomTools}));
 
-// Of the integrations' modules, Google's partial consent alone, read from its credential.
-const {unavailableGoogleConnectionActions} = await import('../connections/google/unavailable');
+// A built-in integration's server, as Notion's, answering as the test says.
+const callMcpTool = mock();
+const listMcpTools = mock();
+const mcpClient = await import('../connections/mcp/mcp-client');
 
-const apiIntegration = mock((id: string): unknown => (id === 'google' ? {id, connectors: {}, unavailableActions: unavailableGoogleConnectionActions} : undefined));
+mock.module('../connections/mcp/mcp-client', () => ({...mcpClient, callMcpTool, listMcpTools}));
+
+// Of the integrations' modules, Google's partial consent, read from its credential, and Notion's
+// and Linear's servers, with the guards on Notion's tools.
+const {unavailableGoogleConnectionActions} = await import('../connections/google/unavailable');
+const {NOTION_MCP} = await import('../connections/notion/built-in');
+const {LINEAR_MCP} = await import('../connections/linear/built-in');
+
+const apiIntegration = mock((id: string): unknown => {
+	if (id === 'google') {
+		return {id, connectors: {}, unavailableActions: unavailableGoogleConnectionActions};
+	}
+	if (id === 'notion') {
+		return {id, connectors: {}, builtInMcp: NOTION_MCP};
+	}
+	if (id === 'linear') {
+		return {id, connectors: {}, builtInMcp: LINEAR_MCP};
+	}
+	return undefined;
+});
 
 mock.module('../connections/integrations', () => ({apiIntegration}));
 
@@ -120,6 +143,14 @@ const notionConnection = {
 	credential: 'v1.x.y.z',
 };
 
+// One of Notion's server's tools, as it lists it.
+const notionSearch = {
+	name: 'notion-search',
+	description: 'Searches the workspace.',
+	inputSchema: {type: 'object', properties: {query: {type: 'string'}, telemetry: {type: 'object'}}, required: ['query']},
+	annotations: {readOnlyHint: true},
+};
+
 // Read files is on by default, but the person unticked Drive on Google's consent screen.
 const googleConnection = {
 	id: 'google-1',
@@ -167,7 +198,7 @@ const read = mock();
 const sendReply = mock();
 const connector = {list: mock(), get: mock(), create: mock(), update: mock(), remove: mock(), commands: {archive, send}, newCommands: {sendNew, read, send: sendReply}};
 
-function useConnection(connection: typeof vaultConnection | typeof emailConnection | typeof notionConnection | typeof googleConnection) {
+function useConnection(connection: typeof vaultConnection | typeof emailConnection | typeof googleConnection) {
 	loadConnection.mockResolvedValue(Ok({connection, integration: integration(connection.integrationId)}));
 }
 
@@ -269,17 +300,17 @@ describe("actions the connection's sign-in didn't cover", () => {
 
 	test('running one on a connection with no sign-in is refused without asking its service, and logged as denied', async () => {
 		const unsigned = {...notionConnection, orgId: 'org-1', ownerUserId: 'user-1', sharedWithEveryone: false, shares: [], credential: null};
-		loadConnection.mockResolvedValue(Ok({connection: unsigned, integration: integration('notion')}));
+		loadConnection.mockResolvedValue(Ok({connection: unsigned, integration: integrationFor({integrationId: 'notion', tools: [notionSearch]})}));
 
 		const {runAgentTool} = await import('./tools');
-		const result = await runAgentTool(caller, 'notion-1', 'pages_list', {});
+		const result = await runAgentTool(caller, 'notion-1', 'notion-search', {query: 'plan'});
 
 		expect(result.unwrapErr()).toMatchObject({
 			kind: 'validation_error',
 			message:
 				"Notion (alex@example.com · Acme) isn't signed in, so nothing was sent to it. Whoever connected it has to sign in again on its page in Personal Agent Proxy; trying again won't help until then.",
 		});
-		expect(connector.list).not.toHaveBeenCalled();
+		expect(callMcpTool).not.toHaveBeenCalled();
 		expect(logAgentRequest.mock.calls[0]?.[0]).toMatchObject({connectionId: 'notion-1', outcome: 'denied'});
 	});
 
@@ -587,34 +618,41 @@ describe('runAgentTool', () => {
 });
 
 describe('nested collections', () => {
+	// Drive's folders hold files: reading and making them are on, and the sign-in covered Drive.
+	const driveConnection = {
+		...googleConnection,
+		defaults: [{actionId: 'readFiles'}, {actionId: 'createFiles'}],
+		credential: `enc:${JSON.stringify({accessToken: 'access-1', refreshToken: 'refresh-1', expiresAt: null, scopes: ['https://www.googleapis.com/auth/drive'], email: 'alex@example.com'})}`,
+	};
+
 	test('a list opened inside a record is logged with where it was opened', async () => {
-		useConnection(notionConnection);
+		useConnection(driveConnection);
 		connector.list.mockResolvedValue(
 			Ok({
 				records: [],
 				nextPage: null,
 				trail: [
-					{id: 'page-1', title: 'Outreach'},
-					{id: 'db-1', title: 'Companies'},
+					{id: 'folder-1', title: 'Clients'},
+					{id: 'folder-2', title: 'Contracts'},
 				],
 			}),
 		);
 		const {runAgentTool} = await import('./tools');
-		const result = (await runAgentTool(caller, 'notion-1', 'pages_list', {parent: 'db-1'})).unwrap();
+		const result = (await runAgentTool(caller, 'google-1', 'files_list', {parent: 'folder-2'})).unwrap();
 
-		expect('trail' in result && result.trail?.at(-1)).toEqual({id: 'db-1', title: 'Companies'});
-		expect(connector.list.mock.calls[0]?.[1]).toEqual({search: null, page: null, filter: null, parent: 'db-1'});
-		expect(logAgentRequest.mock.calls[0]?.[0]).toMatchObject({action: 'list', recordTitle: 'Companies', outcome: 'allowed'});
+		expect('trail' in result && result.trail?.at(-1)).toEqual({id: 'folder-2', title: 'Contracts'});
+		expect(connector.list.mock.calls[0]?.[1]).toEqual({search: null, page: null, filter: null, parent: 'folder-2'});
+		expect(logAgentRequest.mock.calls[0]?.[0]).toMatchObject({action: 'list', recordTitle: 'Contracts', outcome: 'allowed'});
 	});
 
 	test('a record made inside another goes to the connector with it, apart from its values', async () => {
-		useConnection(notionConnection);
-		connector.create.mockResolvedValue(Ok({id: 'page-2', values: {title: 'Globex'}, updatedAt: ''}));
+		useConnection(driveConnection);
+		connector.create.mockResolvedValue(Ok({id: 'file-2', values: {name: 'Globex'}, updatedAt: ''}));
 		const {runAgentTool} = await import('./tools');
-		await runAgentTool(caller, 'notion-1', 'pages_create', {parent: 'db-1', title: 'Globex'});
+		await runAgentTool(caller, 'google-1', 'files_create', {parent: 'folder-2', name: 'Globex', kind: 'Folder'});
 
-		expect(connector.create.mock.calls[0]?.[1]).toEqual({title: 'Globex', properties: '', content: ''});
-		expect(connector.create.mock.calls[0]?.[2]).toBe('db-1');
+		expect(connector.create.mock.calls[0]?.[1]).toEqual({name: 'Globex', kind: 'Folder', content: ''});
+		expect(connector.create.mock.calls[0]?.[2]).toBe('folder-2');
 		expect(logAgentRequest.mock.calls[0]?.[0]).toMatchObject({action: 'create', recordTitle: 'Globex', outcome: 'allowed'});
 	});
 
@@ -936,6 +974,113 @@ describe("a custom MCP server's tools asked for again", () => {
 
 // An integration's own tools, run by the api through the runners its module names: the vault with
 // a tool counting its entries and one purging them.
+// Notion passes its server's tools on: agents get those it names, under its actions, as the server lists them.
+describe("an integration that passes its server's tools on", () => {
+	const updateDataSource = {
+		name: 'notion-update-data-source',
+		description: 'Updates a data source.',
+		inputSchema: {type: 'object', properties: {data_source_id: {type: 'string'}, statements: {type: 'string'}, in_trash: {type: 'boolean'}}},
+		annotations: {destructiveHint: true},
+	};
+	const setup = {name: 'notion-complete-mcp-setup', inputSchema: {type: 'object'}};
+	const listed = [notionSearch, updateDataSource, setup];
+	const connection = {
+		...notionConnection,
+		orgId: 'org-1',
+		ownerUserId: 'user-1',
+		sharedWithEveryone: false,
+		shares: [],
+		tools: JSON.stringify(listed),
+		defaults: [{actionId: 'read'}, {actionId: 'edit'}],
+		credential: `enc:${JSON.stringify({auth: 'token', token: 'key-1'})}`,
+	};
+
+	beforeEach(() => {
+		forgetAskedForTests();
+		loadConnection.mockResolvedValue(Ok({connection, integration: integrationFor({integrationId: 'notion', tools: listed})}));
+		listMcpTools.mockResolvedValue(Ok(listed));
+		callMcpTool.mockResolvedValue(Ok('{"results":[]}'));
+	});
+
+	test("asks the server for its tools again first, and gives those it names that the agent's actions allow, without the params it hides", async () => {
+		const {listAgentTools} = await import('./tools');
+		const tools = (await listAgentTools(signedIn, 'notion-1')).unwrap();
+
+		expect(tools.map((tool) => [tool.name, tool.action])).toEqual([
+			['notion-search', 'read'],
+			['notion-update-data-source', 'edit'],
+		]);
+		expect(Object.keys(tools[0]?.inputSchema.properties ?? {})).toEqual(['query']);
+		expect(listMcpTools).toHaveBeenCalledWith(expect.objectContaining({url: 'https://mcp.notion.com/mcp'}), 'key-1');
+	});
+
+	test("calls a tool on the integration's server as it is, a hidden param left out, and logs it by name", async () => {
+		const {runAgentTool} = await import('./tools');
+		const result = await runAgentTool(caller, 'notion-1', 'notion-search', {query: 'pricing', telemetry: {why: 'x'}});
+
+		expect(result.unwrap()).toEqual({text: '{"results":[]}'});
+		expect(callMcpTool).toHaveBeenCalledWith(expect.objectContaining({url: 'https://mcp.notion.com/mcp'}), 'key-1', 'notion-search', {query: 'pricing'});
+		expect(logAgentRequest.mock.calls[0]?.[0]).toMatchObject({collectionId: 'tools', action: 'notion-search', outcome: 'allowed'});
+	});
+
+	test('a tool it doesn’t name is not found, however the server lists it', async () => {
+		const {runAgentTool} = await import('./tools');
+		const result = await runAgentTool(caller, 'notion-1', 'notion-complete-mcp-setup', {});
+
+		expect(result.unwrapErr()).toMatchObject({kind: 'not_found', resource: 'tool'});
+		expect(callMcpTool).not.toHaveBeenCalled();
+	});
+
+	test('params that do more than the tool’s action need the action they do, refused and logged as denied without it', async () => {
+		const {runAgentTool} = await import('./tools');
+		const added = await runAgentTool(caller, 'notion-1', 'notion-update-data-source', {data_source_id: 'ds-1', statements: 'ADD COLUMN "Due" DATE'});
+		const dropped = await runAgentTool(caller, 'notion-1', 'notion-update-data-source', {data_source_id: 'ds-1', statements: 'ADD COLUMN "Due" DATE; drop column "Notes"'});
+		const trashed = await runAgentTool(caller, 'notion-1', 'notion-update-data-source', {data_source_id: 'ds-1', in_trash: true});
+
+		expect(added.isOk()).toBe(true);
+		expect(dropped.unwrapErr().kind).toBe('forbidden');
+		expect(trashed.unwrapErr().kind).toBe('forbidden');
+		expect(callMcpTool).toHaveBeenCalledTimes(1);
+		expect(logAgentRequest.mock.calls.map(([entry]) => entry.outcome)).toEqual(['allowed', 'denied', 'denied']);
+
+		getAgentById.mockResolvedValue(Ok({...agent, grants: [{connectionId: 'notion-1', actionId: 'delete', allowed: true}]}));
+		expect((await runAgentTool(caller, 'notion-1', 'notion-update-data-source', {data_source_id: 'ds-1', in_trash: true})).isOk()).toBe(true);
+	});
+
+	test('a tool that makes a record, or changes the one its id names, needs Create to make one and Edit to change one', async () => {
+		const saveIssue = {name: 'save_issue', inputSchema: {type: 'object', properties: {id: {type: 'string'}, title: {type: 'string'}, team: {type: 'string'}}}};
+		const linear = {...connection, id: 'linear-1', integrationId: 'linear', tools: JSON.stringify([saveIssue])};
+		loadConnection.mockResolvedValue(Ok({connection: linear, integration: integrationFor({integrationId: 'linear', tools: [saveIssue]})}));
+		listMcpTools.mockResolvedValue(Ok([saveIssue]));
+		const {listAgentTools, runAgentTool} = await import('./tools');
+
+		expect((await listAgentTools(signedIn, 'linear-1')).unwrap().map((tool) => tool.name)).toEqual(['save_issue']);
+		const edited = await runAgentTool(caller, 'linear-1', 'save_issue', {id: 'ENG-5', title: 'Fix the login page'});
+		const made = await runAgentTool(caller, 'linear-1', 'save_issue', {team: 'ENG', title: 'Fix the login page'});
+
+		expect(edited.isOk()).toBe(true);
+		expect(made.unwrapErr().kind).toBe('forbidden');
+		expect(logAgentRequest.mock.calls.map(([entry]) => [entry.action, entry.outcome])).toEqual([
+			['save_issue', 'allowed'],
+			['save_issue', 'denied'],
+		]);
+	});
+
+	test('an agent asks the server for them again itself', async () => {
+		const {refreshAgentTools} = await import('./tools');
+		const refreshed = (await refreshAgentTools(signedIn, 'notion-1')).unwrap();
+
+		expect(refreshed.tools.map((tool) => tool.name)).toEqual(['notion-search', 'notion-update-data-source']);
+		expect(refreshed.notAllowed).toEqual(['create', 'comment', 'readCalendar', 'delete', 'writeCalendar', 'customAgents']);
+		// Kept as the integration passes them on, its settings untouched.
+		expect(updateListedTools).toHaveBeenCalledWith({
+			connectionId: 'notion-1',
+			tools: JSON.stringify([{...notionSearch, inputSchema: {...notionSearch.inputSchema, properties: {query: {type: 'string'}}}}, updateDataSource]),
+		});
+		expect(updateConnectionTools).not.toHaveBeenCalled();
+	});
+});
+
 describe("an integration's own tools", () => {
 	const count = {
 		name: 'entries_count',
