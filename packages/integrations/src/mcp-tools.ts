@@ -1,7 +1,7 @@
 import {z} from 'zod';
 
 import {findIntegration} from './catalog';
-import type {Action, Integration} from './types';
+import type {Action, Integration, PassedTools} from './types';
 
 // A custom MCP server's tools, as the server lists them (`tools/list`), are what an agent can be
 // allowed with a connection of it: one action per tool, the tool's name its id. The rest of the
@@ -112,9 +112,36 @@ export function mcpToolActions(tools: McpTool[]): Action[] {
 		}));
 }
 
+// A tool without the params its integration hides, in what it takes and what it requires.
+function withoutParams(tool: McpTool, hidden: string[]): McpTool {
+	const {properties, required} = tool.inputSchema;
+	return {
+		...tool,
+		inputSchema: {
+			...tool.inputSchema,
+			...(properties
+				? {
+						properties: Object.fromEntries(
+							Object.entries(properties).filter(([name]) => !hidden.includes(name)),
+						),
+					}
+				: {}),
+			...(required ? {required: required.filter((name) => !hidden.includes(name))} : {}),
+		},
+	};
+}
+
+/** The tools a server lists that an integration passes on to agents, in the server's order, without the params it hides. */
+export function passedServerTools(passed: PassedTools, tools: McpTool[]): McpTool[] {
+	return tools
+		.filter((tool) => Object.hasOwn(passed.tools, tool.name))
+		.map((tool) => withoutParams(tool, passed.hiddenParams));
+}
+
 /**
  * The integration of a connection: the catalog's, or for a custom MCP server the catalog's entry
- * with the connection's own tools as its actions. Undefined for an integration the catalog no
+ * with the connection's own tools as its actions, or for one that passes its server's tools on the
+ * catalog's with those its connection's server lists. Undefined for an integration the catalog no
  * longer has.
  */
 export function integrationFor(connection: {
@@ -122,6 +149,12 @@ export function integrationFor(connection: {
 	tools?: McpTool[] | null;
 }): Integration | undefined {
 	const integration = findIntegration(connection.integrationId);
+	if (integration?.passedTools) {
+		return {
+			...integration,
+			mcpTools: passedServerTools(integration.passedTools, connection.tools ?? []),
+		};
+	}
 	if (!integration?.custom) {
 		return integration;
 	}

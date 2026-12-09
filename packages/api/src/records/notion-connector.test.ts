@@ -115,12 +115,6 @@ function answer({name, args}: Call): Result<string, ApiError> {
 	if (name === 'notion-query-data-sources') {
 		return Ok(viewRows);
 	}
-	if (name === 'notion-create-database') {
-		return Ok(`Created database: <database url="{{${url(DATABASE)}}}" title="Companies">\n<data-source url="{{collection://${DATA_SOURCE}}}"></data-source>\n</database>`);
-	}
-	if (name === 'notion-update-data-source') {
-		return Ok(`Updated data source: ${url(DATABASE)}`);
-	}
 	if (name === 'notion-create-pages') {
 		return Ok(JSON.stringify({pages: [{id: '3e9955a6-3d7e-81a0-b356-e2f6608e90e1', url: url(ROW)}]}));
 	}
@@ -235,10 +229,7 @@ describe('notionConnector.get', () => {
 
 	test('opens a database and a view, which hold rows', async () => {
 		const {notionConnector} = await import('./notion-connector');
-		expect((await notionConnector.get(target, DATABASE)).unwrap()).toMatchObject({
-			values: {title: 'Companies', kind: 'Database', path: 'Outreach', columns: 'Company: TITLE\nStatus: STATUS\nSize: NUMBER\nOwner: FORMULA'},
-			hasChildren: true,
-		});
+		expect((await notionConnector.get(target, DATABASE)).unwrap()).toMatchObject({values: {title: 'Companies', kind: 'Database', path: 'Outreach'}, hasChildren: true});
 		expect((await notionConnector.get(target, VIEW_ID)).unwrap()).toMatchObject({values: {title: 'Insolvencies', kind: 'View'}, hasChildren: true});
 	});
 
@@ -289,58 +280,8 @@ describe('notionConnector writes', () => {
 		expect(tools.calls.filter((call) => call.name === 'notion-update-page')).toEqual([]);
 	});
 
-	test('views are not written to, nor columns to a page', async () => {
+	test('databases and views are not written to', async () => {
 		const {notionConnector} = await import('./notion-connector');
-		expect((await notionConnector.update(target, VIEW_ID, {title: 'Insolvencies', properties: '', content: ''})).unwrapErr().kind).toBe('validation_error');
-		expect((await notionConnector.update(target, ROW, {title: 'Acme GmbH', columns: 'Due: DATE'})).unwrapErr().kind).toBe('validation_error');
-		expect(tools.calls.filter((call) => call.name.startsWith('notion-update'))).toEqual([]);
-	});
-
-	test('a new page given columns is made a database inside the page, with its title', async () => {
-		const {notionConnector} = await import('./notion-connector');
-		const record = (await notionConnector.create(target, {title: 'Companies', properties: '', columns: "Company: TITLE\nStage: SELECT('Lead':blue, 'Won':green)", content: ''}, PAGE)).unwrap();
-
-		expect(tools.calls.filter((call) => call.name === 'notion-create-database').map((call) => call.args)).toEqual([
-			{schema: `CREATE TABLE ("Company" TITLE, "Stage" SELECT('Lead':blue, 'Won':green))`, title: 'Companies', parent: {page_id: '3e4955a6-3d7e-8069-a438-e7961ef050ef'}},
-		]);
-		expect(record).toMatchObject({id: DATABASE, values: {kind: 'Database'}});
-	});
-
-	test('a database goes only inside a page or at the top, made with its title and columns alone', async () => {
-		const {notionConnector} = await import('./notion-connector');
-		(await notionConnector.create(target, {title: '', columns: 'Due: DATE'}, null)).unwrap();
-		expect(tools.calls.find((call) => call.name === 'notion-create-database')?.args).toEqual({schema: 'CREATE TABLE ("Due" DATE)'});
-
-		tools.calls = [];
-		expect((await notionConnector.create(target, {title: 'X', columns: 'Due: DATE'}, DATABASE)).unwrapErr().kind).toBe('validation_error');
-		expect((await notionConnector.create(target, {title: 'X', columns: 'Due: DATE', content: '# Notes'}, PAGE)).unwrapErr().kind).toBe('validation_error');
-		expect(tools.calls.filter((call) => call.name === 'notion-create-database')).toEqual([]);
-	});
-
-	test("a database's columns: a new one added, one written differently changed, the rest left as they are", async () => {
-		const {notionConnector} = await import('./notion-connector');
-		const columns = "Company: TITLE\nStatus: STATUS\nSize: NUMBER FORMAT 'dollar'\nDue: DATE";
-		(await notionConnector.update(target, DATABASE, {title: 'Companies', properties: '', columns, content: ''})).unwrap();
-
-		expect(tools.calls.filter((call) => call.name === 'notion-update-data-source').map((call) => call.args)).toEqual([
-			{data_source_id: DATA_SOURCE, statements: `ALTER COLUMN "Size" SET NUMBER FORMAT 'dollar'; ADD COLUMN "Due" DATE`},
-		]);
-
-		tools.calls = [];
-		(await notionConnector.update(target, DATABASE, {title: 'Companies', columns: 'Status: STATUS'})).unwrap();
-		expect(tools.calls.filter((call) => call.name === 'notion-update-data-source')).toEqual([]);
-	});
-
-	test("a database's title, its title column and its content aren't changed", async () => {
-		const {notionConnector} = await import('./notion-connector');
-		const refused: Array<Record<string, string>> = [
-			{title: 'Leads', columns: 'Due: DATE'},
-			{title: 'Companies', columns: 'Company: RICH_TEXT'},
-			{title: 'Companies', columns: 'Due: DATE', content: '# Notes'},
-		];
-		for (const values of refused) {
-			expect((await notionConnector.update(target, DATABASE, values)).unwrapErr().kind).toBe('validation_error');
-		}
-		expect(tools.calls.filter((call) => call.name === 'notion-update-data-source')).toEqual([]);
+		expect((await notionConnector.update(target, DATABASE, {title: 'X', properties: '', content: ''})).unwrapErr().kind).toBe('validation_error');
 	});
 });

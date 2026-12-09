@@ -1,6 +1,6 @@
 import {describe, expect, test} from 'bun:test';
 
-import {dashedId, NOTION, parseNotionCreated, parseNotionCreatedDatabase, parseNotionFetched, parseNotionRecent, parseNotionRef, parseNotionSearch, parseNotionViewRows} from './notion-mcp';
+import {dashedId, NOTION, parseNotionCreated, parseNotionFetched, parseNotionRecent, parseNotionRef, parseNotionSearch, parseNotionViewRows} from './notion-mcp';
 
 const PAGE = '3e4955a63d7e8069a438e7961ef050ef';
 const ROW = '3e9955a63d7e81a0b356e2f6608e90e1';
@@ -25,15 +25,7 @@ function fetched(args: {type?: string; url: string; title: string; icon?: object
 
 const ROW_ANCESTORS = `<ancestor-path>\n<parent-data-source url="collection://${DATA_SOURCE}" name="Companies"/>\n<ancestor-2-database url="${url(DATABASE)}" title=""/>\n<ancestor-3-page url="${url(PAGE)}" title="Outreach &amp; sales"/>\n</ancestor-path>`;
 
-const DATA_SOURCE_STATE = JSON.stringify({
-	name: 'Companies',
-	schema: {
-		Company: {name: 'Company', type: 'title'},
-		Status: {name: 'Status', type: 'status'},
-		Size: {name: 'Size', type: 'number'},
-		Stage: {name: 'Stage', type: 'select', options: [{name: 'Lead', color: 'blue', url: 'collectionPropertyOption://a'}, {name: "Won't buy"}]},
-	},
-});
+const DATA_SOURCE_STATE = JSON.stringify({name: 'Companies', schema: {Company: {name: 'Company', type: 'title'}, Status: {name: 'Status', type: 'status'}, Size: {name: 'Size', type: 'number'}}});
 
 describe('parseNotionRef', () => {
 	test('takes a page or database id, with or without dashes, or a view, and nothing else', () => {
@@ -128,7 +120,7 @@ describe('parseNotionFetched', () => {
 		]);
 	});
 
-	test('reads a database: its views and its data sources, the property types they have and their columns written out', () => {
+	test('reads a database: its views and its data sources, the property types they have', () => {
 		const text = JSON.stringify({
 			metadata: {type: 'database'},
 			title: 'Companies',
@@ -143,14 +135,7 @@ describe('parseNotionFetched', () => {
 			url: url(DATABASE),
 			trail: [{id: PAGE, title: 'Outreach'}],
 			views: [{id: `view-${VIEW.replace(/-/g, '')}`, title: 'Insolvencies'}],
-			dataSources: [
-				{
-					id: DATA_SOURCE.replace(/-/g, ''),
-					name: 'Companies',
-					schema: {Company: 'title', Status: 'status', Size: 'number', Stage: 'select'},
-					columns: {Company: 'TITLE', Status: 'STATUS', Size: 'NUMBER', Stage: "SELECT('Lead':blue, 'Won''t buy')"},
-				},
-			],
+			dataSources: [{id: DATA_SOURCE.replace(/-/g, ''), name: 'Companies', schema: {Company: 'title', Status: 'status', Size: 'number'}}],
 		});
 	});
 
@@ -209,16 +194,6 @@ describe('parseNotionCreated', () => {
 			kind: 'provider_unreachable',
 			message: 'Notion answered without saying which page it made, so it may have made it: look for it by its title before trying again, so it isn’t made twice.',
 		});
-	});
-});
-
-describe('parseNotionCreatedDatabase', () => {
-	test("takes the database at the first address, not its data source's", () => {
-		const text = `Created database: <database url="{{${url(DATABASE)}}}" title="Leads">\n<data-source url="{{collection://${DATA_SOURCE}}}">\n</data-source>\n</database>`;
-
-		expect(parseNotionCreatedDatabase(text).unwrap()).toBe(DATABASE);
-		expect(parseNotionCreatedDatabase(`Created ${dashedId(DATABASE)}`).unwrap()).toBe(DATABASE);
-		expect(parseNotionCreatedDatabase('Done').isErr()).toBe(true);
 	});
 });
 

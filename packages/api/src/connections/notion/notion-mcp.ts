@@ -5,7 +5,6 @@ import {ApiErr, type ApiError, Do} from '@proxy/utils';
 
 import {callMcpTool, parseToolJson} from '../mcp/mcp-client';
 import type {McpServer} from '../mcp/mcp-oauth';
-import {columnsOf, columnStateSchema} from './notion-columns';
 
 /**
  * Notion's MCP server and what its tools answer: JSON, a page's own text inside it as Notion writes
@@ -229,11 +228,8 @@ export type NotionPage = {
 /** A database's saved view, which lists its rows as it filters and sorts them. */
 export type NotionViewSummary = {id: string; title: string};
 
-/**
- * One of a database's data sources: its rows' properties, by name and Notion's type for them, and
- * as its columns are written, `SELECT('Lead', 'Won')` (`notion-columns.ts`).
- */
-export type NotionDataSource = {id: string; name: string; schema: Record<string, string>; columns: Record<string, string>};
+/** One of a database's data sources: its rows' properties, by name and type. */
+export type NotionDataSource = {id: string; name: string; schema: Record<string, string>};
 
 export type NotionDatabase = {
 	kind: 'Database';
@@ -309,7 +305,7 @@ function childrenOf(content: string): NotionNode[] {
 	});
 }
 
-const dataSourceStateSchema = z.object({name: z.string().optional(), schema: z.record(z.string(), columnStateSchema)});
+const dataSourceStateSchema = z.object({name: z.string().optional(), schema: z.record(z.string(), z.object({type: z.string()}))});
 
 // The data sources a database or data source answer describes: `<data-source url="{{collection://…}}">`
 // and the `<data-source-state>` JSON after it.
@@ -320,12 +316,7 @@ function dataSourcesOf(text: string): Result<NotionDataSource[], ApiError> {
 			const id = idOfRef(match[1] ?? '');
 			return parseToolJson(match[2] ?? '', dataSourceStateSchema).andThen((state) =>
 				id
-					? Ok({
-							id,
-							name: state.name ?? '',
-							schema: Object.fromEntries(Object.entries(state.schema).map(([name, property]) => [name, property.type])),
-							columns: columnsOf(state.schema),
-						})
+					? Ok({id, name: state.name ?? '', schema: Object.fromEntries(Object.entries(state.schema).map(([name, property]) => [name, property.type]))})
 					: Err(ApiErr.providerUnreachable(new Error('A data source without an id'))),
 			);
 		}),
@@ -455,14 +446,4 @@ export function parseNotionCreated(text: string): Result<string, ApiError> {
 		);
 	}
 	return Ok(id);
-}
-
-/**
- * The database a `notion-create-database` answer made: the one at the first address in it, which
- * is the database's, before its data source's. One without any is read as a page's answer is.
- */
-export function parseNotionCreatedDatabase(text: string): Result<string, ApiError> {
-	const address = /https?:\/\/[^\s"'<>{}]+/.exec(text)?.[0];
-	const id = address ? idOfUrl(address) : null;
-	return id ? Ok(id) : parseNotionCreated(text);
 }

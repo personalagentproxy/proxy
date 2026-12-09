@@ -1,4 +1,4 @@
-import type {Collection, Condition, Field, Integration} from './types';
+import type {Collection, Condition, Field, Integration, PassedTool} from './types';
 
 const INBOX: Condition = {field: 'folder', values: ['Inbox']};
 
@@ -425,48 +425,193 @@ const granola: Integration = {
 	],
 };
 
-// A Notion account's pages, through Notion's MCP server, as the person who signed in: every page
-// they can see in the workspace they chose, as a tree. Pages hold pages and databases, databases
-// their rows, or their saved views when they have several, and views the rows they show. A row is
-// a page, its properties written out beside its content. New pages are private to the person
-// until they move them, unless made inside a page or database; edits reach whoever the page is
-// shared with. A database's columns are written apart from its pages, as changing them reaches
-// every row. Pages aren't deleted.
+// Notion's MCP server's tools, by the action each needs: agents get them as the server lists
+// them, every other the server lists left out, as its own setup tools are, and any it adds later
+// until it is named here. What some do with their params needs more (the api's `NOTION_MCP`
+// guards): trashing a database, dropping a column or deleting a page's child pages needs Delete.
+const NOTION_TOOLS: Record<string, PassedTool> = {
+	...Object.fromEntries(
+		[
+			'notion-search',
+			'notion-fetch',
+			'notion-list-pages',
+			'notion-query-data-sources',
+			'notion-query-meeting-notes',
+			'notion-list-page-backlinks',
+			'notion-get-comments',
+			'notion-get-suggested-edit',
+			'notion-get-version-changes',
+			'notion-view-version',
+			'notion-get-users',
+			'notion-get-teams',
+			'notion-get-groups',
+			'notion-get-self',
+			'notion-get-file-download-urls',
+			'notion-download-attachment',
+			'notion-get-async-task',
+			'notion-get-tool-access',
+			'notion-get-sidebar-tabs',
+			'notion-get-enabled-skills',
+			'notion-download-skill',
+			'notion-memory-search',
+			'notion-connector-search',
+			'notion-ai-search',
+		].map((name) => [name, {action: 'read'}]),
+	),
+	...Object.fromEntries(
+		[
+			'notion-create-pages',
+			'notion-duplicate-page',
+			'notion-create-database',
+			'notion-create-view',
+			'notion-create-folder',
+			'notion-create-file-upload',
+			'notion-create-attachment',
+			'notion-create-meeting-note',
+		].map((name) => [name, {action: 'create'}]),
+	),
+	...Object.fromEntries(
+		[
+			'notion-update-page',
+			'notion-update-data-source',
+			'notion-update-view',
+			'notion-update-folder',
+			'notion-move-pages',
+			'notion-restore-pages',
+			'notion-restore-version',
+			'notion-resolve-suggested-edit',
+			'notion-convert-to-meetings-database',
+			'notion-link-meeting-note-to-calendar-event',
+			'notion-update-sidebar-tabs',
+			'notion-update-page-favorites',
+			'notion-convert-page-to-skill',
+			'notion-upload-skill',
+			'notion-update-skill-settings',
+		].map((name) => [name, {action: 'edit'}]),
+	),
+	...Object.fromEntries(
+		[
+			'notion-create-comment',
+			'notion-update-comment',
+			'notion-delete-comment',
+			'notion-set-comment-reaction',
+			'notion-set-discussion-resolved',
+			'notion-create-suggested-edit',
+		].map((name) => [name, {action: 'comment'}]),
+	),
+	...Object.fromEntries(
+		['notion-delete-pages', 'notion-delete-databases'].map((name) => [name, {action: 'delete'}]),
+	),
+	...Object.fromEntries(
+		[
+			'notion-calendar-list-calendars',
+			'notion-calendar-list-events',
+			'notion-calendar-list-coworkers-events',
+			'notion-calendar-list-calendar-resources',
+			'notion-calendar-list-contacts',
+		].map((name) => [name, {action: 'readCalendar'}]),
+	),
+	...Object.fromEntries(
+		[
+			'notion-calendar-create-events',
+			'notion-calendar-update-events',
+			'notion-calendar-cancel-events',
+		].map((name) => [name, {action: 'writeCalendar'}]),
+	),
+	...Object.fromEntries(
+		[
+			'notion-search-agents',
+			'notion-query-sessions',
+			'notion-search-sessions',
+			'notion-get-session-status',
+			'notion-list-session-events',
+			'notion-read-session-event',
+			'notion-spawn-session',
+			'notion-send-message-to-session',
+			'notion-wait-session',
+			'notion-stop-session',
+		].map((name) => [name, {action: 'customAgents'}]),
+	),
+};
+
+// A Notion workspace, through Notion's MCP server, as the person who signed in: agents get the
+// server's own tools (`NOTION_TOOLS`), each under one of the actions below. The person's own pages,
+// as the Ask widget reads them, see it as a tree: pages hold pages and databases, databases their
+// rows, or their saved views when they have several, and views the rows they show. A row is a
+// page, its properties written out beside its content. New pages are private to the person until
+// they move them, unless made inside a page or database; edits reach whoever the page is shared
+// with.
 const notion: Integration = {
 	id: 'notion',
 	signIn: true,
 	name: 'Notion',
-	description: 'Pages and database rows in a workspace',
+	description: 'Pages, databases, comments and calendars in a workspace',
 	actions: [
 		{
 			id: 'read',
-			label: 'Read pages',
-			description: 'List, search and open pages and databases, and the rows in them',
+			label: 'Read',
+			description:
+				'Search and open pages and databases and query their rows, and read comments, page history, backlinks, meeting notes, files, people and teamspaces',
 			risk: 'low',
 		},
 		{
 			id: 'create',
-			label: 'Create pages',
-			description: 'Add pages inside pages and rows to databases, or private pages of your own',
+			label: 'Create',
+			description:
+				'Make pages, databases and their views, duplicate pages, add folders and upload files; a page made nowhere in particular is private to you',
 			risk: 'medium',
 		},
 		{
-			id: 'edit',
-			label: 'Edit pages',
+			id: 'comment',
+			label: 'Comment',
 			description:
-				'Change the title, properties and content of pages, as whoever they are shared with sees them',
+				'Comment on pages and reply in discussions, react, resolve discussions and suggest edits, which notifies the people mentioned',
+			risk: 'medium',
+			requires: 'read',
+			reachesOthers: true,
+		},
+		{
+			id: 'readCalendar',
+			label: 'Read calendar',
+			description:
+				'List the events of the calendars connected to Notion Calendar, your coworkers’ events, rooms and contacts',
+			risk: 'low',
+		},
+		{
+			id: 'edit',
+			label: 'Edit',
+			description:
+				'Change pages’ content and properties and databases’ columns and views, move pages, restore past versions and pages from Trash, and accept suggested edits, as whoever they are shared with sees them',
 			risk: 'high',
 			requires: 'read',
 		},
 		{
-			id: 'columns',
-			label: 'Edit database columns',
+			id: 'delete',
+			label: 'Delete',
 			description:
-				'Make databases with the columns given, and add columns to a database or change their type and options, which can lose what rows hold in them',
+				'Move pages and databases to Trash, and remove database columns, with what every row holds in them',
+			risk: 'high',
+			requires: 'read',
+		},
+		{
+			id: 'writeCalendar',
+			label: 'Create and edit events',
+			description:
+				'Create, change and cancel events in Notion Calendar, which reaches their guests',
+			risk: 'high',
+			requires: 'readCalendar',
+			reachesOthers: true,
+		},
+		{
+			id: 'customAgents',
+			label: 'Run Custom Agents',
+			description:
+				'Start and message the Custom Agents shared with you in Notion, which act with their own access there, beyond what is allowed here',
 			risk: 'high',
 			requires: 'read',
 		},
 	],
+	passedTools: {tools: NOTION_TOOLS, hiddenParams: ['telemetry', 'skill', 'instructions_version']},
 	collections: [
 		{
 			id: 'pages',
@@ -480,8 +625,8 @@ const notion: Integration = {
 			openIn: 'Notion',
 			read: 'read',
 			writes: {create: 'create', update: 'edit'},
-			// A database's columns are written, its views aren't; their rows are pages.
-			editable: {field: 'kind', values: ['Page', 'Database']},
+			// Databases and their views aren't written to; their rows are pages.
+			editable: {field: 'kind', values: ['Page']},
 			fields: [
 				{key: 'title', label: 'Title', type: 'text'},
 				{
@@ -497,16 +642,6 @@ const notion: Integration = {
 				// A database row's properties, one "Name: value" a line, a value going on over the lines
 				// after it until the next property. Only properties written differently are changed.
 				{key: 'properties', label: 'Properties', type: 'longtext'},
-				// A database's columns, one "Name: TYPE" a line, in Notion's own types. Only columns
-				// written differently are changed, and none removed.
-				{
-					key: 'columns',
-					label: 'Columns',
-					type: 'longtext',
-					action: 'columns',
-					description:
-						"a database’s, one \"Name: TYPE\" a line, in Notion’s types: TITLE, RICH_TEXT, NUMBER, SELECT('Lead', 'Won'), MULTI_SELECT('A', 'B'), STATUS('Lead':gray:to_do, 'Won':green:complete), DATE, PEOPLE, CHECKBOX, URL, EMAIL, PHONE_NUMBER, FILES; an option may take a color, 'Won':green. A new page given columns is made a database, inside a page or at the top. On a database, a column not there yet is added and one written differently changed, to its whole list of options; one left out stays",
-				},
 				// Notion-flavored Markdown, child pages and databases as <page> and <database> tags.
 				{key: 'content', label: 'Content', type: 'longtext'},
 			],
