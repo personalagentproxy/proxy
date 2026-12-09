@@ -1,6 +1,6 @@
 import type {ChatAttachment} from '@proxy/contracts/harness';
 import {attachedParts} from '@proxy/utils/harness';
-import {BellIcon, ChevronRightIcon, CornerDownRightIcon, LoaderCircleIcon} from 'lucide-react';
+import {BellIcon, ChevronRightIcon, LoaderCircleIcon} from 'lucide-react';
 import {Fragment, useMemo, useState} from 'react';
 import {Link} from 'react-router';
 import {SentChip} from '@/components/chat/attachments';
@@ -86,24 +86,6 @@ export function TimeMarker({at}: {at: string}) {
 	return (
 		<p className="pt-2 pb-1 text-center text-xs font-medium text-muted-foreground">
 			<time dateTime={at}>{markedTime(at)}</time>
-		</p>
-	);
-}
-
-/**
- * A sub-agent the persona started: a quiet line by an arrow, its title, shimmering as the Working
- * line does while it is at work. What it says is its persona's to read, not the person's.
- */
-export function SubAgentLine({title, working = false}: {title: string; working?: boolean}) {
-	return (
-		<p className="flex min-w-0 items-start gap-2 text-sm leading-relaxed text-muted-foreground">
-			{/* Centred on the line's first row. */}
-			<span className="flex h-[1.625em] shrink-0 items-center">
-				<CornerDownRightIcon className="size-[15px]" aria-hidden />
-			</span>
-			<span className={cn('min-w-0 truncate', working && 'shimmer motion-reduce:shimmer-none')}>
-				{title}
-			</span>
 		</p>
 	);
 }

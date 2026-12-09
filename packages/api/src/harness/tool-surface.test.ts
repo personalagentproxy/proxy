@@ -20,26 +20,24 @@ mock.module('../mcp/tools', () => ({...mcpTools, callMcpTool}));
 const listAgentConnections = mock();
 mock.module('../agent-side/tools', () => ({listAgentConnections}));
 mock.module('../records/connectors', () => ({connectorFor: () => ({list: mock(), get: mock(), changes: mock()})}));
-const {isGateTool, THREAD_TOOLS, threadTools, toolSurfaceFor} = await import('./tool-surface');
+const {CHAT_TOOLS, isGateTool, SUB_AGENT_TOOLS, threadTools, toolSurfaceFor} = await import('./tool-surface');
 const EMAILS_READ = findCollection(findIntegration('google') ?? {collections: []}, 'emails')?.read ?? '';
 
 type Params = {properties: Record<string, unknown>; required: string[]};
 
 function tool(name: string) {
-	const found = THREAD_TOOLS.find((candidate) => candidate.name === name);
+	const found = [...CHAT_TOOLS, ...SUB_AGENT_TOOLS].find((candidate) => candidate.name === name);
 	if (!found) {
-		throw new Error(`No chat tool ${name}`);
+		throw new Error(`No tool ${name}`);
 	}
 	return {...found, parameters: found.parameters as Params};
 }
 
 describe('a chat’s tools', () => {
-	test('are the MCP server’s script, a message to the person, a sleep, setting an alert and cancelling one, and starting a sub-agent and messaging one', () => {
-		expect(THREAD_TOOLS.map((candidate) => candidate.name)).toEqual(['script', 'send_to_person', 'sleep_until', 'set_alert', 'cancel_alert', 'create_subagent', 'send_to_subagent']);
+	test('are starting a sub-agent and messaging one, and setting an alert and cancelling one: no script, since its sub-agents do the work', () => {
+		expect(CHAT_TOOLS.map((candidate) => candidate.name)).toEqual(['create_subagent', 'send_to_subagent', 'set_alert', 'cancel_alert']);
 		expect(tool('create_subagent').parameters.required).toEqual(['title', 'brief']);
 		expect(tool('send_to_subagent').parameters.required).toEqual(['subagent', 'text']);
-		expect(tool('send_to_person').parameters.required).toEqual(['text']);
-		expect(tool('send_to_person').description).toContain('Tells the person something while you go on');
 		expect(tool('set_alert').parameters.required).toEqual(['title', 'brief']);
 		expect(tool('cancel_alert').parameters.required).toEqual(['id']);
 	});
@@ -59,7 +57,7 @@ describe('a chat’s tools', () => {
 			harnessSession: null,
 			createdAt: new Date(),
 		};
-		expect(threadTools(base)).toBe(THREAD_TOOLS);
+		expect(threadTools(base)).toBe(CHAT_TOOLS);
 	});
 
 	test('a sub-agent has the script, a message to the chat it works for and a sleep alone', () => {
@@ -77,7 +75,8 @@ describe('a chat’s tools', () => {
 			harnessSession: null,
 			createdAt: new Date(),
 		};
-		expect(threadTools(base).map((candidate) => candidate.name)).toEqual(['script', 'send_to_parent', 'sleep_until']);
+		expect(threadTools(base)).toBe(SUB_AGENT_TOOLS);
+		expect(SUB_AGENT_TOOLS.map((candidate) => candidate.name)).toEqual(['script', 'send_to_parent', 'sleep_until']);
 	});
 
 	test('the script takes no task, and starts and finishes none: the loop keeps its task', () => {
@@ -115,6 +114,8 @@ describe('running a call inline', () => {
 		createdAt: now,
 	};
 	const job = {jobId: 'job-1', workerId: 'w1', threadId: 'chat-1'};
+	// A sub-agent of the chat, which does its work, with its own inference job running its turn.
+	const sub: ThreadRow = {...thread, id: 'sub-1', subAgentOfId: 'chat-1', parentCallId: 'c0', title: 'Read the contract'};
 	const alert: AlertRow = {
 		id: 'alert-1',
 		orgId: 'org-1',
@@ -137,6 +138,7 @@ describe('running a call inline', () => {
 	let store: FakeStore;
 	const surface = () => toolSurfaceFor(store, thread, {id: 'job-1'}, 'w1', () => now);
 	const run = (name: string, args: string, id = 'c1') => surface().execute({id, name, arguments: args});
+	const subRun = (name: string, args: string, id = 'c1') => toolSurfaceFor(store, sub, {id: 'job-1'}, 'w1', () => now).execute({id, name, arguments: args});
 
 	beforeEach(() => {
 		mock.clearAllMocks();
@@ -166,7 +168,7 @@ describe('running a call inline', () => {
 	});
 
 	test('gives the harness the chat’s tools', () => {
-		expect(surface().tools.map((candidate) => candidate.name)).toEqual(['script', 'send_to_person', 'sleep_until', 'set_alert', 'cancel_alert', 'create_subagent', 'send_to_subagent']);
+		expect(surface().tools.map((candidate) => candidate.name)).toEqual(['create_subagent', 'send_to_subagent', 'set_alert', 'cancel_alert']);
 		expect(surface().tools.every((candidate) => !candidate.readOnly)).toBe(true);
 	});
 
@@ -198,9 +200,12 @@ describe('running a call inline', () => {
 		expect(store.startSubAgentInline).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({model: 'sonnet'}));
 	});
 
-	test('a chat has no send_to_parent, and a sub-agent none of a chat’s calls but its own', async () => {
-		expect((await run('send_to_parent', JSON.stringify({text: 'Hi'}))).unwrap()).toEqual({text: expect.stringContaining('send_to_parent'), isError: true});
-		const sub = {...thread, id: 'sub-1', subAgentOfId: thread.id, parentCallId: 'c0'};
+	test('a chat has none of a sub-agent’s calls, doing no work itself, and a sub-agent none of a chat’s calls but its own', async () => {
+		for (const name of ['send_to_parent', 'script', 'sleep_until', 'send_to_person']) {
+			expect((await run(name, JSON.stringify({text: 'Hi', code: 'return 1', seconds: 60}))).unwrap()).toEqual({text: `There is no tool ${name}.`, isError: true});
+		}
+		expect(callMcpTool).not.toHaveBeenCalled();
+		expect(store.scheduleWake).not.toHaveBeenCalled();
 		const subSurface = toolSurfaceFor(store, sub, {id: 'job-2'}, 'w1', () => now);
 		expect(subSurface.tools.map((candidate) => candidate.name)).toEqual(['script', 'send_to_parent', 'sleep_until']);
 		for (const name of ['send_to_person', 'set_alert', 'create_subagent']) {
@@ -213,58 +218,52 @@ describe('running a call inline', () => {
 		expect((await subSurface.execute({id: 'c1', name: 'send_to_parent', arguments: JSON.stringify({text: 'Halfway.'})})).isErr()).toBe(true);
 	});
 
-	test('a script goes through the MCP dispatch as the agent acting as the member, for the chat’s task, a refusal answered as an error, and a long result cut', async () => {
+	test('a sub-agent’s script goes through the MCP dispatch as the agent acting as the member, for its task, a refusal answered as an error, and a long result cut', async () => {
 		const code = 'return pap.call("mail-1", "emails_list")';
-		expect((await run('script', JSON.stringify({code}))).unwrap()).toEqual({text: '{"records":[]}', isError: false});
+		expect((await subRun('script', JSON.stringify({code}))).unwrap()).toEqual({text: '{"records":[]}', isError: false});
 		expect(callMcpTool).toHaveBeenCalledWith(signedIn, {code, task: 'task-1'}, 'harness');
 
 		callMcpTool.mockResolvedValue({content: [{type: 'text', text: 'This login may not run emails_send.'}], isError: true});
-		expect((await run('script', JSON.stringify({code: 'return pap.call("mail-1", "emails_send")'}))).unwrap()).toEqual({text: 'This login may not run emails_send.', isError: true});
+		expect((await subRun('script', JSON.stringify({code: 'return pap.call("mail-1", "emails_send")'}))).unwrap()).toEqual({text: 'This login may not run emails_send.', isError: true});
 
 		callMcpTool.mockResolvedValue({content: [{type: 'text', text: 'x'.repeat(70_000)}]});
-		const long = (await run('script', JSON.stringify({code}))).unwrap();
+		const long = (await subRun('script', JSON.stringify({code}))).unwrap();
 		expect(long.text.length).toBeLessThan(61_000);
 		expect(long.text).toEndWith('[Cut: the result was 70000 characters long.]');
 	});
 
-	test('a tool the chat hasn’t got, and arguments that aren’t a JSON object, are answered as errors, and nothing is run', async () => {
-		expect((await run('read', '{}')).unwrap()).toEqual({text: 'There is no tool read.', isError: true});
+	test('a tool the thread hasn’t got, and arguments that aren’t a JSON object, are answered as errors, and nothing is run', async () => {
+		expect((await subRun('read', '{}')).unwrap()).toEqual({text: 'There is no tool read.', isError: true});
 		expect((await run('fly', '{"to":"Lisbon"}')).unwrap()).toEqual({text: 'There is no tool fly.', isError: true});
-		expect((await run('script', 'not json')).unwrap()).toEqual({text: 'The arguments were not a JSON object.', isError: true});
-		expect((await run('sleep_until', '[1]')).unwrap()).toEqual({text: 'The arguments were not a JSON object.', isError: true});
+		expect((await subRun('script', 'not json')).unwrap()).toEqual({text: 'The arguments were not a JSON object.', isError: true});
+		expect((await subRun('sleep_until', '[1]')).unwrap()).toEqual({text: 'The arguments were not a JSON object.', isError: true});
 		expect(callMcpTool).not.toHaveBeenCalled();
 		expect(store.scheduleWake).not.toHaveBeenCalled();
 	});
 
-	test('a sleep has the chat woken at the time, and its answer ends the turn; without a time it is refused', async () => {
-		expect((await run('sleep_until', '{"seconds":60}')).unwrap()).toEqual({
+	test('a sleep has the sub-agent woken at the time, and its answer ends the turn; without a time it is refused', async () => {
+		expect((await subRun('sleep_until', '{"seconds":60}')).unwrap()).toEqual({
 			text: 'Sleeping until 2026-10-21T10:01:00.000Z. You will be woken then, or earlier by a message.',
 			isError: false,
 			endTurn: true,
 		});
-		expect(store.scheduleWake).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', new Date('2026-10-21T10:01:00Z'));
+		expect(store.scheduleWake).toHaveBeenCalledWith('job-1', 'w1', 'sub-1', new Date('2026-10-21T10:01:00Z'));
 
-		expect((await run('sleep_until', '{}')).unwrap()).toEqual({text: 'Give until, a time in ISO 8601, or seconds from now.', isError: true});
+		expect((await subRun('sleep_until', '{}')).unwrap()).toEqual({text: 'Give until, a time in ISO 8601, or seconds from now.', isError: true});
 		expect(store.scheduleWake).toHaveBeenCalledTimes(1);
 
 		store.scheduleWake.mockResolvedValue(Ok(false));
-		expect((await run('sleep_until', '{"seconds":60}')).unwrapErr().kind).toBe('conflict');
+		expect((await subRun('sleep_until', '{"seconds":60}')).unwrapErr().kind).toBe('conflict');
 	});
 
 	test('a sleep is counted from when the call is made, not from when the turn began', async () => {
 		// The turn began at ten; the model asks for a minute's sleep three minutes into it.
 		let time = now;
-		const late = toolSurfaceFor(store, thread, {id: 'job-1'}, 'w1', () => time);
+		const late = toolSurfaceFor(store, sub, {id: 'job-1'}, 'w1', () => time);
 		time = new Date('2026-10-21T10:03:00Z');
 
 		expect((await late.execute({id: 'c1', name: 'sleep_until', arguments: '{"seconds":60}'})).unwrap()).toMatchObject({text: expect.stringContaining('Sleeping until 2026-10-21T10:04:00.000Z')});
-		expect(store.scheduleWake).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', new Date('2026-10-21T10:04:00Z'));
-	});
-
-	test('a message to the person is answered at once, nothing written for it: the call is what the person reads', async () => {
-		expect((await run('send_to_person', '{"text":"Halfway through the invoices."}')).unwrap()).toEqual({text: 'Sent.', isError: false});
-		expect((await run('send_to_person', '{}')).unwrap()).toEqual({text: 'Give text, the message.', isError: true});
-		expect(store.appendTurnEntries).not.toHaveBeenCalled();
+		expect(store.scheduleWake).toHaveBeenCalledWith('job-1', 'w1', 'sub-1', new Date('2026-10-21T10:04:00Z'));
 	});
 
 	test('set_alert sets the alert on its own, fenced by the job, a watch on the connections the agent may read with the collection, and answers with it; cancel_alert deletes one', async () => {
@@ -307,9 +306,8 @@ describe('running a call inline', () => {
 	});
 
 	test('never writes to the log, nor ends the job: the result is the worker’s to write', async () => {
-		await run('script', '{"code":"return 1"}');
-		await run('sleep_until', '{"seconds":60}');
-		await run('send_to_person', '{"text":"Hi"}');
+		await subRun('script', '{"code":"return 1"}');
+		await subRun('sleep_until', '{"seconds":60}');
 		await run('set_alert', '{"title":"Call Dana","brief":"Remind them.","at":"2026-10-22T07:30:00Z"}');
 		expect(store.appendTurnEntries).not.toHaveBeenCalled();
 		expect(store.completeToolJob).not.toHaveBeenCalled();
@@ -348,13 +346,13 @@ describe('running a call inline', () => {
 		store.listPendingMessages.mockResolvedValueOnce(Ok([landed('m1', 'person', 'Use March instead'), landed('m2', 'event', 'Dana replied.'), landed('m3', 'person', 'And April')]));
 		store.listPendingMessages.mockResolvedValueOnce(Ok([landed('m1', 'person', 'Use March instead'), landed('m2', 'event', 'Dana replied.'), landed('m3', 'person', 'And April')]));
 
-		const first = await steering.execute({id: 'c1', name: 'send_to_person', arguments: '{"text":"Looking."}'});
-		const second = await steering.execute({id: 'c2', name: 'send_to_person', arguments: '{"text":"Still looking."}'});
-		const third = await steering.execute({id: 'c3', name: 'send_to_person', arguments: '{"text":"Almost."}'});
+		const first = await steering.execute({id: 'c1', name: 'cancel_alert', arguments: '{"id":"alert-1"}'});
+		const second = await steering.execute({id: 'c2', name: 'cancel_alert', arguments: '{"id":"alert-2"}'});
+		const third = await steering.execute({id: 'c3', name: 'cancel_alert', arguments: '{"id":"alert-3"}'});
 
-		expect(first.unwrap()).toEqual({text: 'Sent.', isError: false, meanwhile: ['Use March instead', `${EVENT_LEAD}\n\nDana replied.`]});
-		expect(second.unwrap()).toEqual({text: 'Sent.', isError: false, meanwhile: ['And April']});
-		expect(third.unwrap()).toEqual({text: 'Sent.', isError: false});
+		expect(first.unwrap()).toEqual({text: 'Cancelled the alert alert-1.', isError: false, meanwhile: ['Use March instead', `${EVENT_LEAD}\n\nDana replied.`]});
+		expect(second.unwrap()).toEqual({text: 'Cancelled the alert alert-2.', isError: false, meanwhile: ['And April']});
+		expect(third.unwrap()).toEqual({text: 'Cancelled the alert alert-3.', isError: false});
 		expect(store.listPendingMessages).toHaveBeenCalledWith('chat-1');
 		expect([...delivered]).toEqual([
 			['c1', ['m1', 'm2']],
@@ -364,17 +362,18 @@ describe('running a call inline', () => {
 
 	test('a call that ends the turn carries nothing, and what came can’t be read is left to wait, the answer going without it', async () => {
 		const delivered = new Map<string, string[]>();
-		const steering = toolSurfaceFor(store, thread, {id: 'job-1'}, 'w1', () => now, delivered);
+		const sleeping = toolSurfaceFor(store, sub, {id: 'job-1'}, 'w1', () => now, delivered);
 		store.scheduleWake.mockResolvedValue(Ok(true));
 		store.listPendingMessages.mockResolvedValue(Ok([landed('m1', 'person', 'Use March instead')]));
 
-		const slept = await steering.execute({id: 'c1', name: 'sleep_until', arguments: '{"seconds":60}'});
+		const slept = await sleeping.execute({id: 'c1', name: 'sleep_until', arguments: '{"seconds":60}'});
 		expect(slept.unwrap()).toMatchObject({endTurn: true});
 		expect(slept.unwrap()).not.toHaveProperty('meanwhile');
 
+		const steering = toolSurfaceFor(store, thread, {id: 'job-1'}, 'w1', () => now, delivered);
 		store.listPendingMessages.mockResolvedValue(Err(ApiErr.dbError(new Error('down'))));
-		const told = await steering.execute({id: 'c2', name: 'send_to_person', arguments: '{"text":"Looking."}'});
-		expect(told.unwrap()).toEqual({text: 'Sent.', isError: false});
+		const told = await steering.execute({id: 'c2', name: 'cancel_alert', arguments: '{"id":"alert-1"}'});
+		expect(told.unwrap()).toEqual({text: 'Cancelled the alert alert-1.', isError: false});
 		expect(delivered.size).toBe(0);
 	});
 });

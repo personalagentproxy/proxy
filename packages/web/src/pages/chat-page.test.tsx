@@ -676,24 +676,6 @@ describe('ChatPage', () => {
 			expect(screen.queryByText(/in the background/)).toBeNull();
 		});
 
-		test('shows a sub-agent the persona started as a quiet line, which opens nothing', async () => {
-			renderChatPage({
-				views: {
-					general: chat(general, [
-						said('m1', 'person', 'Check the invoices'),
-						{
-							...said('m2', 'event', 'Started a sub-agent'),
-							subAgent: {id: 'sub-1', title: 'Read the October invoices', working: true},
-						},
-					]),
-				},
-			});
-
-			const line = await screen.findByText('Read the October invoices');
-			expect(line.closest('a')).toBeNull();
-			expect(screen.queryByText('Started a sub-agent')).toBeNull();
-		});
-
 		test('shows the pictures an answer kept where its words put them, any other file it kept as a chip, and loads no picture from anywhere else', async () => {
 			const drive = `${window.location.origin}/acme/connections/drive-1`;
 			const chart = {

@@ -29,8 +29,8 @@ import {type Delivered, type ToolSurfaceStore, toolSurfaceFor} from './tool-surf
  * mid-turn leaves what was done; the first such entry carries the system prompt. What is left as
  * the turn is done, the model's last words and the calls it left open, goes in with the job's
  * end, each open call planned (chat-rules.ts planCall): a tool job, due now or, for a sleep,
- * when the sleep ends; or an answer at once, which is what a message to the person gets, and a
- * call with arguments that are no good. An answer with no calls ends the chat's turn, its task
+ * when the sleep ends; or an answer at once, which is what starting a sub-agent and messaging one
+ * get, and a call with arguments that are no good. An answer with no calls ends the chat's turn, its task
  * finished, and tells nobody else: the member reads it in the chat. A harness that keeps a
  * session between turns leaves it on the chat then, with its id, and is given it back only while
  * the chat's turns are its: a chat whose persona moved to another harness starts there without
@@ -45,14 +45,15 @@ import {type Delivered, type ToolSurfaceStore, toolSurfaceFor} from './tool-surf
  * kept on their account too, for the card, as best it can be: a failure to keep it is logged, and
  * the turn goes on. An answer of nothing, no words and no calls, is written as that said: the
  * person would otherwise see nothing, and the model refuses a log with an empty turn in it; but
- * one to an alert that came, rather than to the person, may pass in silence. The harness and the
+ * one to an alert or a sub-agent's message that came, rather than to the person, may pass in
+ * silence. The harness and the
  * model are the persona's, as they are at each turn, a sub-agent's model the one it was started on
  * where it was given one, and each answer is written
  * with the two it ran on, and with the files it shows the person, pictures among its words that
  * link to files the agent may read, each at the version it holds then (native/files/chat.ts), as
  * best they can be read: one that can't is left a link, and the answer is written all the same.
  * The answer is written with the system prompt the model was sent, which is built from the login's
- * grants as they are then and the alerts set in the chat, by id, so it can cancel one, so that
+ * grants as they are then, the chat's sub-agents, and the alerts set in the chat, by id, so it can cancel one, so that
  * what the model read can be told later; the rest of the request is rebuilt from the log. A wake
  * job, the wake-up after a sleep the harness answered itself, is run the same way, the harness
  * told it was woken. Without a harness for the chat, as a server without an OpenRouter key has
@@ -87,13 +88,10 @@ export type InferenceStore = Pick<
 	ToolSurfaceStore;
 
 // How a chat's agent is to go about it: one ongoing conversation with the person, whose messages
-// come into it, each request worked on and answered there.
+// come into it, every piece of work handed to a sub-agent, as it can't reach their accounts
+// itself, and answered there as though it did the work.
 const CHAT_FLOW =
-	'You are talking with the person in their chat with you on Personal Agent Proxy’s Chat page: one ongoing conversation, where their messages, and the alerts you set, come in. Work on each request as it comes, with what was said before in mind. Answer in short Markdown: sentences, a list or table where clearer, no headings. To show the person a picture, such as a chart or a screenshot, have it put in a drive and write it as a Markdown image of its Link: ![what it shows](Link); a picture anywhere else is shown as a link only. Work in scripts; check pap.tools before using a tool you haven’t used. Your task is kept for you. For something at a time, or something new in their accounts, set an alert: it comes back to this chat. To ask something you can’t go on without, answer with the question and no tool call. An answer without a tool call ends your turn: say what you did and found, with the names, ids, dates and numbers that matter, and what you couldn’t do. When an alert comes and there is nothing worth telling the person, you may answer with nothing. Don’t mention summaries of the conversation.';
-
-// What a chat's agent is told of sub-agents: what they are for, and how to wait for them.
-const SUB_AGENTS =
-	'For sizeable parts of this work that can run side by side, start sub-agents rather than doing each in turn: each works on its brief with your access and answers you with a message, which wakes you. While they work, tell the person in a few words what you are looking into and end your turn, or sleep; never have one ask the person anything. Message a sub-agent only about its own work, and start a new one for anything else. Where create_subagent offers a model, give each the weakest that does its part well. Its messages show to the person as quiet lines: pass on what matters in your own answer.';
+	'You are talking with the person in their chat with you on Personal Agent Proxy’s Chat page: one ongoing conversation, where their messages, the alerts you set and what your sub-agents say come in. You can’t reach their accounts yourself: sub-agents do all the work for you, each with your access, so the pap calls these instructions name go in a sub-agent’s brief, with everything it needs from the conversation, such as the ids of the files the person attached. Start a new sub-agent for each new request from the person, one for the whole request even across accounts, and several only for separate, sizeable parts that can run side by side. Message one already started only when what the person says is about its work: a follow-up on what it found, an answer to its question, an update, or a change to what it is doing. Where create_subagent offers a model, give each the weakest that does its part well. While sub-agents work, tell the person in a few words what you are looking into and end your turn: what each says comes to you as a message, which wakes you. Never mention sub-agents, briefs or messages: to the person, you do the work. Answer in short Markdown: sentences, a list or table where clearer, no headings. Pass on what was found with the names, ids, dates and numbers that matter, and what couldn’t be done. When a sub-agent’s message needs no word to the person yet, as while others are still at work, answer with nothing. To show the person a picture, such as a chart or a screenshot, have it put in a drive and write it as a Markdown image of its Link: ![what it shows](Link); a picture anywhere else is shown as a link only. For something at a time, or something new in their accounts, set an alert rather than a sub-agent: it comes back to this chat, where you hand what it calls for to a sub-agent. When an alert comes and there is nothing worth telling the person, you may answer with nothing. Don’t mention summaries of the conversation.';
 
 // How a sub-agent is to go about it: a brief, its tools, and messages to and from the chat's agent
 // it works for, which alone reads what it says.
@@ -112,16 +110,16 @@ const MAX_STOPPED_LISTED = 10;
 
 // The chat's sub-agents, for its system prompt: what it has started, by id, and what each is
 // doing now, which a summary of the log might have lost; of those that have stopped, the latest,
-// with how many older ones there are. Nothing where it has started none.
-function roster(subAgents: SubAgentRow[]): string[] {
+// with how many older ones there are.
+function roster(subAgents: SubAgentRow[]): string {
 	if (subAgents.length === 0) {
-		return [];
+		return 'You have no sub-agents yet.';
 	}
 	const stopped = subAgents.filter((subAgent) => subAgent.state.kind === 'stopped');
 	const unlisted = new Set(stopped.slice(0, -MAX_STOPPED_LISTED).map((subAgent) => subAgent.id));
 	const listed = subAgents.filter((subAgent) => !unlisted.has(subAgent.id)).map(rosterLine);
 	const older = unlisted.size === 0 ? [] : [`- ${unlisted.size} older stopped ones, not listed`];
-	return [`Your sub-agents:\n${[...older, ...listed].join('\n')}`];
+	return `Your sub-agents:\n${[...older, ...listed].join('\n')}`;
 }
 
 // The person's time zone as the agent is told it, or that it isn't known.
@@ -165,8 +163,8 @@ type TurnOutcome =
 	  }
 	| {kind: 'failed'; error: ApiError; retry: boolean; limitReached?: {resetsAt: Date | null}};
 
-// The answer as it goes in the log: an answer of nothing says so, but for one to an alert that came
-// rather than to the person, which the agent may let pass in silence; the page shows no answer
+// The answer as it goes in the log: an answer of nothing says so, but for one to an alert or a
+// sub-agent's message that came rather than to the person, which the agent may let pass in silence; the page shows no answer
 // without words, and the model doesn't read it again.
 function said(entries: EntryRow[], turn: {text: string; toolCalls: ToolCall[]}): string {
 	if (turn.text.trim() !== '' || turn.toolCalls.length > 0) {
@@ -208,11 +206,11 @@ function systemPrompt(store: InferenceStore, thread: ThreadRow, signedIn: Signed
 			const instructions = $(await agentInstructions(signedIn, SUB_AGENT_FLOW, folder));
 			return [instructions, `The time now is ${now.toISOString()}.`].join('\n\n');
 		}
-		const instructions = $(await agentInstructions(signedIn, `${CHAT_FLOW} ${SUB_AGENTS}`, folder));
+		const instructions = $(await agentInstructions(signedIn, CHAT_FLOW, folder));
 		const subAgents = roster($(await store.listSubAgents(thread.id, now)));
 		const alerts = alertsParagraph($(await store.listChatAlerts(thread.id)));
 		const timeZone = $(await store.getUserTimeZone(thread.userId));
-		return [instructions, ...subAgents, alerts, `The time now is ${now.toISOString()}. ${timeZoneLine(timeZone)}`].join('\n\n');
+		return [instructions, subAgents, alerts, `The time now is ${now.toISOString()}. ${timeZoneLine(timeZone)}`].join('\n\n');
 	});
 }
 

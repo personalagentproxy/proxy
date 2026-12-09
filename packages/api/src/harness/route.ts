@@ -2,7 +2,7 @@ import {Err, Ok, type Result} from 'ts-results-es';
 import type {z} from 'zod';
 
 import {ApiErr, type ApiError, Do, parseSchema, requirePresent} from '@proxy/utils';
-import {callArguments, CREATE_SUBAGENT_TOOL, keepMarks, personMessageArgs, preview, SEND_TO_PERSON_TOOL, SEND_TO_SUBAGENT_TOOL, subAgentMessageArgs, toAvatarColor} from '@proxy/utils/harness';
+import {callArguments, keepMarks, personMessageArgs, preview, SEND_TO_PERSON_TOOL, toAvatarColor} from '@proxy/utils/harness';
 import type {ChatRow, DraftAttachment, LastMessage, Persona, PersonaModel, PersonaRow, ThreadRow} from '@proxy/db/harness';
 import {
 	type chatAnswersSchema,
@@ -327,28 +327,16 @@ function handleMarkReadRoute(store: ChatStore, request: AuthenticatedRequest): P
 	});
 }
 
-// The calls a chat shows: its messages to the person, the sub-agents it started, and its
-// follow-ups to them.
-const CHAT_CALLS = [...SHOWN_CALLS, CREATE_SUBAGENT_TOOL, SEND_TO_SUBAGENT_TOOL];
-
 // What a chat shows (db/harness getChat), each message with the files it went with: what the
-// person said; the events that came into it, but for what its sub-agents said, which the persona
-// reads and passes on; what the persona answered in words, then what it told the person and the
-// sub-agents it started as it went in the same step, each sub-agent as a quiet line; not the calls
-// it worked through.
+// person said; the alerts that came into it, not what its sub-agents said, which the persona reads
+// and passes on; what the persona answered in words, then what it told the person as it went in
+// the same step; not the calls it worked through, nor its sub-agents, whose work is its own as the
+// person sees it.
 function chatShown(chat: ChatRow, files: RouteFiles): ChatMessage[] {
 	const attachmentsOf = (entryId: string) => chat.attachments.filter((attachment) => attachment.entryId === entryId).map(files.shown);
-	const subAgentOf = new Map(chat.subAgents.flatMap((subAgent) => (subAgent.parentCallId === null ? [] : [[subAgent.parentCallId, subAgent] as const])));
-	const subAgentById = new Map(chat.subAgents.map((subAgent) => [subAgent.id, subAgent] as const));
-	// A sub-agent's line, where the persona started it or sent it more: at work as the sub-agent is,
-	// the latest line of each alone (lastLines).
-	const subAgentLine = (subAgent: ChatRow['subAgents'][number], id: string, at: string): ChatMessage => {
-		const title = subAgent.title ?? 'Sub-agent';
-		return {id, kind: 'event', text: title, isError: false, at, attachments: [], subAgent: {id: subAgent.id, title, working: subAgent.state.kind !== 'stopped'}};
-	};
-	const shown = chat.entries.flatMap((entry): ChatMessage[] => {
+	return chat.entries.flatMap((entry): ChatMessage[] => {
 		const at = entry.createdAt.toISOString();
-		if (entry.kind === 'event' && entry.callId !== null && subAgentOf.has(entry.callId)) {
+		if (entry.kind === 'event' && entry.callId !== null) {
 			return [];
 		}
 		if (entry.kind === 'event') {
@@ -362,35 +350,10 @@ function chatShown(chat: ChatRow, files: RouteFiles): ChatMessage[] {
 		}
 		const said: ChatMessage[] = entry.text === '' ? [] : [{id: entry.id, kind: 'assistant', text: entry.text, isError: entry.isError, at, attachments: attachmentsOf(entry.id)}];
 		const told = (entry.toolCalls ?? []).flatMap((call): ChatMessage[] => {
-			const started = call.name === CREATE_SUBAGENT_TOOL ? subAgentOf.get(call.id) : undefined;
-			const messaged = call.name === SEND_TO_SUBAGENT_TOOL ? subAgentById.get(subAgentMessageArgs(callArguments(call))?.subagent ?? '') : undefined;
-			const subAgent = started ?? messaged;
-			if (subAgent) {
-				return [subAgentLine(subAgent, `${entry.id}:${call.id}`, at)];
-			}
 			const message = call.name === SEND_TO_PERSON_TOOL ? personMessageArgs(callArguments(call)) : null;
 			return message ? [{id: `${entry.id}:${call.id}`, kind: 'assistant', text: message.text, isError: false, at, attachments: []}] : [];
 		});
 		return [...said, ...told];
-	});
-	return lastLines(shown);
-}
-
-// The shown with only the latest line of each sub-agent at work, as it is: an earlier one, where it
-// started or was sent more before, is over.
-function lastLines(shown: ChatMessage[]): ChatMessage[] {
-	const latest = new Map<string, number>();
-	shown.forEach((message, index) => {
-		if (message.subAgent) {
-			latest.set(message.subAgent.id, index);
-		}
-	});
-	return shown.map((message, index) => {
-		const {subAgent} = message;
-		if (!subAgent || !subAgent.working || latest.get(subAgent.id) === index) {
-			return message;
-		}
-		return {...message, subAgent: {...subAgent, working: false}};
 	});
 }
 
@@ -401,14 +364,14 @@ function handleGetChatRoute(store: ChatStore, harnesses: Harnesses, files: Route
 		const persona = $(await requirePersona(store, viewer, request));
 		const begun = $(await ensureChat(store, viewer, persona));
 		const now = new Date();
-		const [found, draft, waiting] = await Promise.all([store.getChat(begun.id, CHAT_CALLS, now), store.getChatDraft(begun.id), store.listDraftAttachments(begun.id)]);
+		const [found, draft, waiting] = await Promise.all([store.getChat(begun.id, SHOWN_CALLS, now), store.getChatDraft(begun.id), store.listDraftAttachments(begun.id)]);
 		const chat = $(requirePresent($(found), ApiErr.notFound('chat', begun.id)));
 		const {state} = chat;
 		return {
 			id: chat.id,
 			persona: toPersona(harnesses, viewer, persona),
 			state: state.kind === 'asleep' ? {kind: 'asleep', until: state.until.toISOString()} : state,
-			// At work as long as it hasn't stopped: a chat whose agent sleeps until it wakes is still at it.
+			// At work as long as it hasn't stopped: a chat whose agent sleeps until it wakes, or whose sub-agents work (db/harness getChat), is still at it.
 			busy: state.kind !== 'stopped',
 			messages: chatShown(chat, files),
 			alerts: chat.alerts,

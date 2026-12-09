@@ -116,7 +116,7 @@ beforeEach(() => {
 });
 
 describe('runInference', () => {
-	test('runs the model on the chat’s log, with the chat’s prompt and the alerts set in it, in the persona’s folder, and plans its calls: the person told at once, a sleep when it ends, a script now', async () => {
+	test('runs the model on the chat’s log, with the chat’s prompt, its sub-agents and the alerts set in it, in the persona’s folder, and plans its calls: one it hasn’t got, as a script, a job that says so', async () => {
 		const {runInference} = await import('./inference');
 		const alert = {
 			id: 'alert-1',
@@ -174,6 +174,10 @@ describe('runInference', () => {
 		expect(flow).toContain('one ongoing conversation');
 		expect(flow).toContain('it comes back to this chat');
 		expect(flow).toContain('When an alert comes and there is nothing worth telling the person, you may answer with nothing.');
+		// It hands every piece of work to a sub-agent, and doesn't tell the person so.
+		expect(flow).toContain('You can’t reach their accounts yourself: sub-agents do all the work for you');
+		expect(flow).toContain('Start a new sub-agent for each new request from the person');
+		expect(flow).toContain('Never mention sub-agents, briefs or messages: to the person, you do the work.');
 		const request = askForTurn.mock.calls[0]?.[0] as {model: string; messages: Array<Record<string, unknown>>; tools: unknown[]};
 		// With the harness and the model of the persona the chat is with.
 		expect(getThreadModel).toHaveBeenCalledWith(thread);
@@ -184,6 +188,7 @@ describe('runInference', () => {
 		);
 		expect(String(request.messages[0]?.content)).toContain('The time now is 2026-10-21T10:00:00.000Z');
 		expect(String(request.messages[0]?.content)).toContain('The person’s time zone isn’t known');
+		expect(String(request.messages[0]?.content)).toContain('You have no sub-agents yet.');
 		expect(request.messages.slice(1)).toEqual([
 			{role: 'user', content: 'Find my invoices'},
 			{role: 'assistant', content: 'Looking.', tool_calls: [{id: 'c1', type: 'function', function: {name: 'script', arguments: '{"code":"return 1"}'}}]},
@@ -204,11 +209,11 @@ describe('runInference', () => {
 				ranOn: {harness: 'proxy', model: 'claude'},
 			},
 			{
+				// Tools the chat hasn't got, its sub-agents doing the work: each job answers that there is no such tool.
 				plans: {
-					c2: {kind: 'answer', text: 'Sent.', isError: false},
-					c3: {kind: 'job', runAt: new Date('2026-10-21T10:01:00Z')},
+					c2: {kind: 'job', runAt: now},
+					c3: {kind: 'job', runAt: now},
 					c4: {kind: 'job', runAt: now},
-					// A tool the chat hasn't got: its job answers that there is no such tool.
 					c5: {kind: 'job', runAt: now},
 				},
 			},
@@ -218,13 +223,6 @@ describe('runInference', () => {
 		store.getPersonaName.mockResolvedValue(Ok(null));
 		await runInference(store, on(harness), job, 'w1', false, clock);
 		expect(agentInstructions).toHaveBeenLastCalledWith(expect.anything(), expect.stringContaining('You are talking with the person in their chat'), undefined);
-	});
-
-	test('a message to the person without text is answered with the error at once', async () => {
-		const {runInference} = await import('./inference');
-		askForTurn.mockResolvedValue(Ok({text: '', toolCalls: [{id: 'c2', name: 'send_to_person', arguments: '{}'}], inputTokens: 10, outputTokens: 2}));
-		await runInference(store, on(harness), job, 'w1', false, clock);
-		expect(completeInference).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', expect.anything(), {plans: {c2: {kind: 'answer', text: expect.stringContaining('Give text'), isError: true}}});
 	});
 
 	test('ends its turn on an answer without calls, its task finished with what it said, telling nobody', async () => {
@@ -724,8 +722,8 @@ describe('runInference', () => {
 				],
 				turn: async function* (input) {
 					for (const id of ['c1', 'c2']) {
-						yield {kind: 'tool_call', id, name: 'send_to_person', arguments: '{"text":"Working."}'};
-						const answer = (await input.tools.execute({id, name: 'send_to_person', arguments: '{"text":"Working."}'})).unwrap();
+						yield {kind: 'tool_call', id, name: 'send_to_subagent', arguments: '{"subagent":"sub-1","text":"Also March."}'};
+						const answer = (await input.tools.execute({id, name: 'send_to_subagent', arguments: '{"subagent":"sub-1","text":"Also March."}'})).unwrap();
 						yield {kind: 'tool_result', callId: id, text: answer.text, isError: answer.isError};
 					}
 					yield ended(session);
@@ -769,8 +767,8 @@ describe('runInference', () => {
 				entry('assistant', '', {
 					toolCalls: [
 						{id: 'c1', name: 'script', arguments: '{}'},
-						{id: 'c2', name: 'send_to_person', arguments: '{}'},
-						{id: 'c3', name: 'send_to_person', arguments: '{}'},
+						{id: 'c2', name: 'send_to_subagent', arguments: '{}'},
+						{id: 'c3', name: 'send_to_subagent', arguments: '{}'},
 					],
 				}),
 				entry('tool_result', 'rows', {callId: 'c2'}),
@@ -997,7 +995,7 @@ describe('a chat on a harness that runs its tools itself', () => {
 		const pinned = mock(async (_agent: unknown, text: string) => Ok(text.includes('![') ? [chart] : []));
 		const link = 'https://app.example.com/acme/connections/drive-1?file=file-1';
 		fake.script([
-			{kind: 'tool_call', id: 'c1', name: 'send_to_person', arguments: '{"text":"Looking."}'},
+			{kind: 'tool_call', id: 'c1', name: 'create_subagent', arguments: '{"title":"Find the review","brief":"Find it."}'},
 			{kind: 'tool_result', callId: 'c1', text: 'Sent.', isError: false},
 			{kind: 'tool_call', id: 'c2', name: 'script', arguments: '{"code":"return 1"}'},
 			{kind: 'tool_result', callId: 'c2', text: '1', isError: false},
