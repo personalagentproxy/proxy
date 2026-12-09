@@ -36,7 +36,7 @@ import {
 	sentToSubAgent,
 	started,
 	subAgentStart,
-} from './thread-rules';
+} from './chat-rules';
 import type {HarnessStore} from './store';
 import {alertCall, BAD_SLEEP_ARGS, error, NOT_JSON, noSuchTool, runGateTool, setText, type ToolAnswerStore} from './tool-answers';
 
@@ -52,7 +52,7 @@ import {alertCall, BAD_SLEEP_ARGS, error, NOT_JSON, noSuchTool, runGateTool, set
  * reads, since a script may change something, and `execute`, which runs one inline, mid-turn, for
  * a harness that runs its tools itself; a harness that leaves its calls open never calls it, and
  * the api runs each as a job (tool-job.ts). `execute` does what the job and the answer's plans
- * (thread-rules.ts planCall) do for the call, at once and in a transaction of its own, fenced by
+ * (chat-rules.ts planCall) do for the call, at once and in a transaction of its own, fenced by
  * the turn's job: a script, its calls through the gate; an alert set or cancelled; a sleep as a
  * wake job for the chat, the answer ending the turn. It never writes to the log: what the call
  * answered is the worker's to write, from the `tool_result` event the harness yields for it

@@ -11,7 +11,7 @@ import type {Change, Changes, RecordTarget} from '../records/connector';
 import {integrationOf} from '../utils/connection-actions';
 import {DEFAULT_TIME_ZONE, nextTime} from './alert-repeat';
 import {dueText, matches, matchText, POLL_EVERY_MS} from './alerts';
-import {alertWork} from './thread-rules';
+import {alertWork} from './chat-rules';
 import {watchableConnections, watchedCollection} from './watch-connections';
 import type {HarnessStore} from './store';
 
@@ -23,9 +23,10 @@ import type {HarnessStore} from './store';
  * where the last look left off (`changes`), and what carries any of a watch's words lands, after a
  * check that the agent may still read the connection for the member whose watch it is, all in the
  * transaction that moves the poll's cursor on. What lands goes into the chat the alert was set in,
- * the one it comes to, where it takes up the chat's task, or, one ended long before, starts a new one
- * for the alert (thread-rules.ts alertWork). Every turn is one transaction, so one that fails, or is cut short as the
- * instance stops, writes nothing; it is logged, and comes again in ten minutes from where it was.
+ * the one it comes to, where it takes up the chat's task, or, one ended long before, starts a new
+ * one for the alert (chat-rules.ts alertWork). Every turn is one transaction, so one that fails, or
+ * is cut short as the instance stops, writes nothing; it is logged, and comes again in ten minutes
+ * from where it was.
  */
 
 // How often what is due is looked for, and how many of each kind one sweep takes at most.

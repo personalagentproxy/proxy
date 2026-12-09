@@ -847,7 +847,8 @@ model Sandbox {
 // far they have read it. Every call its agent makes is for the chat's task, as any agent's calls
 // are: one for each stretch of work, finished as a turn ends, taken up again by the next where it
 // was left open, and made anew where it ended long before. A sub-agent's row is a helper of the
-// chat's agent (`subAgentOfId`), with a log of its own, which the chat doesn't show.
+// chat's agent (`subAgentOfId`), with a log of its own, which the chat doesn't show. The table, and
+// the `threadId` of what belongs to a row of it, keep their names from when a chat held threads.
 model AgentThread {
   id      String @id @default(cuid())
   orgId   String
@@ -859,14 +860,8 @@ model AgentThread {
   // The member whose chat it is, or whose chat the sub-agent works in: the agent acts as them in
   // it, reaching what they see, and nobody else sees it.
   userId  String
-  // No longer read or written: a thread's chat, from when every message opened a thread of the
-  // chat. Dropped once no instance running reads it.
-  parentThreadId String?
   // A sub-agent's title, what its agent called it; null for a chat.
   title   String?
-  // No longer read or written: what said a thread's title was a small model's or the member's.
-  // Dropped once no instance running reads it.
-  titleWritten Boolean @default(false)
   // The task its calls are made for: made as the first message or alert sets the chat's agent
   // working, finished each time its turn ends, taken up again by the next within 20 minutes and
   // made anew after that (@proxy/utils/tasks); a sub-agent's is a sub-task of its chat's. Null
@@ -879,9 +874,6 @@ model AgentThread {
   // Which harness last ran a turn on it, by the harness's id (@proxy/backends/harness), kept with
   // the session so one harness is never given another's; null where no harness left anything.
   harness        String?
-  // No longer read or written: what ran a thread, picked in it. A chat runs on its persona's
-  // harness and model, whatever they are at each turn. Dropped once no instance running reads it.
-  chosenHarness  String?
   // A sub-agent's model, by the id its persona's harness lists it under, where its agent started it
   // on one weaker than its own; null runs it on its persona's, as a chat always runs.
   chosenModel    String?
@@ -892,14 +884,6 @@ model AgentThread {
   // What the member has typed in the chat and not sent, kept so it is there when they come back,
   // on any device; the message they send empties it. Null when there is none.
   draft   String?
-  // No longer read or written: where a thread stood (whether it waited for the member, and the
-  // sentence a small model wrote of it, with the entry it was written up to), whether the member
-  // archived it, and whether an alert opened it. Dropped once no instance running reads them.
-  waitingForMember Boolean @default(false)
-  summary          String?
-  summarySeq       Int?
-  archived         Boolean @default(false)
-  openedByAlert    Boolean @default(false)
   // A sub-agent: the chat whose agent started it (AgentThread; as a column, as a task's parent is,
   // since both live and die with the persona and the member), and the call that started it; null
   // for a chat. The chat's lock covers it, but the chat doesn't show it: what it says goes to the
@@ -917,14 +901,11 @@ model AgentThread {
   entries     AgentEntry[]
   jobs        AgentJob[]
   jobEvents   AgentJobEvent[]
-  alerts      AgentAlert[]         @relation("AlertThread")
-  chatAlerts  AgentAlert[]         @relation("AlertChat")
-  setAlerts   AgentAlert[]         @relation("AlertSetIn")
+  alerts      AgentAlert[]
   attachments AgentEntryAttachment[]
 
   @@index([personaId, userId])
   @@index([agentId])
-  @@index([parentThreadId])
   @@index([subAgentOfId])
   @@index([orgId, createdAt])
 }
@@ -1115,13 +1096,6 @@ model AgentJobEvent {
   @@index([threadId, at])
 }
 
-// No longer read or written: how a watch that opened new threads split what one look found, a
-// thread for the look or one for each record. Dropped once no instance running reads it.
-enum AlertSplit {
-  per_check
-  per_record
-}
-
 // An alert the built-in agent set in a member's chat, to wake it from outside: it comes back to that
 // chat (`chatId`), and goes with it. Both kinds are taken by the alerts' sweep
 // (api harness/alert-sweep.ts), which moves what it takes on as it takes it, so one api instance
@@ -1139,12 +1113,6 @@ model AgentAlert {
   userId   String
   // The member's chat (AgentThread) it was set in, and comes to; it goes with the chat.
   chatId   String
-  // No longer read: the chat again, written as `chatId` is. Dropped once no instance running
-  // reads it.
-  threadId String
-  // No longer read or written: the thread it was set in, for one that opened new threads. Dropped
-  // once no instance running reads it.
-  setInThreadId String?
   title    String
   // What the agent noted: what to tell the person at the time, or what the watch is for.
   brief    String
@@ -1161,22 +1129,15 @@ model AgentAlert {
   collectionId  String?
   connectionIds String[] @default([])
   terms         String[] @default([])
-  // No longer read or written: how a watch that opened new threads split what a look found.
-  // Dropped once no instance running reads it.
-  split         AlertSplit?
   // When a watch last matched a record; null for a timed alert, and before the first match.
   lastMatchedAt DateTime?
 
   createdAt DateTime @default(now())
 
   org    Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  chat   AgentThread  @relation("AlertChat", fields: [chatId], references: [id], onDelete: Cascade)
-  thread AgentThread  @relation("AlertThread", fields: [threadId], references: [id], onDelete: Cascade)
-  setIn  AgentThread? @relation("AlertSetIn", fields: [setInThreadId], references: [id], onDelete: SetNull)
+  chat   AgentThread  @relation(fields: [chatId], references: [id], onDelete: Cascade)
 
   @@index([chatId])
-  @@index([threadId])
-  @@index([setInThreadId])
   @@index([orgId, userId])
   @@index([nextAt])
 }

@@ -80,7 +80,7 @@ beforeEach(() => {
 		write.mockResolvedValue(Ok(true));
 	}
 	store.getThreadAgent.mockResolvedValue(Ok(signedIn));
-	// The chat's task, under way (thread-task.ts).
+	// The chat's task, under way (chat-task.ts).
 	store.getAgentTask.mockResolvedValue(
 		Ok({
 			id: 'task-1',

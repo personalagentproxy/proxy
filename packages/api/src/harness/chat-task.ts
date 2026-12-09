@@ -4,7 +4,7 @@ import {type ApiError, ApiErr, Do, requirePresent} from '@proxy/utils';
 import {taskEndedLongAgo} from '@proxy/utils/tasks';
 import type {ThreadRow} from '@proxy/db/harness';
 
-import {taskFor} from './thread-rules';
+import {taskFor} from './chat-rules';
 import type {HarnessStore} from './store';
 
 /**

@@ -11,7 +11,7 @@ import {cappedHarness, type Harnesses} from '../backends/harness';
 import {log, serializeError} from '../observability/log';
 import {agentMetrics} from '../observability/metrics';
 import {runInContext} from '../observability/request-context';
-import {failureNote} from './thread-rules';
+import {failureNote} from './chat-rules';
 import {type InferenceStore, runInference} from './inference';
 import type {HarnessStore} from './store';
 import {runToolJob, type ToolJobStore} from './tool-job';
@@ -76,7 +76,7 @@ function describe(failure: ApiError): string {
 	return failure.kind;
 }
 
-// Marks the job failed, saying why, with what that leaves in its thread (thread-rules.ts).
+// Marks the job failed, saying why, with what that leaves in its thread (chat-rules.ts).
 async function fail(store: WorkerStore, job: JobRow, workerId: string, error: string): Promise<void> {
 	await store.failJob(job.id, workerId, error, failureNote(error));
 }

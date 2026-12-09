@@ -636,9 +636,8 @@ export async function deletePersona(
 	);
 }
 
-// Where a member's chat with a persona is found: the oldest row of theirs with it that is no
-// sub-agent. A thread an instance of the version before wrote as this one started, a row of the
-// same shape, is never taken for it, as it is younger than the chat it was opened in.
+// Where a member's chat with a persona is found: the row of theirs with it that is no sub-agent,
+// of which ensureMemberChat makes one.
 function memberChatOf(personaId: string, userId: string) {
 	return {
 		where: {personaId, userId, subAgentOfId: null},
@@ -1429,7 +1428,7 @@ export async function getChat(
 			select: {
 				...threadSelect,
 				jobs: openJobsSelect,
-				_count: {select: {chatAlerts: true}},
+				_count: {select: {alerts: true}},
 				entries: {
 					where: shownInChat(calls),
 					select: shownEntrySelect,
@@ -1452,7 +1451,7 @@ export async function getChat(
 		return {
 			...toThread(row),
 			state: threadState(jobs, now),
-			alerts: _count.chatAlerts,
+			alerts: _count.alerts,
 			entries: entries.map((entry) => ({...entry, toolCalls: toToolCalls(entry.toolCalls)})),
 			attachments,
 			subAgents: subAgents.map(({jobs: subJobs, ...subAgent}) => ({

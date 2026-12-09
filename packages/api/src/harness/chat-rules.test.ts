@@ -4,7 +4,7 @@ import type {JobRow, ThreadRow} from '@proxy/db/harness';
 
 import {ATTACHMENT_MARK} from '@proxy/utils/harness';
 
-import {afterAnswer, alertWork, failureNote, messageWork, planCall, STOPPED_NOTE, subAgentModels} from './thread-rules';
+import {afterAnswer, alertWork, failureNote, messageWork, planCall, STOPPED_NOTE, subAgentModels} from './chat-rules';
 
 const now = new Date('2026-10-21T10:00:00Z');
 // The member's chat, set working on a task.

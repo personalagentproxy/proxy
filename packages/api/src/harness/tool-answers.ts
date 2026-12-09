@@ -9,7 +9,7 @@ import {callMcpTool} from '../mcp/tools';
 import {DEFAULT_TIME_ZONE} from './alert-repeat';
 import {alertArgs, type AlertSpec, CANCEL_ALERT_TOOL, describeAlert, WATCHED_COLLECTIONS} from './alerts';
 import type {HarnessStore} from './store';
-import {ensureThreadTask, type ThreadTaskStore} from './thread-task';
+import {ensureThreadTask, type ThreadTaskStore} from './chat-task';
 import {watchableConnections} from './watch-connections';
 
 /**

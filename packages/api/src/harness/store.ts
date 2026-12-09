@@ -41,18 +41,18 @@ import {getUserTimeZone} from '@proxy/db/user';
 
 /**
  * What the harness reads and writes: the job queue, each chat's log and its jobs, and its
- * sub-agents', the Chat page's personas and the member's chats with them, and the alerts set in
- * the chats with the polls their watches read, in the database (@proxy/db/harness,
- * @proxy/db/alerts). Every write is one transaction, fenced by the worker's lease where it is a
- * job's, and takes what it writes as the harness composed it: the rules of a chat are the
- * harness's own (thread-rules.ts). The agent is woken where
- * what lands leaves its log ready for it (@proxy/utils/harness readyForInference). Each part of
- * the harness takes the store, or the part of it it uses, so its tests give it a fake one. A turn
- * whose harness runs its tools itself writes its output as it goes (`appendTurnEntries`), does
- * what its calls do beside the log in transactions of their own, each fenced by the job (the
- * `Inline` methods), has the agent woken after a sleep it answered (`scheduleWake`), and leaves
- * its session on the chat as the job ends; the Claude Agent SDK's transcripts are kept through
- * the transcript methods (session-store.ts), the model's memory beside the log.
+ * sub-agents', the Chat page's personas and the member's chats with them, and the alerts set in the
+ * chats with the polls their watches read, in the database (@proxy/db/harness, @proxy/db/alerts).
+ * Every write is one transaction, fenced by the worker's lease where it is a job's, and takes what
+ * it writes as the harness composed it: the rules of a chat are the harness's own (chat-rules.ts).
+ * The agent is woken where what lands leaves its log ready for it (@proxy/utils/harness
+ * readyForInference). Each part of the harness takes the store, or the part of it it uses, so its
+ * tests give it a fake one. A turn whose harness runs its tools itself writes its output as it goes
+ * (`appendTurnEntries`), does what its calls do beside the log in transactions of their own, each
+ * fenced by the job (the `Inline` methods), has the agent woken after a sleep it answered
+ * (`scheduleWake`), and leaves its session on the chat as the job ends; the Claude Agent SDK's
+ * transcripts are kept through the transcript methods (session-store.ts), the model's memory beside
+ * the log.
  */
 export type HarnessStore = {
 	claimJob: (workerId: string, leaseMs: number, capped?: CappedHarness | null) => Promise<Result<ClaimedJob | null, ApiError>>;

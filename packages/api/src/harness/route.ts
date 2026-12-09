@@ -30,7 +30,7 @@ import type {AttachmentRef, ChatFiles} from './attachments';
 import {type OrgViewer, requireViewer} from '../utils/user-org';
 import {eventLine} from './alerts';
 import {getBuiltInAgent} from './built-in-agent';
-import {messageWork, SHOWN_CALLS} from './thread-rules';
+import {messageWork, SHOWN_CALLS} from './chat-rules';
 import type {HarnessStore} from './store';
 
 /**

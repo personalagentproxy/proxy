@@ -40,7 +40,7 @@ function unwrap<T>(result: Result<T, ApiError>): T {
 	return result.value;
 }
 
-// The end of a turn that says `text`, as the api composes it (thread-rules.ts threadEnd).
+// The end of a turn that says `text`, as the api composes it (chat-rules.ts threadEnd).
 function end(text: string, isError = false): ThreadEnd {
 	return {
 		outcome: text,

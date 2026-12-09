@@ -431,7 +431,6 @@ describe.skipIf(!databaseUrl)('a member’s chat, against the database', () => {
 				orgId,
 				userId,
 				chatId: chat.id,
-				threadId: chat.id,
 				title: 'Friday',
 				brief: 'Remind them.',
 			},

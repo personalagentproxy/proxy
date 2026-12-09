@@ -13,7 +13,7 @@ import {chatFolder} from '../native/files/names';
 import {log, serializeError} from '../observability/log';
 import {alertsParagraph} from './alerts';
 import {picturesOf, withAttached} from './attachments';
-import {afterAnswer, isSubAgent, jobLost, planCalls, subAgentModels} from './thread-rules';
+import {afterAnswer, isSubAgent, jobLost, planCalls, subAgentModels} from './chat-rules';
 import type {HarnessStore} from './store';
 import {type Delivered, type ToolSurfaceStore, toolSurfaceFor} from './tool-surface';
 
@@ -28,7 +28,7 @@ import {type Delivered, type ToolSurfaceStore, toolSurfaceFor} from './tool-surf
  * assistant entry then, the result after it, so the log reads in order and a worker that dies
  * mid-turn leaves what was done; the first such entry carries the system prompt. What is left as
  * the turn is done, the model's last words and the calls it left open, goes in with the job's
- * end, each open call planned (thread-rules.ts planCall): a tool job, due now or, for a sleep,
+ * end, each open call planned (chat-rules.ts planCall): a tool job, due now or, for a sleep,
  * when the sleep ends; or an answer at once, which is what a message to the person gets, and a
  * call with arguments that are no good. An answer with no calls ends the chat's turn, its task
  * finished, and tells nobody else: the member reads it in the chat. A harness that keeps a
@@ -38,7 +38,7 @@ import {type Delivered, type ToolSurfaceStore, toolSurfaceFor} from './tool-surf
  * out of reach, is tried again a few times, then the person is told; a credential the model turned
  * down is noted on the member's account, for the Account page to say so, and the person is told to
  * connect again; a member's account at its plan's limit is told them, with when it resets, and
- * not tried again; any other failure fails the job, which tells them too (thread-rules.ts
+ * not tried again; any other failure fails the job, which tells them too (chat-rules.ts
  * failureNote). A turn runs for minutes on a harness that takes many steps, so what is timed
  * within it, a sleep, an alert, a retry, is timed by the clock as it is then, not as the job
  * began. What the model's provider says of the member's plan as a turn on their credential runs is

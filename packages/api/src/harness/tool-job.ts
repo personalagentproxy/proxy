@@ -5,7 +5,7 @@ import {callArguments, isRecord, OUTCOME_UNKNOWN, SLEEP_TOOL, sleepUntil, type T
 import type {JobRow, ThreadRow} from '@proxy/db/harness';
 
 import {CANCEL_ALERT_TOOL, SET_ALERT_TOOL} from './alerts';
-import {failureNote, notTheThreads} from './thread-rules';
+import {failureNote, notTheThreads} from './chat-rules';
 import type {HarnessStore} from './store';
 import {type AlertCallOutcome, alertCall, BAD_SLEEP_ARGS, error, NOT_JSON, noSuchTool, runGateTool, setText, type ToolAnswerStore} from './tool-answers';
 import {isGateTool} from './tool-surface';
@@ -14,7 +14,7 @@ import {isGateTool} from './tool-surface';
  * A tool job: one call the model made, run and answered in the log, which is how a harness that
  * leaves its calls open has them run (inference.ts). A chat's alert calls set an alert, at a
  * time or a watch on the connections it may read with the collection (alerts.ts), or cancel one;
- * its message to the person is answered as the answer is written (thread-rules.ts planCall). Its
+ * its message to the person is answered as the answer is written (chat-rules.ts planCall). Its
  * scripts make their calls through the gate as the chat's agent acting as the member, for the
  * chat's task, logged like any agent's call. A sleep answers with the time, since its job was
  * due when the sleep ended, or when a reply woke it, which follows the answer. A script, which may

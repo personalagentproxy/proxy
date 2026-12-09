@@ -5,7 +5,7 @@ import type {ThreadRow} from '@proxy/db/harness';
 import type {AgentTaskRow} from '@proxy/db/task';
 
 import {type FakeStore, fakeStore} from './fake-store';
-import {ensureThreadTask} from './thread-task';
+import {ensureThreadTask} from './chat-task';
 
 const now = new Date('2026-10-21T10:00:00Z');
 const MINUTE = 60 * 1000;

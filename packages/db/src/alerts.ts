@@ -115,8 +115,7 @@ function whenData(alert: NewAlert): Partial<Prisma.AgentAlertUncheckedCreateInpu
 
 // Sets the alert in the chat, coming to it: a timed one due at its time, or a watch with the polls
 // of its connections, made where there are none yet: a sub-agent has none of its own, so one
-// set in it would be its chat's. Its `threadId`, which nothing reads, is the chat too. With the
-// chat locked.
+// set in it would be its chat's. With the chat locked.
 async function createAlert(
 	tx: Prisma.TransactionClient,
 	thread: ThreadRow,
@@ -127,7 +126,6 @@ async function createAlert(
 			orgId: thread.orgId,
 			userId: thread.userId,
 			chatId: thread.subAgentOfId ?? thread.id,
-			threadId: thread.subAgentOfId ?? thread.id,
 			title: alert.title,
 			brief: alert.brief,
 			...whenData(alert),
