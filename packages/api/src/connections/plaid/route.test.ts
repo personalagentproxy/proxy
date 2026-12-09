@@ -16,6 +16,7 @@ mock.module('@proxy/db/connection', () => ({
 	renewConnection: mock(),
 	setConnectionSharing: mock(),
 	updateConnectionTools: mock(),
+	updateListedTools: mock(async () => Ok(undefined)),
 	updateConnectionName: mock(),
 }));
 

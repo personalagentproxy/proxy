@@ -24,6 +24,7 @@ mock.module('@proxy/db/connection', () => ({
 	setConnectionSharing: mock(),
 	updateConnectionName: mock(),
 	updateConnectionTools: mock(),
+	updateListedTools: mock(async () => Ok(undefined)),
 	countSameAccountConnections: mock(),
 }));
 mock.module('../connections/unavailable', () => ({

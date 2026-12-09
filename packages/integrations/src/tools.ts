@@ -296,8 +296,35 @@ function collectionTools(integration: Integration, collection: Collection): Coll
 	];
 }
 
-// A custom server's tools, each needing the action of its own name, and read-only where it says so.
-function serverTools(tools: McpTool[]): ServerTool[] {
+// A server's tools: a custom server's, each needing the action of its own name, and read-only where
+// it says so; or those an integration passes on, each needing the action it names, whose risk it
+// has, and leaving out any it doesn't name.
+function serverTools(integration: Integration, tools: McpTool[]): ServerTool[] {
+	const passed = integration.passedTools;
+	if (passed) {
+		return tools.flatMap((tool) => {
+			const rule = passed.tools[tool.name];
+			const action = integration.actions.find((candidate) => candidate.id === rule?.action);
+			if (!rule || !action) {
+				return [];
+			}
+			return [
+				{
+					name: tool.name,
+					title: mcpToolTitle(tool),
+					description: tool.description ?? '',
+					kind: 'call' as const,
+					operation: tool.name,
+					action: action.id,
+					...(rule.requires ? {requires: rule.requires} : {}),
+					readOnly: mcpToolReadsOnly(tool),
+					risk: action.risk,
+					reachesOthers: action.reachesOthers ?? false,
+					inputSchema: tool.inputSchema,
+				},
+			];
+		});
+	}
 	return tools.map((tool) => ({
 		name: tool.name,
 		title: mcpToolTitle(tool),
@@ -338,10 +365,14 @@ function nativeTools(integration: Integration): ApiTool[] {
 	});
 }
 
-/** Every tool of an integration, whatever an agent may do: its collections' and then its own. */
+/**
+ * Every tool of an integration, whatever an agent may do: its collections' and then its own; or its
+ * server's, for a custom server or one whose server's tools it passes on, none until the server
+ * has listed them.
+ */
 export function integrationTools(integration: Integration): Tool[] {
-	if (integration.mcpTools) {
-		return serverTools(integration.mcpTools);
+	if (integration.mcpTools || integration.passedTools) {
+		return serverTools(integration, integration.mcpTools ?? []);
 	}
 	return [
 		...integration.collections.flatMap((collection) => collectionTools(integration, collection)),
