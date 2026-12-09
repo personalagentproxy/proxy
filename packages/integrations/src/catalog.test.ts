@@ -98,6 +98,14 @@ describe('a browser profile', () => {
 		);
 	});
 
+	test('tells the agent handing a tab over how it learns the person is done: told, in a chat of Personal Agent Proxy, or from them', () => {
+		const handOver =
+			browser?.tools?.find((each) => each.name === 'browser_hand_over')?.description ?? '';
+		expect(handOver).toContain(
+			'an agent of a chat in Personal Agent Proxy is told as they give it back, skip the step or close the tab, even after its turn ends; any other waits for them to say so.',
+		);
+	});
+
 	test('says nothing of one site: its tools and actions are of any page, in the profile', () => {
 		const said = [
 			browser?.description ?? '',

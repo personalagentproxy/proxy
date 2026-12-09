@@ -19,6 +19,16 @@ mock.module('@proxy/db/task', () => ({
 	getHoldingTask: async (_orgId: string, taskId: string) => Ok(taskId === 'task-1' ? {id: 'task-1', parentId: null, title: 'Order the blue socks', lastActiveAt: new Date(), finishedAt: null} : null),
 }));
 
+// What each thread waiting on a tab was woken with, by its id.
+const woken: Array<{threadId: string; text: string}> = [];
+mock.module('@proxy/db/harness', () => ({
+	getTaskThread: async () => Ok(null),
+	wakeThread: async (threadId: string, text: string) => {
+		woken.push({threadId, text});
+		return Ok(true);
+	},
+}));
+
 const profileRow = {
 	id: 'profile-1',
 	integrationId: 'browser',
@@ -140,6 +150,7 @@ beforeEach(() => {
 	backend = fakeBrowserBackend();
 	viewer.experiments = ['browser'];
 	seesProfile = true;
+	woken.length = 0;
 	profileRow.ownerUserId = 'user-1';
 });
 
@@ -307,6 +318,13 @@ describe('the person’s own browsers', () => {
 		expect(browsers()).toHaveLength(2);
 	});
 
+	test('Skip is refused on one: there is no agent’s step in it to skip', async () => {
+		const {id} = (await routes.handleOpenTabRoute(request())).unwrap();
+		expect((await routes.handleSkipTabRoute(request({}, 'profile-1', id))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('no step of an agent’s')});
+		expect(rows.browsers.get(id)).toMatchObject({controller: 'person'});
+		expect(backend?.running()).toEqual(['browser-1']);
+	});
+
 	test('a connection of another integration is not found', async () => {
 		getConnectionWithCredential.mockResolvedValueOnce(Ok({...profileRow, integrationId: 'email'}));
 		expect((await routes.handleOpenTabRoute(request())).unwrapErr()).toMatchObject({kind: 'not_found'});
@@ -420,6 +438,40 @@ describe('a browser an agent handed to the person', () => {
 		await sweepIdleBrowsers(new Date(Date.now() + 2 * 60_000));
 		expect(rows.browsers.get(handed.id)).toMatchObject({state: 'running'});
 		expect(backend?.running()).toEqual(['browser-1']);
+	});
+
+	test('Done, Skip and Close each wake the thread waiting on it, saying which', async () => {
+		const waiting = async () => {
+			const handed = await tasksBrowser('https://shop.example.com/cart', REASON);
+			setBrowserRow(handed.id, {wakeThreadId: 'sub-agent-1'});
+			return handed.id;
+		};
+		const told = () => woken.map(({threadId, text}) => `${threadId}: ${text.slice(0, text.indexOf(':'))}`);
+
+		(await routes.handleFinishTabRoute(request({}, 'profile-1', await waiting()))).unwrap();
+		expect(told()).toEqual(['sub-agent-1: The person gave tab s-1 back, done with what you handed it to them for']);
+		expect(woken[0]?.text).toContain(`“${REASON}”`);
+
+		rows.clear();
+		woken.length = 0;
+		(await routes.handleSkipTabRoute(request({}, 'profile-1', await waiting()))).unwrap();
+		expect(told()).toEqual(['sub-agent-1: The person skipped what you handed tab s-1 to them for, giving it back without doing it']);
+		expect(woken[0]?.text).toContain('It wasn’t done.');
+		expect(rows.browsers.get('s-1')).toMatchObject({controller: 'agent', reason: null, wakeThreadId: null});
+
+		rows.clear();
+		woken.length = 0;
+		(await routes.handleCloseTabRoute(request({}, 'profile-1', await waiting()))).unwrap();
+		expect(told()).toEqual(['sub-agent-1: The person closed tab s-1, which you had handed to them asking']);
+		expect(rows.browsers.size).toBe(0);
+	});
+
+	test('given back as it is closed, at once, the thread waiting on it is told once, of what was done', async () => {
+		const handed = await tasksBrowser('https://shop.example.com/cart', REASON);
+		setBrowserRow(handed.id, {wakeThreadId: 'sub-agent-1'});
+		await Promise.all([routes.handleFinishTabRoute(request({}, 'profile-1', handed.id)), routes.handleCloseTabRoute(request({}, 'profile-1', handed.id))]);
+
+		expect(woken).toEqual([{threadId: 'sub-agent-1', text: expect.stringContaining('The person gave tab s-1 back')}]);
 	});
 
 	test('given back asleep, it is the agent’s again, opening nothing until the agent comes to it', async () => {

@@ -898,6 +898,11 @@ model BrowserSession {
   // agent has are then of a page gone, which may name other elements of the new one, so its clicks,
   // typing and choices are refused until it reads the page.
   unread       Boolean           @default(false)
+  // The built-in agent's thread waiting on it while the person has it (AgentThread; as a column, as
+  // taskId is): the sub-agent whose call handed it over, or whose call on it was refused while they
+  // had it, woken as they give it back or close it. None for an agent with no thread here, as one
+  // over MCP, and none once told.
+  wakeThreadId String?
 
   createdAt DateTime @default(now())
 

@@ -70,16 +70,17 @@ const SUMMARY_LEAD = 'A summary of what came before; not from the person.';
 const CLEARED = '(This was cleared from the conversation to save room. Ask again if you need it.)';
 
 /**
- * How an event, an alert set in the chat that came, is led in for the model. Exported for a
- * harness that renders the log as text itself, so the model reads an event the same way on every
- * harness.
+ * How an event from outside the conversation is led in for the model: an alert set in the chat that
+ * came, or, in a sub-agent, a browser tab it waited on given back. Exported for a harness that
+ * renders the log as text itself, so the model reads an event the same way on every harness.
  */
-export const EVENT_LEAD = 'An alert you set; not from the person.';
+export const EVENT_LEAD =
+	'Something you waited for, such as an alert you set; not a message from the person.';
 
 /** How what a sub-agent said to the chat's agent, an event answering the call that started it, is led in for the model. */
 export const SUB_AGENT_LEAD = 'A message from a sub-agent you started; not from the person.';
 
-/** The lead of an event, as the model reads it: a sub-agent's message, which carries the call that started the sub-agent, or an alert that came. */
+/** The lead of an event, as the model reads it: a sub-agent's message, which carries the call that started the sub-agent, or anything else that came. */
 export function eventLead(entry: {callId: string | null}): string {
 	return entry.callId === null ? EVENT_LEAD : SUB_AGENT_LEAD;
 }

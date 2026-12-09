@@ -1098,6 +1098,27 @@ describe('ConnectionPage', () => {
 		expect(screen.getByText('Gave the tab back to the agent, saving your sign-ins')).toBeDefined();
 	});
 
+	test('a tab handed over can be skipped instead, given back without doing it, closing its popup', async () => {
+		let current = [handedTab];
+		renderProfile(() => ({tabs: current}), linkTo('tab-2'));
+		expect(await screen.findByText(/Or\s+Skip it, and the agent goes on without it/)).toBeDefined();
+
+		current = [{...handedTab, controller: 'agent', reason: null}];
+		expect(
+			await requests(() => fireEvent.click(popup().getByRole('button', {name: 'Skip'}))),
+		).toEqual([['/api/orgs/acme/connections/conn-1/browser/tabs/tab-2/skip', 'POST']]);
+		await popupClosed();
+		expect(
+			screen.getByText('Gave the tab back without doing it: the agent is told it wasn’t done'),
+		).toBeDefined();
+	});
+
+	test('only a tab handed over has Skip', async () => {
+		renderProfile(() => ({tabs: [takenTab]}), linkTo('tab-6'));
+		expect(await screen.findByRole('button', {name: 'Give it back'})).toBeDefined();
+		expect(popup().queryByRole('button', {name: 'Skip'})).toBeNull();
+	});
+
 	test('the person’s own tab is finished with Done, saving their sign-ins and closing it', async () => {
 		let current = [ownTab];
 		renderProfile(() => ({tabs: current}), linkTo('tab-1'));

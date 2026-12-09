@@ -11,6 +11,7 @@ import {
 	finishBrowserTab,
 	getBrowser,
 	openBrowserTab,
+	skipBrowserTab,
 	takeBrowserTab,
 } from '@/client/connections-client';
 import {BrowserTabDialog, type TabStep} from '@/components/browser-tab-dialog';
@@ -150,6 +151,13 @@ export function BrowserPanel({connection, browser}: Props) {
 			done: 'givenBack',
 			closes: tab.reason !== null,
 		});
+	// Gives a tab handed over back without doing what the agent asked, which it is told, closing the
+	// popup.
+	const skip = (tabId: string) =>
+		act('skipping', () => skipBrowserTab(org, connection.id, tabId), {
+			done: 'skipped',
+			closes: true,
+		});
 	// Saves the browser's sign-ins and closes the person's own tab.
 	const finish = (tabId: string) =>
 		act('saving', () => finishBrowserTab(org, connection.id, tabId), {
@@ -163,7 +171,9 @@ export function BrowserPanel({connection, browser}: Props) {
 		});
 
 	const tabStep =
-		pending === 'taking' || pending === 'saving' || pending === 'closing' ? pending : null;
+		pending === 'taking' || pending === 'saving' || pending === 'skipping' || pending === 'closing'
+			? pending
+			: null;
 	return (
 		<div className="flex flex-col gap-3">
 			{outcome && <SuccessLine>{OUTCOMES[outcome]}</SuccessLine>}
@@ -206,6 +216,7 @@ export function BrowserPanel({connection, browser}: Props) {
 				error={error}
 				onTake={(tab) => void take(tab.id)}
 				onGiveBack={(tab) => void giveBack(tab)}
+				onSkip={(tab) => void skip(tab.id)}
 				onDone={(tab) => void finish(tab.id)}
 				onCloseTab={(tab) => void close(tab.id)}
 				onChanged={() => void reload()}
@@ -267,4 +278,5 @@ const OUTCOMES = {
 	taken: 'Took control of the tab: the agent does nothing in it until you give it back',
 	closed: 'Closed the tab, saving your sign-ins',
 	givenBack: 'Gave the tab back to the agent, saving your sign-ins',
+	skipped: 'Gave the tab back without doing it: the agent is told it wasn’t done',
 } as const;

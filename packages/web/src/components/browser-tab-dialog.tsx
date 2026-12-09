@@ -17,7 +17,7 @@ import {tabHost, tabName, tabStatus} from '@/lib/browser-tabs';
 import {DEFAULT_VIEWPORT, stageWidth} from '@/lib/live-stage';
 
 /** A step of the person's on the tab shown, under way. */
-export type TabStep = 'taking' | 'saving' | 'closing';
+export type TabStep = 'taking' | 'saving' | 'skipping' | 'closing';
 
 type Props = {
 	org: string;
@@ -33,6 +33,8 @@ type Props = {
 	error: string | null;
 	onTake: (tab: BrowserTabView) => void;
 	onGiveBack: (tab: BrowserTabView) => void;
+	// Gives a tab handed over back without doing what the agent asked.
+	onSkip: (tab: BrowserTabView) => void;
 	onDone: (tab: BrowserTabView) => void;
 	onCloseTab: (tab: BrowserTabView) => void;
 	// The tab may have changed: its view ended, or the api says another drives it than the list does.
@@ -62,7 +64,7 @@ const HINT_MS = 2500;
 // window allows at the browser's shape, and under it a bar saying how the person stands to the tab,
 // with the one thing to do next. An agent's tab is watched, and taken at once with Take control,
 // asleep or not; one taken is given back; one handed over says why first, and is given back with
-// Done; the person's own is finished with Done, saving the sign-ins. Who drives the tab changing,
+// Done, or with Skip where the person won't do it, the agent told either way; the person's own is finished with Done, saving the sign-ins. Who drives the tab changing,
 // the view is opened anew, as the page keys it. Closing the popup changes nothing: a tab the person
 // drives stays theirs. A tab no longer there says so in its place.
 export function BrowserTabDialog({open, tab, onClose, ...props}: Props) {
@@ -135,6 +137,7 @@ function TabView({
 	error,
 	onTake,
 	onGiveBack,
+	onSkip,
 	onDone,
 	onCloseTab,
 	onChanged,
@@ -192,7 +195,8 @@ function TabView({
 					</span>{' '}
 					<span className="font-medium">{tab.reason}</span>
 					<span className="block text-muted-foreground">
-						Do it in the tab, then press Done: the agent goes on from the page as you leave it.
+						Do it in the tab, then press Done: the agent goes on from the page as you leave it. Or
+						Skip it, and the agent goes on without it.
 					</span>
 				</Note>
 			)}
@@ -261,6 +265,11 @@ function TabView({
 					{mode === 'taken' && (
 						<PillButton ref={main} disabled={busy} onClick={() => onGiveBack(tab)}>
 							{pending === 'saving' ? 'Giving it back…' : 'Give it back'}
+						</PillButton>
+					)}
+					{mode === 'waiting' && (
+						<PillButton variant="ghost" disabled={busy} onClick={() => onSkip(tab)}>
+							{pending === 'skipping' ? 'Skipping…' : 'Skip'}
 						</PillButton>
 					)}
 					{(mode === 'waiting' || mode === 'own') && (

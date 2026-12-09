@@ -26,6 +26,7 @@ import {
 	withBrowserLock,
 	type BrowserSessionRow,
 	type DeleteIf,
+	type HandedBack,
 	type NewBrowserSession,
 	type RunningBrowser,
 	type RunningBrowserRow,
@@ -42,6 +43,7 @@ import {goTo} from './page';
 import {decryptSnapshot, encryptSnapshot, mergeSignIns, NO_SIGN_INS, rebase, restoreSnapshot, takeSnapshot, type Snapshot} from './snapshot';
 import {currentTab, openTab, targetIdOf, type Tab} from './targets';
 import type {Shown} from './live-view';
+import {asked, callersThread, tellWaiting, waitOnTab, type TabEnd, type TabUser} from './waiting';
 
 /**
  * A browser profile's tabs (schema.prisma BrowserSession), each in a browser of its own: an agent's,
@@ -53,9 +55,10 @@ import type {Shown} from './live-view';
  * unused, a tab is put to sleep: its browser closed, its row kept with the page it was at; its next
  * use, an agent's step or the person opening it, opens a browser for it again there, signed in. An
  * agent hands its tab over for a step only a person can do, and the person may take any of an
- * agent's tabs at once; either way its tools on it are refused until the person gives it back. The
- * person may watch any tab through its live view, an agent's while it runs; an agent's asleep is not
- * opened again for it. No browser is shared, so none waits for another; only opening an asleep tab's
+ * agent's tabs at once; either way its tools on it are refused until the person gives it back, and
+ * the built-in agent's thread waiting on it is told as they do (waiting.ts). The person may watch
+ * any tab through its live view, an agent's while it runs; an agent's asleep is not opened again
+ * for it. No browser is shared, so none waits for another; only opening an asleep tab's
  * again takes a lock, so uses of it at once open one. Every call reaches its browser anew, so either
  * api instance serves it.
  */
@@ -64,6 +67,7 @@ const NOT_SET_UP = 'Browser profiles are not set up on this server: there is no 
 const TAB_CLOSED = 'The tab was closed.';
 const AGENTS_AGAIN = 'The agent has the tab again.';
 const YOURS_ALREADY = 'The tab is yours already.';
+const NOTHING_TO_SKIP = 'The tab is your own, so there is no step of an agent’s in it to skip.';
 const TAB_ASLEEP = 'The tab was put to sleep, left unused for 5 minutes. Open it again to go on from the page it was at.';
 
 // How often a save reads the profile's sign-ins again where another browser saved just before it.
@@ -429,18 +433,33 @@ export function shownTab(connectionId: string, browserId: string): Promise<Resul
 }
 
 /**
- * The person done with a tab they drive: what its browser changed of the sign-ins saved, as they may
- * have signed in; then, `giveBack`, an agent's, handed over or taken, is the agent's again as they
- * left it, asleep or not, to be read before it is acted in, and their own is closed; without, any is
- * closed. Given back and closed at once, as from two windows, it is one or the other.
+ * The person done with a tab they drive, `end`: what its browser changed of the sign-ins saved, as
+ * they may have signed in; then, done or skipped, an agent's, handed over or taken, is the agent's
+ * again as they left it, asleep or not, to be read before it is acted in, and their own is closed;
+ * closed, any is. The thread waiting on an agent's is told after, as the tab is the agent's again or
+ * gone (waiting.ts): skipped, that what it asked wasn't done. Only an agent's tab has a step to
+ * skip. Given back and closed at once, as from two windows, it is one or the other, and the thread
+ * is told once.
  */
-export function finishPersonsTab(connection: StoredConnectionRow, browserId: string, giveBack: boolean): Promise<Result<void, ApiError>> {
+export function finishPersonsTab(connection: StoredConnectionRow, browserId: string, end: TabEnd): Promise<Result<void, ApiError>> {
 	return Do(async ($) => {
 		const browser = $(await personsBrowser(connection.id, browserId));
-		const done = !giveBack || browser.agentId === null ? $(await closeTab(browser, {controller: 'person'}, true)) : $(await saveAndHandBack(browser));
-		if (!done) {
+		if (end === 'skipped' && browser.agentId === null) {
+			return $(Err(ApiErr.conflict(NOTHING_TO_SKIP)));
+		}
+		if (end === 'closed' || browser.agentId === null) {
+			if (!$(await closeTab(browser, {controller: 'person'}, true))) {
+				return $(Err(ApiErr.conflict(notPersons($(await getBrowser(connection.id, browserId))) ?? TAB_CLOSED)));
+			}
+			// The thread waiting on it as the person last had it, read before it was closed.
+			await tellWaiting(browser.id, 'closed', browser);
+			return;
+		}
+		const had = $(await saveAndHandBack(browser));
+		if (had === null) {
 			return $(Err(ApiErr.conflict(notPersons($(await getBrowser(connection.id, browserId))) ?? TAB_CLOSED)));
 		}
+		await tellWaiting(browser.id, end, had);
 	});
 }
 
@@ -466,7 +485,10 @@ export function takeAgentsTab(connection: StoredConnectionRow, browserId: string
 	});
 }
 
-function saveAndHandBack(browser: BrowserSessionRow): Promise<Result<boolean, ApiError>> {
+// The agent's tab the person has given back, what its browser changed of the sign-ins saved first,
+// and where it is: what it had as they had it, for the thread waiting on it; null where it isn't the
+// person's any more.
+function saveAndHandBack(browser: BrowserSessionRow): Promise<Result<HandedBack | null, ApiError>> {
 	return Do(async ($) => {
 		if (isRunning(browser)) {
 			const at = $(await saveRunning(browser));
@@ -502,32 +524,43 @@ export function noSuchTab(tabId: string): ApiError {
 
 // The refusal of an agent's tools on its tab while the person has it, naming its task: handed over,
 // with why, so the agent waits for the person; or taken by them, so it goes on elsewhere meanwhile.
-function personsNowError(connection: StoredConnectionRow, browser: BrowserSessionRow): Promise<Result<ApiError, ApiError>> {
+// `told`, the caller's thread is told when the person is done with it (waiting.ts); otherwise the
+// person is to say so.
+function personsNowError(connection: StoredConnectionRow, browser: BrowserSessionRow, told: boolean): Promise<Result<ApiError, ApiError>> {
 	return Do(async ($) => {
 		const task = $(await taskTitle(connection, browser));
 		const by = task === null ? '' : ` for the task “${task}”`;
 		if (browser.reason === null) {
-			return ApiErr.conflict(
-				`The person took over tab ${browser.id}${by} to use it themselves. Nothing can be done in it until they give it back; your other tabs still work. Once it is given back, read the page with browser_read before acting in it, as they may have changed it.`,
-			);
+			const after = told
+				? 'You are told when they do, even after your turn ends: then read the page with browser_read before acting in it, as they may have changed it.'
+				: 'Once it is given back, read the page with browser_read before acting in it, as they may have changed it.';
+			return ApiErr.conflict(`The person took over tab ${browser.id}${by} to use it themselves. Nothing can be done in it until they give it back; your other tabs still work. ${after}`);
 		}
-		// The reason is the agent's own words: a sentence of its own, ended where it isn't.
-		const ended = /[.!?]$/.test(browser.reason) ? browser.reason : `${browser.reason}.`;
-		return ApiErr.conflict(
-			`Tab ${browser.id} was handed to the person${by}, asking: “${ended}” Nothing can be done in it until they give it back. Wait for them to say they are done, then read the page with browser_read and go on from it as they left it.`,
-		);
+		const after = told
+			? 'You are told when they do, even after your turn ends: then read the page with browser_read and go on from it as they left it.'
+			: 'Wait for them to say they are done, then read the page with browser_read and go on from it as they left it.';
+		return ApiErr.conflict(`Tab ${browser.id} was handed to the person${by}, asking: “${asked(browser.reason)}” Nothing can be done in it until they give it back. ${after}`);
+	});
+}
+
+// Refused the agent's tab the person has: its thread noted as waiting on it, where it has one and
+// none waits yet, so the refusal says whether it is told when they are done.
+function refusedWhilePersons(connection: StoredConnectionRow, browser: BrowserSessionRow, user: TabUser): Promise<Result<ApiError, ApiError>> {
+	return Do(async ($) => {
+		const told = $(await waitOnTab(browser, user));
+		return $(await personsNowError(connection, browser, told));
 	});
 }
 
 // The agent's tab by its id, as it gave it: refused where it is none of the agent's, or the person has it.
-function agentsTab(connection: StoredConnectionRow, agentId: string, tabId: string): Promise<Result<BrowserSessionRow, ApiError>> {
+function agentsTab(connection: StoredConnectionRow, user: TabUser, tabId: string): Promise<Result<BrowserSessionRow, ApiError>> {
 	return Do(async ($) => {
 		const browser = $(await getBrowser(connection.id, tabId));
-		if (browser === null || browser.agentId !== agentId) {
+		if (browser === null || browser.agentId !== user.agentId) {
 			return $(Err(noSuchTab(tabId)));
 		}
 		if (browser.controller === 'person') {
-			return $(Err($(await personsNowError(connection, browser))));
+			return $(Err($(await refusedWhilePersons(connection, browser, user))));
 		}
 		return browser;
 	});
@@ -570,12 +603,12 @@ function inTab<T>(running: Ready, use: (tab: AgentTab) => Promise<Result<T, ApiE
 
 /**
  * What `use` came to in the agent's tab `tabId`, its browser opened again at the page it was at
- * where it is asleep or gone. Refused while the person has it, handed over or taken, and for a tab of
- * none of the agent's.
+ * where it is asleep or gone. Refused while the person has it, handed over or taken, the caller's
+ * thread then noted as waiting on it, and for a tab of none of the agent's.
  */
-export function inAgentsTab<T>(connection: StoredConnectionRow, agentId: string, tabId: string, use: (tab: AgentTab) => Promise<Result<T, ApiError>>): Promise<Result<T, ApiError>> {
+export function inAgentsTab<T>(connection: StoredConnectionRow, user: TabUser, tabId: string, use: (tab: AgentTab) => Promise<Result<T, ApiError>>): Promise<Result<T, ApiError>> {
 	return Do(async ($) => {
-		const browser = $(await agentsTab(connection, agentId, tabId));
+		const browser = $(await agentsTab(connection, user, tabId));
 		// Noted as used before its browser is reached, so the sweeper doesn't put it to sleep meanwhile.
 		$(await touchBrowser(browser.id));
 		const running = $(await ready(connection, browser));
@@ -590,7 +623,7 @@ export function inAgentsTab<T>(connection: StoredConnectionRow, agentId: string,
  * What `use` came to in a new tab of the agent's, for the task it is opened for, in a browser of its
  * own; one `use` fails in is closed again, the agent never having had its id.
  */
-export function inNewTab<T>(connection: StoredConnectionRow, opener: {agentId: string; taskId: string}, use: (tab: AgentTab) => Promise<Result<T, ApiError>>): Promise<Result<T, ApiError>> {
+export function inNewTab<T>(connection: StoredConnectionRow, opener: TabUser, use: (tab: AgentTab) => Promise<Result<T, ApiError>>): Promise<Result<T, ApiError>> {
 	return Do(async ($) => {
 		const started = $(await startTab(connection, {...opener, controller: 'agent'}));
 		const used = await inTab({...started, woke: false}, use);
@@ -601,26 +634,33 @@ export function inNewTab<T>(connection: StoredConnectionRow, opener: {agentId: s
 	});
 }
 
-/** Hands the agent's tab over, with why, to the person, asleep or not: the agent keeps it. */
-export function handOverTab(connection: StoredConnectionRow, agentId: string, tabId: string, reason: string): Promise<Result<BrowserSessionRow, ApiError>> {
+/**
+ * Hands the agent's tab over, with why, to the person, asleep or not: the agent keeps it, and the
+ * caller's thread, where it has one, is told when they are done with it (waiting.ts). Whether it is.
+ */
+export function handOverTab(connection: StoredConnectionRow, user: TabUser, tabId: string, reason: string): Promise<Result<boolean, ApiError>> {
 	return Do(async ($) => {
-		const browser = $(await agentsTab(connection, agentId, tabId));
-		if (!$(await handOverBrowser(browser.id, agentId, reason))) {
+		const browser = $(await agentsTab(connection, user, tabId));
+		const thread = $(await callersThread(user));
+		if (!$(await handOverBrowser(browser.id, user.agentId, reason, thread))) {
 			return $(Err(ApiErr.conflict(`Tab ${tabId} was closed, handed over or taken by the person meanwhile, so nothing was handed over.`)));
 		}
-		return browser;
+		return thread !== null;
 	});
 }
 
-/** Closes the agent's tab, saving what its browser changed of the sign-ins first; whether there was one to close. Refused while the person has it. */
-export function closeAgentsTab(connection: StoredConnectionRow, agentId: string, tabId: string): Promise<Result<boolean, ApiError>> {
+/**
+ * Closes the agent's tab, saving what its browser changed of the sign-ins first; whether there was
+ * one to close. Refused while the person has it, the caller's thread then noted as waiting on it.
+ */
+export function closeAgentsTab(connection: StoredConnectionRow, user: TabUser, tabId: string): Promise<Result<boolean, ApiError>> {
 	return Do(async ($) => {
 		const browser = $(await getBrowser(connection.id, tabId));
-		if (browser === null || browser.agentId !== agentId) {
+		if (browser === null || browser.agentId !== user.agentId) {
 			return false;
 		}
 		if (browser.controller === 'person') {
-			return $(Err($(await personsNowError(connection, browser))));
+			return $(Err($(await refusedWhilePersons(connection, browser, user))));
 		}
 		return $(await closeTab(browser, {controller: 'agent'}, true));
 	});

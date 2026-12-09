@@ -30,7 +30,7 @@ import {handleGitHubApiRoute, handleGitHubGitRoute, handleGitHubIdentityRoute} f
 import {handleCliCallRoute} from '../cli/route';
 import {handleEditCustomMcpServerRoute, handleGetCustomMcpServerRoute, handleRefreshCustomMcpToolsRoute} from '../connections/custom/route';
 import {handleGitHubInstallationsRoute} from '../connections/github/route';
-import {handleCloseTabRoute, handleFinishTabRoute, handleGetBrowserRoute, handleOpenTabRoute, handleTakeTabRoute} from '../native/browser/routes';
+import {handleCloseTabRoute, handleFinishTabRoute, handleGetBrowserRoute, handleOpenTabRoute, handleSkipTabRoute, handleTakeTabRoute} from '../native/browser/routes';
 import type {ApiIntegration} from '../connections/integration';
 import {apiIntegrations} from '../connections/integrations';
 import {
@@ -209,6 +209,7 @@ export function createApiRouter(): express.Router {
 	org.post(`${browser}/tabs`, withAuthResult('Open browser tab route', handleOpenTabRoute));
 	org.post(`${browser}/tabs/:tabId/take`, withAuthResult('Take browser tab route', handleTakeTabRoute));
 	org.post(`${browser}/tabs/:tabId/done`, withAuthResult('Finish browser tab route', handleFinishTabRoute));
+	org.post(`${browser}/tabs/:tabId/skip`, withAuthResult('Skip browser tab route', handleSkipTabRoute));
 	org.delete(`${browser}/tabs/:tabId`, withAuthResult('Close browser tab route', handleCloseTabRoute));
 	org.get('/connections/:connectionId', withAuthResult('Get connection route', handleGetConnectionRoute));
 	org.delete('/connections/:connectionId', withAuthResult('Delete connection route', handleDeleteConnectionRoute));

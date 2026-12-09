@@ -6,11 +6,13 @@ import {ApiErr, type ApiError, Do, parseSchema} from '@proxy/utils';
 import {liveTabPage} from '../../connections/connection-page';
 import type {StoredConnectionRow} from '../../connections/managed';
 import {blobLines, ownerOf, storeBlob} from '../../blobs/blobs';
+import type {TaskCaller} from '../../agent-side/tools';
 import type {NativeToolRunner} from '../tool';
 import {act, type Step} from './act';
 import {goTo, readPage, wholeAddress} from './page';
 import {screenshotPage} from './screenshot';
 import {closeAgentsTab, handOverTab, inAgentsTab, inNewTab, type AgentTab} from './sessions';
+import type {TabUser} from './waiting';
 
 /**
  * A browser profile's tools, each run in a tab of the caller's agent by the tab's id (sessions.ts):
@@ -20,7 +22,8 @@ import {closeAgentsTab, handOverTab, inAgentsTab, inNewTab, type AgentTab} from 
  * gives the tab to the person for a step only they can do; `browser_close` closes it. Each answers
  * with text, the page as an outline (page.ts), under the tab's id. A tab left asleep is opened again
  * at its page by the next use, which says so. The person may take any tab at any time; each tool on
- * it is refused till they give it back.
+ * it is refused till they give it back, and the built-in agent's thread waiting on it is told as they
+ * do (waiting.ts).
  */
 
 const tabSchema = z.string().trim().min(1, 'give the tab’s id, as browser_open answered with it');
@@ -34,6 +37,12 @@ const typeSchema = z.object({tab: tabSchema, ref: refSchema, text: z.string(), s
 const selectSchema = z.object({tab: tabSchema, ref: refSchema, option: z.string()});
 const handOverSchema = z.object({tab: tabSchema, reason: z.string().trim().min(1, 'say what is ready and what the person is asked to do').max(1000)});
 const closeSchema = z.object({tab: tabSchema});
+
+// Who uses the tab: the caller's agent, and its task, by which its thread is found where it has one,
+// to be told when the person is done with a tab it waits on.
+function userOf(caller: TaskCaller): TabUser {
+	return {agentId: caller.agent.agentId, taskId: caller.taskId};
+}
 
 // The params as the tool's schema has them, or what is wrong with them.
 function readParams<T>(tool: string, takes: string, schema: z.ZodType<T>, params: Record<string, unknown>): Result<T, ApiError> {
@@ -81,10 +90,9 @@ const NEW_TAB_NEEDS_URL =
 export const runBrowserOpen: NativeToolRunner = ({caller, connection, params}) =>
 	Do(async ($) => {
 		const {url, tab} = $(readParams('browser_open', 'url, and tab where going on in one', openSchema, params));
-		const agentId = caller.agent.agentId;
 		if (tab !== undefined) {
 			return $(
-				await inAgentsTab(connection, agentId, tab, async (opened) => {
+				await inAgentsTab(connection, userOf(caller), tab, async (opened) => {
 					const went = url === undefined ? Ok(undefined) : await goTo(opened.page, url);
 					return went.isErr() ? went : await readTab(opened, 1);
 				}),
@@ -97,7 +105,7 @@ export const runBrowserOpen: NativeToolRunner = ({caller, connection, params}) =
 			return $(Err(ApiErr.validationError(NEW_TAB_NEEDS_URL)));
 		}
 		return $(
-			await inNewTab(connection, {agentId, taskId: caller.taskId}, async (opened) => {
+			await inNewTab(connection, userOf(caller), async (opened) => {
 				const went = await goTo(opened.page, url);
 				return went.isErr() ? went : await readTab(opened, 1, watchNote(caller.agent.orgSlug, connection, opened.browser.id));
 			}),
@@ -108,7 +116,7 @@ export const runBrowserOpen: NativeToolRunner = ({caller, connection, params}) =
 export const runBrowserRead: NativeToolRunner = ({caller, connection, params}) =>
 	Do(async ($) => {
 		const {tab, part = 1} = $(readParams('browser_read', 'tab, and part where wanted', readSchema, params));
-		return $(await inAgentsTab(connection, caller.agent.agentId, tab, (opened) => readTab(opened, part)));
+		return $(await inAgentsTab(connection, userOf(caller), tab, (opened) => readTab(opened, part)));
 	});
 
 // A screenshot's name: the host of its page, Screenshot for a page with none, and when it was
@@ -124,9 +132,7 @@ export const runBrowserScreenshot: NativeToolRunner = ({caller, connection, para
 	Do(async ($) => {
 		const {tab, whole = false} = $(readParams('browser_screenshot', 'tab, and whole where wanted', screenshotSchema, params));
 		const {shot, woke} = $(
-			await inAgentsTab(connection, caller.agent.agentId, tab, async (opened) =>
-				(await screenshotPage(opened.page, whole)).map((taken) => ({shot: taken, woke: opened.woke ? wokeNote(opened) : null})),
-			),
+			await inAgentsTab(connection, userOf(caller), tab, async (opened) => (await screenshotPage(opened.page, whole)).map((taken) => ({shot: taken, woke: opened.woke ? wokeNote(opened) : null}))),
 		);
 		const blob = $(await storeBlob(ownerOf(caller.agent), {name: screenshotName(shot.url, new Date()), type: 'image/png'}, new Blob([shot.png]).stream()));
 		const what = whole ? 'the whole page' : 'the page as the tab’s window shows it';
@@ -136,8 +142,8 @@ export const runBrowserScreenshot: NativeToolRunner = ({caller, connection, para
 // The step done on the page the tab is at, and the page after. In a tab opened again since the
 // agent last read it, or given back by the person, the refs it has are of a page gone or changed,
 // which may name other elements now, so nothing is done.
-function actOnPage(connection: StoredConnectionRow, agentId: string, tab: string, step: Step): Promise<Result<string, ApiError>> {
-	return inAgentsTab(connection, agentId, tab, async (opened) => {
+function actOnPage(connection: StoredConnectionRow, user: TabUser, tab: string, step: Step): Promise<Result<string, ApiError>> {
+	return inAgentsTab(connection, user, tab, async (opened) => {
 		if (opened.woke) {
 			return Err(ApiErr.conflict(`${wokeNote(opened)} Its refs are new, so nothing was done: read it with browser_read, then act on the refs it answers with.`));
 		}
@@ -156,21 +162,21 @@ function actOnPage(connection: StoredConnectionRow, agentId: string, tab: string
 export const runBrowserClick: NativeToolRunner = ({caller, connection, params}) =>
 	Do(async ($) => {
 		const {tab, ref} = $(readParams('browser_click', 'tab and ref', clickSchema, params));
-		return $(await actOnPage(connection, caller.agent.agentId, tab, {kind: 'click', ref}));
+		return $(await actOnPage(connection, userOf(caller), tab, {kind: 'click', ref}));
 	});
 
 /** `browser_type {tab, ref, text, submit?}`: the field holding `text`, Enter pressed after with `submit`, and the page after. */
 export const runBrowserType: NativeToolRunner = ({caller, connection, params}) =>
 	Do(async ($) => {
 		const {tab, ref, text, submit = false} = $(readParams('browser_type', 'tab, ref and text, and submit where wanted', typeSchema, params));
-		return $(await actOnPage(connection, caller.agent.agentId, tab, {kind: 'type', ref, text, submit}));
+		return $(await actOnPage(connection, userOf(caller), tab, {kind: 'type', ref, text, submit}));
 	});
 
 /** `browser_select {tab, ref, option}`: the option chosen in the list, and the page after. */
 export const runBrowserSelect: NativeToolRunner = ({caller, connection, params}) =>
 	Do(async ($) => {
 		const {tab, ref, option} = $(readParams('browser_select', 'tab, ref and option', selectSchema, params));
-		return $(await actOnPage(connection, caller.agent.agentId, tab, {kind: 'select', ref, option}));
+		return $(await actOnPage(connection, userOf(caller), tab, {kind: 'select', ref, option}));
 	});
 
 /**
@@ -180,20 +186,23 @@ export const runBrowserSelect: NativeToolRunner = ({caller, connection, params})
 export const runBrowserHandOver: NativeToolRunner = ({caller, connection, params}) =>
 	Do(async ($) => {
 		const {tab, reason} = $(readParams('browser_hand_over', 'tab and reason', handOverSchema, params));
-		$(await handOverTab(connection, caller.agent.agentId, tab, reason));
+		const told = $(await handOverTab(connection, userOf(caller), tab, reason));
 		const link = liveTabPage(caller.agent.orgSlug, connection.id, tab);
 		const where =
 			link === null
 				? 'Tell them to open “My browser” among their connections in Personal Agent Proxy, and the tab waiting for them there'
 				: `Send them this link, which opens the tab for them: ${link}`;
-		return `Tab ${tab} is the person’s now, at the page it was at. ${where}, where they see what you asked and do it in the tab. Nothing can be done in it until they give it back; left unused for 5 minutes it is put to sleep, still theirs, and opens again at its page when they come to it. Once they say they are done, read it with browser_read and go on from it as they left it.`;
+		const after = told
+			? 'You are told when they give it back, skip it or close the tab, even after your turn ends, so there is no need to wait: go on with what doesn’t need the tab, or end your turn with the link and what they are to do. Once told, read it with browser_read and go on from it as they left it.'
+			: 'Once they say they are done, read it with browser_read and go on from it as they left it.';
+		return `Tab ${tab} is the person’s now, at the page it was at. ${where}, where they see what you asked and do it in the tab. Nothing can be done in it until they give it back; left unused for 5 minutes it is put to sleep, still theirs, and opens again at its page when they come to it. ${after}`;
 	});
 
 /** `browser_close {tab}`: the tab closed, what its browser changed of the sign-ins saved. */
 export const runBrowserClose: NativeToolRunner = ({caller, connection, params}) =>
 	Do(async ($) => {
 		const {tab} = $(readParams('browser_close', 'tab', closeSchema, params));
-		if (!$(await closeAgentsTab(connection, caller.agent.agentId, tab))) {
+		if (!$(await closeAgentsTab(connection, userOf(caller), tab))) {
 			return `There is no tab ${tab} of yours open in this profile’s browser: nothing was closed.`;
 		}
 		return `Closed tab ${tab}, keeping the sign-ins in the profile.`;

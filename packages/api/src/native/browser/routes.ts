@@ -9,6 +9,7 @@ import type {AuthenticatedRequest} from '../../server/middleware/require-auth';
 import {requireViewer, type OrgViewer} from '../../utils/user-org';
 import {browserOffered} from './profiles';
 import {browserView, finishPersonsTab, openTabForPerson, takeAgentsTab} from './sessions';
+import type {TabEnd} from './waiting';
 
 /**
  * A browser profile's routes: its browsers, as tabs, on the connection's page (sessions.ts), for
@@ -56,10 +57,10 @@ export function handleGetBrowserRoute(request: AuthenticatedRequest): Promise<Re
 	});
 }
 
-function finishTab(request: AuthenticatedRequest, giveBack: boolean): Promise<Result<void, ApiError>> {
+function finishTab(request: AuthenticatedRequest, end: TabEnd): Promise<Result<void, ApiError>> {
 	return Do(async ($) => {
 		const {connection} = $(await requestedProfile(request));
-		$(await finishPersonsTab(connection, request.params.tabId ?? '', giveBack));
+		$(await finishPersonsTab(connection, request.params.tabId ?? '', end));
 	});
 }
 
@@ -74,12 +75,21 @@ export function handleTakeTabRoute(request: AuthenticatedRequest): Promise<Resul
 	});
 }
 
-/** `POST …/connections/:connectionId/browser/tabs/:tabId/done`: what the browser changed of the sign-ins saved, and the person's own browser closed, or an agent's, handed over or taken, given back to it. */
+/** `POST …/connections/:connectionId/browser/tabs/:tabId/done`: what the browser changed of the sign-ins saved, and the person's own browser closed, or an agent's, handed over or taken, given back to it, the thread waiting on it told. */
 export function handleFinishTabRoute(request: AuthenticatedRequest): Promise<Result<void, ApiError>> {
-	return finishTab(request, true);
+	return finishTab(request, 'done');
 }
 
-/** `DELETE …/connections/:connectionId/browser/tabs/:tabId`: a browser the person drives closed, their own or an agent's handed over or taken, saving what it changed of the sign-ins first, as every close does. */
+/**
+ * `POST …/connections/:connectionId/browser/tabs/:tabId/skip`: an agent's tab given back as `done`
+ * does, without the person doing what it was handed over for, the thread waiting on it told it
+ * wasn't done. Conflict for the person's own tab, which has no step of an agent's to skip.
+ */
+export function handleSkipTabRoute(request: AuthenticatedRequest): Promise<Result<void, ApiError>> {
+	return finishTab(request, 'skipped');
+}
+
+/** `DELETE …/connections/:connectionId/browser/tabs/:tabId`: a browser the person drives closed, their own or an agent's handed over or taken, saving what it changed of the sign-ins first, as every close does, the thread waiting on an agent's told it is gone. */
 export function handleCloseTabRoute(request: AuthenticatedRequest): Promise<Result<void, ApiError>> {
-	return finishTab(request, false);
+	return finishTab(request, 'closed');
 }

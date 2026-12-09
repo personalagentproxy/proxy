@@ -1,7 +1,7 @@
 import {Ok, type Result} from 'ts-results-es';
 
 import type {ApiError} from '@proxy/utils';
-import {isRunning, type BrowserSessionRow, type DeleteIf, type NewBrowserSession, type RunningBrowser, type SleepIf, type TabAt} from '@proxy/db/browser-session';
+import {isRunning, type BrowserSessionRow, type DeleteIf, type HandedBack, type NewBrowserSession, type RunningBrowser, type SleepIf, type TabAt} from '@proxy/db/browser-session';
 
 /**
  * What the browser module's tests stand in for, kept in memory: the rows of @proxy/db/browser-session,
@@ -52,7 +52,7 @@ export function fakeBrowserRows() {
 			made += 1;
 			// Each a millisecond after the one before, so the order they were made in is kept however fast they come.
 			const at = new Date(Date.now() + made);
-			const row: BrowserSessionRow = {...data, reason: null, state: 'running', url: '', title: '', unread: false, lastUsedAt: at, createdAt: at};
+			const row: BrowserSessionRow = {...data, reason: null, state: 'running', url: '', title: '', unread: false, wakeThreadId: null, lastUsedAt: at, createdAt: at};
 			browsers.set(row.id, row);
 			return Ok(row);
 		},
@@ -78,11 +78,20 @@ export function fakeBrowserRows() {
 		},
 		wakeBrowser: async (browserId: string, running: RunningBrowser & {synced: string}) =>
 			update(browserId, (browser) => browser.state === 'asleep', {...running, state: 'running', unread: true, lastUsedAt: new Date()}),
-		handOverBrowser: async (browserId: string, agentId: string, reason: string) =>
-			update(browserId, (browser) => browser.controller === 'agent' && browser.agentId === agentId, {controller: 'person', reason, lastUsedAt: new Date()}),
-		takeBrowser: async (browserId: string) => update(browserId, (browser) => browser.controller === 'agent' && browser.agentId !== null, {controller: 'person', reason: null, lastUsedAt: new Date()}),
-		handBackBrowser: async (browserId: string) =>
-			update(browserId, (browser) => browser.controller === 'person' && browser.agentId !== null, {controller: 'agent', reason: null, unread: true, lastUsedAt: new Date()}),
+		handOverBrowser: async (browserId: string, agentId: string, reason: string, wakeThreadId: string | null) =>
+			update(browserId, (browser) => browser.controller === 'agent' && browser.agentId === agentId, {controller: 'person', reason, wakeThreadId, lastUsedAt: new Date()}),
+		takeBrowser: async (browserId: string) =>
+			update(browserId, (browser) => browser.controller === 'agent' && browser.agentId !== null, {controller: 'person', reason: null, wakeThreadId: null, lastUsedAt: new Date()}),
+		waitOnBrowser: async (browserId: string, threadId: string) =>
+			update(browserId, (browser) => browser.controller === 'person' && browser.agentId !== null && (browser.wakeThreadId === null || browser.wakeThreadId === threadId), {wakeThreadId: threadId}),
+		handBackBrowser: async (browserId: string): Promise<Result<HandedBack | null, ApiError>> => {
+			const browser = browsers.get(browserId);
+			if (browser === undefined || browser.controller !== 'person' || browser.agentId === null) {
+				return Ok(null);
+			}
+			browsers.set(browserId, {...browser, controller: 'agent', reason: null, wakeThreadId: null, unread: true, lastUsedAt: new Date()});
+			return Ok({reason: browser.reason, wakeThreadId: browser.wakeThreadId});
+		},
 		touchBrowser: async (browserId: string, at?: TabAt) => {
 			const browser = browsers.get(browserId);
 			if (browser !== undefined) {

@@ -17,6 +17,7 @@ import {
 	finishJob,
 	getChat,
 	getJobThread,
+	getTaskThread,
 	getThreadModel,
 	listAnswers,
 	listEntries,
@@ -27,6 +28,7 @@ import {
 	tellParentInline,
 	type ThreadEnd,
 	type ThreadRow,
+	wakeThread,
 } from './harness';
 
 // A chat's sub-agents, against a database: run with `bun run test:db` from the repository's
@@ -492,6 +494,55 @@ describe.skipIf(!databaseUrl)('sub-agents, against the database', () => {
 		// Left with nothing due for the tests that follow.
 		for (const left of (await claimDue('w6')).values()) {
 			unwrap(await finishJob(left.id, 'w6'));
+		}
+	});
+
+	test('a sub-agent is found by the task it makes its calls for now, and woken from outside by an event, as a browser tab it waits on given back', async () => {
+		const sub = unwrap(await getJobThread(subAgentId));
+		const taskId = sub?.taskId ?? '';
+		expect(unwrap(await getTaskThread(agentId, taskId))).toBe(subAgentId);
+		const chatTask = unwrap(await getJobThread(chat.id))?.taskId ?? '';
+		expect(unwrap(await getTaskThread(agentId, chatTask))).toBe(chat.id);
+		expect(unwrap(await getTaskThread('another-agent', taskId))).toBeNull();
+		expect(unwrap(await getTaskThread(agentId, 'no-such-task'))).toBeNull();
+
+		// Stopped, its task finished long ago, as a person may come back to a tab days later.
+		const longAgo = new Date(Date.now() - 21 * 60 * 1000);
+		await db.agentTask.update({
+			where: {id: taskId},
+			data: {finishedAt: longAgo, lastActiveAt: longAgo},
+		});
+		const text = 'The person gave tab t-1 back, done with what you handed it to them for.';
+		expect(unwrap(await wakeThread(subAgentId, text, readyForInference))).toBe(true);
+
+		expect(unwrap(await listEntries(subAgentId)).at(-1)).toMatchObject({
+			kind: 'event',
+			text,
+			callId: null,
+			pending: false,
+		});
+		// It takes up the same work under a new task, and nothing lands in the chat until it speaks.
+		const renewed = unwrap(await getJobThread(subAgentId))?.taskId ?? '';
+		expect(renewed).not.toBe(taskId);
+		expect(await db.agentTask.findUniqueOrThrow({where: {id: renewed}})).toMatchObject({
+			title: 'Read the contract',
+			finishedAt: null,
+		});
+		expect([...(await claimDue('w7')).keys()]).toEqual([subAgentId]);
+		expect(unwrap(await getTaskThread(agentId, renewed))).toBe(subAgentId);
+		expect(unwrap(await getTaskThread(agentId, taskId))).toBeNull();
+
+		// Woken while at work, it reads the event once its turn ends.
+		expect(unwrap(await wakeThread(subAgentId, 'Again.', readyForInference))).toBe(true);
+		expect(unwrap(await listEntries(subAgentId)).at(-1)?.text).not.toBe('Again.');
+		expect(await db.agentEntry.count({where: {threadId: subAgentId, pending: true}})).toBe(1);
+
+		expect(unwrap(await wakeThread('no-such-thread', text, readyForInference))).toBe(false);
+
+		for (const left of await db.agentJob.findMany({
+			where: {thread: {orgId}, status: 'running'},
+		})) {
+			unwrap(await finishJob(left.id, 'w7'));
 		}
 	});
 });

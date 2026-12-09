@@ -34,6 +34,23 @@ mock.module('@proxy/db/browser-session', () => rows.module);
 
 mock.module('@proxy/db/task', () => ({getHoldingTask: async (_orgId: string, taskId: string) => Ok(tasks.get(taskId) ?? null)}));
 
+// The built-in agent's threads, by the task each makes its calls for now: agent-1's task-3 is a
+// sub-agent's, as a chat of Personal Agent Proxy's runs it; task-1 and task-2 are an MCP client's,
+// with no thread. What each thread was woken with, by its id; one gone is woken with nothing.
+const threads = new Map([['agent-1/task-3', 'sub-agent-3']]);
+const gone = new Set<string>();
+const woken: Array<{threadId: string; text: string}> = [];
+mock.module('@proxy/db/harness', () => ({
+	getTaskThread: async (agentId: string, taskId: string) => Ok(threads.get(`${agentId}/${taskId}`) ?? null),
+	wakeThread: async (threadId: string, text: string) => {
+		if (gone.has(threadId)) {
+			return Ok(false);
+		}
+		woken.push({threadId, text});
+		return Ok(true);
+	},
+}));
+
 const SAVED = {
 	cookies: [{name: 'session', value: 'abc', domain: '.shop.example.com', path: '/', expires: -1, httpOnly: true, secure: true, sameSite: 'Lax' as const}],
 	origins: [{origin: 'https://help.shop.example.com', localStorage: [{name: 'seen', value: 'h-1'}]}],
@@ -111,7 +128,7 @@ mock.module('../../blobs/blobs', () => ({
 
 const {runBrowserClick, runBrowserClose, runBrowserHandOver, runBrowserOpen, runBrowserRead, runBrowserScreenshot, runBrowserSelect, runBrowserType} = await import('./tools');
 const {sweepIdleBrowsers} = await import('./sweeper');
-const {closeAgentsBrowsers, finishPersonsTab, takeAgentsTab} = await import('./sessions');
+const {closeAgentsBrowsers, finishPersonsTab, openTabForPerson, takeAgentsTab} = await import('./sessions');
 
 const signedIn = {agentId: 'agent-1', orgId: 'org-1', ownerUserId: 'user-1', providerId: 'claude', name: 'Claude', orgSlug: 'acme', experiments: []};
 
@@ -165,6 +182,8 @@ beforeEach(() => {
 	backend = fakeBrowserBackend();
 	rows.credentials.set('profile-1', `enc:${JSON.stringify(SAVED)}`);
 	stored.length = 0;
+	woken.length = 0;
+	gone.clear();
 	delete mockEnv.APP_URL;
 });
 
@@ -508,7 +527,7 @@ describe('handing the tab to the person', () => {
 
 describe('the person taking the tab', () => {
 	const take = async (tab: string) => (await takeAgentsTab(profile, tab)).unwrap();
-	const giveBack = async (tab: string) => (await finishPersonsTab(profile, tab, true)).unwrap();
+	const giveBack = async (tab: string) => (await finishPersonsTab(profile, tab, 'done')).unwrap();
 
 	test('refuses every tool on it, saying the person took it, till they give it back; the agent’s other tabs go on', async () => {
 		const tab = await newTab();
@@ -569,6 +588,143 @@ describe('the person taking the tab', () => {
 		expect((await runBrowserType(run({tab, ref: 14, text: 'blue socks'}))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('since you last read its page')});
 		(await runBrowserOpen(run({tab}))).unwrap();
 		expect((await runBrowserType(run({tab, ref: 14, text: 'blue socks'}))).isOk()).toBe(true);
+	});
+});
+
+describe('the thread waiting on a tab', () => {
+	const REASON = 'Sign in to the shop, then press Done';
+	// A call of the built-in agent's sub-agent, whose task is task-3.
+	const inThread = (params: Record<string, unknown>) => run(params, {taskId: 'task-3'});
+	const finish = async (tab: string, end: 'done' | 'skipped' | 'closed') => (await finishPersonsTab(profile, tab, end)).unwrap();
+	const READ_FIRST = 'Its page may have changed: read it with browser_read before acting in it, then go on from it as they left it.';
+
+	beforeEach(() => {
+		threads.set('agent-1/task-4', 'sub-agent-4');
+	});
+
+	test('a sub-agent handing a tab over is told it is woken when the person is done, and giving it back wakes it, quoting what it asked', async () => {
+		const tab = await newTab('https://shop.example.com/', {taskId: 'task-3'});
+		const answer = (await runBrowserHandOver(inThread({tab, reason: REASON}))).unwrap();
+
+		expect(answer).toContain('You are told when they give it back, skip it or close the tab, even after your turn ends, so there is no need to wait');
+		expect(answer).not.toContain('Once they say they are done');
+		expect(rows.browsers.get(tab)).toMatchObject({controller: 'person', reason: REASON, wakeThreadId: 'sub-agent-3'});
+
+		await finish(tab, 'done');
+		expect(woken).toEqual([{threadId: 'sub-agent-3', text: `The person gave tab ${tab} back, done with what you handed it to them for: “${REASON}.” ${READ_FIRST}`}]);
+		expect(rows.browsers.get(tab)).toMatchObject({controller: 'agent', reason: null, unread: true, wakeThreadId: null});
+
+		// Given back once, it wakes no one again.
+		expect((await finishPersonsTab(profile, tab, 'done')).unwrapErr()).toMatchObject({kind: 'conflict'});
+		expect(woken).toHaveLength(1);
+	});
+
+	test('an MCP client handing a tab over has no thread here: nothing is noted, it is to wait for the person, and giving it back wakes no one', async () => {
+		const tab = await newTab();
+		const answer = (await runBrowserHandOver(run({tab, reason: REASON}))).unwrap();
+
+		expect(answer).toContain('Once they say they are done, read it with browser_read and go on from it as they left it.');
+		expect(answer).not.toContain('You are told');
+		expect(rows.browsers.get(tab)).toMatchObject({controller: 'person', wakeThreadId: null});
+
+		await finish(tab, 'done');
+		expect(woken).toEqual([]);
+		expect(rows.browsers.get(tab)).toMatchObject({controller: 'agent'});
+	});
+
+	test('skipped, the tab is the agent’s again the same way, and its thread is told what it asked wasn’t done', async () => {
+		const tab = await newTab('https://shop.example.com/', {taskId: 'task-3'});
+		(await runBrowserHandOver(inThread({tab, reason: REASON}))).unwrap();
+		await finish(tab, 'skipped');
+
+		expect(woken).toEqual([
+			{
+				threadId: 'sub-agent-3',
+				text: `The person skipped what you handed tab ${tab} to them for, giving it back without doing it: “${REASON}.” It wasn’t done. Go on without it where you can, or say in your answer what is still needed from them. Its page may have changed: read it with browser_read before acting in it.`,
+			},
+		]);
+		expect(rows.browsers.get(tab)).toMatchObject({controller: 'agent', reason: null, unread: true, wakeThreadId: null});
+		expect(backend.running()).toEqual(['browser-1']);
+	});
+
+	test('the person’s own tab has no step to skip', async () => {
+		const {id} = (await openTabForPerson(profile)).unwrap();
+		expect((await finishPersonsTab(profile, id, 'skipped')).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('no step of an agent’s in it to skip')});
+		expect(rows.browsers.get(id)).toMatchObject({controller: 'person'});
+	});
+
+	test('closed by the person, the tab is gone and its thread is told so, to check whether the step was done', async () => {
+		const tab = await newTab('https://shop.example.com/', {taskId: 'task-3'});
+		(await runBrowserHandOver(inThread({tab, reason: REASON}))).unwrap();
+		await finish(tab, 'closed');
+
+		expect(rows.browsers.has(tab)).toBe(false);
+		expect(woken).toEqual([
+			{
+				threadId: 'sub-agent-3',
+				text: `The person closed tab ${tab}, which you had handed to them asking: “${REASON}.” It is gone, without their saying whether they did it; what they signed in to in it is kept in the profile. Where you still need it, open a new tab with browser_open {url} and check, then go on; otherwise go on without it, or say in your answer what is still needed from them.`,
+			},
+		]);
+	});
+
+	test('a sub-agent refused a tab the person took is told it is woken when they give it back, and is', async () => {
+		const tab = await newTab();
+		(await takeAgentsTab(profile, tab)).unwrap();
+
+		expect((await runBrowserClick(inThread({tab, ref: 12}))).unwrapErr()).toMatchObject({
+			kind: 'conflict',
+			message: `The person took over tab ${tab} for the task “Find the last order” to use it themselves. Nothing can be done in it until they give it back; your other tabs still work. You are told when they do, even after your turn ends: then read the page with browser_read before acting in it, as they may have changed it.`,
+		});
+		expect(rows.browsers.get(tab)).toMatchObject({wakeThreadId: 'sub-agent-3'});
+
+		await finish(tab, 'done');
+		expect(woken).toEqual([{threadId: 'sub-agent-3', text: `The person gave tab ${tab} back, which they had taken over to use themselves. ${READ_FIRST}`}]);
+	});
+
+	test('an MCP client refused a tab the person took notes nothing', async () => {
+		const tab = await newTab();
+		(await takeAgentsTab(profile, tab)).unwrap();
+		expect((await runBrowserRead(run({tab}))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('Once it is given back, read the page')});
+		expect(rows.browsers.get(tab)).toMatchObject({wakeThreadId: null});
+
+		await finish(tab, 'done');
+		expect(woken).toEqual([]);
+	});
+
+	test('the thread that handed a tab over stays the one woken, another refused it meanwhile being told to wait', async () => {
+		const tab = await newTab('https://shop.example.com/', {taskId: 'task-3'});
+		(await runBrowserHandOver(inThread({tab, reason: REASON}))).unwrap();
+
+		expect((await runBrowserRead(run({tab}, {taskId: 'task-4'}))).unwrapErr()).toMatchObject({message: expect.stringContaining('Wait for them to say they are done')});
+		expect(rows.browsers.get(tab)).toMatchObject({wakeThreadId: 'sub-agent-3'});
+		// The one waiting, refused again, is still told it is woken.
+		expect((await runBrowserRead(inThread({tab}))).unwrapErr()).toMatchObject({message: expect.stringContaining('You are told when they do')});
+
+		await finish(tab, 'done');
+		expect(woken.map((wake) => wake.threadId)).toEqual(['sub-agent-3']);
+	});
+
+	test('a waiting tab put to sleep tells no one, and given back later still wakes its thread', async () => {
+		const tab = await newTab('https://shop.example.com/', {taskId: 'task-3'});
+		(await runBrowserHandOver(inThread({tab, reason: REASON}))).unwrap();
+		await sweepIdleBrowsers(later());
+
+		expect(rows.browsers.get(tab)).toMatchObject({state: 'asleep', wakeThreadId: 'sub-agent-3'});
+		expect(woken).toEqual([]);
+
+		await finish(tab, 'done');
+		expect(woken.map((wake) => wake.threadId)).toEqual(['sub-agent-3']);
+		expect(rows.browsers.get(tab)).toMatchObject({controller: 'agent', state: 'asleep'});
+	});
+
+	test('a thread gone meanwhile is not told, and the tab is given back all the same', async () => {
+		const tab = await newTab('https://shop.example.com/', {taskId: 'task-3'});
+		(await runBrowserHandOver(inThread({tab, reason: REASON}))).unwrap();
+		gone.add('sub-agent-3');
+
+		await finish(tab, 'done');
+		expect(woken).toEqual([]);
+		expect(rows.browsers.get(tab)).toMatchObject({controller: 'agent', wakeThreadId: null});
 	});
 });
 

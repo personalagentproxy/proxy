@@ -235,6 +235,14 @@ export function finishBrowserTab(org: string, connectionId: string, tabId: strin
 	return apiSend('POST', `${orgApi(org)}/connections/${connectionId}/browser/tabs/${tabId}/done`);
 }
 
+/**
+ * Gives an agent's tab, handed over or taken, back without the person doing what it asked: saved and
+ * given back as `finishBrowserTab` does, the agent told the step wasn't done.
+ */
+export function skipBrowserTab(org: string, connectionId: string, tabId: string) {
+	return apiSend('POST', `${orgApi(org)}/connections/${connectionId}/browser/tabs/${tabId}/skip`);
+}
+
 /** Closes a tab of the person's, saving what the browser holds first, as every close does. */
 export function closeBrowserTab(org: string, connectionId: string, tabId: string) {
 	return apiSend('DELETE', `${orgApi(org)}/connections/${connectionId}/browser/tabs/${tabId}`);

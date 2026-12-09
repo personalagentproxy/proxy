@@ -21,6 +21,7 @@ import {
 	swapProfileCredential,
 	takeBrowser,
 	touchBrowser,
+	waitOnBrowser,
 	wakeBrowser,
 	withBrowserLock,
 	type BrowserSessionRow,
@@ -145,27 +146,34 @@ describe.skipIf(!databaseUrl)('browser profiles’ browsers, against the databas
 	test('an agent’s tab is handed over by that agent alone, given back once, and deleted only as `only` says', async () => {
 		const browser = await open(await agents());
 
-		expect(unwrap(await handOverBrowser(browser.id, 'another-agent', 'Sign in.'))).toBe(false);
+		expect(unwrap(await handOverBrowser(browser.id, 'another-agent', 'Sign in.', null))).toBe(
+			false,
+		);
 		expect(unwrap(await deleteBrowser(browser.id, {controller: 'person'}))).toBe(false);
-		expect(unwrap(await handOverBrowser(browser.id, agentId, 'Sign in.'))).toBe(true);
-		expect(unwrap(await handOverBrowser(browser.id, agentId, 'Again.'))).toBe(false);
+		expect(unwrap(await handOverBrowser(browser.id, agentId, 'Sign in.', 'thread-1'))).toBe(true);
+		expect(unwrap(await handOverBrowser(browser.id, agentId, 'Again.', 'thread-2'))).toBe(false);
 		expect(unwrap(await getBrowser(connectionId, browser.id))).toMatchObject({
 			controller: 'person',
 			reason: 'Sign in.',
+			wakeThreadId: 'thread-1',
 			agentId,
 		});
-		expect(unwrap(await handBackBrowser(browser.id))).toBe(true);
-		expect(unwrap(await handBackBrowser(browser.id))).toBe(false);
+		expect(unwrap(await handBackBrowser(browser.id))).toEqual({
+			reason: 'Sign in.',
+			wakeThreadId: 'thread-1',
+		});
+		expect(unwrap(await handBackBrowser(browser.id))).toBeNull();
 		expect(unwrap(await getBrowser(connectionId, browser.id))).toMatchObject({
 			controller: 'agent',
 			reason: null,
+			wakeThreadId: null,
 			unread: true,
 		});
 		expect(unwrap(await deleteBrowser(browser.id, {controller: 'person'}))).toBe(false);
 		expect(unwrap(await deleteBrowser(browser.id, {state: 'asleep'}))).toBe(false);
 
 		const own = await open(null);
-		expect(unwrap(await handBackBrowser(own.id))).toBe(false);
+		expect(unwrap(await handBackBrowser(own.id))).toBeNull();
 		expect(unwrap(await deleteBrowser(own.id, {controller: 'person'}))).toBe(true);
 		await close(browser);
 	});
@@ -182,7 +190,7 @@ describe.skipIf(!databaseUrl)('browser profiles’ browsers, against the databas
 		expect(taken!.lastUsedAt > at(-1)).toBe(true);
 
 		await db.browserSession.update({where: {id: browser.id}, data: {lastUsedAt: at(-3)}});
-		expect(unwrap(await handBackBrowser(browser.id))).toBe(true);
+		expect(unwrap(await handBackBrowser(browser.id))).toEqual({reason: null, wakeThreadId: null});
 		const back = unwrap(await getBrowser(connectionId, browser.id));
 		expect(back).toMatchObject({controller: 'agent', reason: null, unread: true});
 		expect(back!.lastUsedAt > at(-1)).toBe(true);
@@ -195,13 +203,59 @@ describe.skipIf(!databaseUrl)('browser profiles’ browsers, against the databas
 		});
 
 		const handed = await open(await agents());
-		unwrap(await handOverBrowser(handed.id, agentId, 'Sign in.'));
+		unwrap(await handOverBrowser(handed.id, agentId, 'Sign in.', null));
 		expect(unwrap(await takeBrowser(handed.id))).toBe(false);
 		expect(unwrap(await getBrowser(connectionId, handed.id))).toMatchObject({reason: 'Sign in.'});
 
 		const own = await open(null);
 		expect(unwrap(await takeBrowser(own.id))).toBe(false);
 		expect(unwrap(await takeBrowser('no-such-tab'))).toBe(false);
+		for (const each of [browser, handed, own]) {
+			await close(each);
+		}
+	});
+
+	test('the thread a tab waits on: the first refused while the person has it, never one handed it over, kept asleep and given back once', async () => {
+		const browser = await open(await agents());
+		expect(unwrap(await waitOnBrowser(browser.id, 'thread-1'))).toBe(false);
+
+		unwrap(await takeBrowser(browser.id));
+		expect(unwrap(await waitOnBrowser(browser.id, 'thread-1'))).toBe(true);
+		expect(unwrap(await waitOnBrowser(browser.id, 'thread-1'))).toBe(true);
+		expect(unwrap(await waitOnBrowser(browser.id, 'thread-2'))).toBe(false);
+		unwrap(await sleepBrowser(browser.id, {backendRef: `ref-${browser.id}`}, {url: '', title: ''}));
+		expect(unwrap(await getBrowser(connectionId, browser.id))).toMatchObject({
+			state: 'asleep',
+			wakeThreadId: 'thread-1',
+		});
+		expect(unwrap(await handBackBrowser(browser.id))).toEqual({
+			reason: null,
+			wakeThreadId: 'thread-1',
+		});
+
+		// Taken again, it starts with none waiting.
+		await db.browserSession.update({where: {id: browser.id}, data: {wakeThreadId: 'stale'}});
+		unwrap(await takeBrowser(browser.id));
+		expect(unwrap(await getBrowser(connectionId, browser.id))).toMatchObject({wakeThreadId: null});
+
+		const handed = await open(await agents());
+		unwrap(await handOverBrowser(handed.id, agentId, 'Sign in.', 'thread-1'));
+		expect(unwrap(await waitOnBrowser(handed.id, 'thread-2'))).toBe(false);
+		expect(unwrap(await getBrowser(connectionId, handed.id))).toMatchObject({
+			wakeThreadId: 'thread-1',
+		});
+
+		const own = await open(null);
+		expect(unwrap(await waitOnBrowser(own.id, 'thread-1'))).toBe(false);
+		const [once, twice] = await Promise.all([
+			handBackBrowser(handed.id),
+			handBackBrowser(handed.id),
+		]);
+		expect([unwrap(once), unwrap(twice)]).toContainEqual({
+			reason: 'Sign in.',
+			wakeThreadId: 'thread-1',
+		});
+		expect([unwrap(once), unwrap(twice)]).toContainEqual(null);
 		for (const each of [browser, handed, own]) {
 			await close(each);
 		}

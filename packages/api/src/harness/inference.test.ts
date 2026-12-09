@@ -193,7 +193,7 @@ describe('runInference', () => {
 			{role: 'user', content: 'Find my invoices'},
 			{role: 'assistant', content: 'Looking.', tool_calls: [{id: 'c1', type: 'function', function: {name: 'script', arguments: '{"code":"return 1"}'}}]},
 			{role: 'tool', tool_call_id: 'c1', content: '1'},
-			{role: 'user', content: 'An alert you set; not from the person.\n\nThree invoices from Dana.'},
+			{role: 'user', content: 'Something you waited for, such as an alert you set; not a message from the person.\n\nThree invoices from Dana.'},
 		]);
 		expect(request.tools).toEqual([script]);
 		expect(completeInference).toHaveBeenCalledWith(

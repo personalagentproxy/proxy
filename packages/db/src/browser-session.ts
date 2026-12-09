@@ -147,44 +147,87 @@ export function wakeBrowser(
 	);
 }
 
-/** Hands the agent's tab to the person, with why; `Ok(false)` where it is not that agent's to hand over. */
+/**
+ * Hands the agent's tab to the person, with why, noting the thread `wakeThreadId` to wake as they
+ * give it back, none for an agent with no thread here; `Ok(false)` where it is not that agent's to
+ * hand over.
+ */
 export function handOverBrowser(
 	browserId: string,
 	agentId: string,
 	reason: string,
+	wakeThreadId: string | null,
 ): Promise<Result<boolean, ApiError>> {
 	return changed(
 		db.browserSession.updateMany({
 			where: {id: browserId, controller: 'agent', agentId},
-			data: {controller: 'person', reason, lastUsedAt: new Date()},
+			data: {controller: 'person', reason, wakeThreadId, lastUsedAt: new Date()},
 		}),
 	);
 }
 
 /**
  * The agent's tab taken by the person, at once: theirs to drive, as one handed over is, but with no
- * reason, as the agent asked nothing; `Ok(false)` where it is not an agent's driving it any more.
+ * reason, as the agent asked nothing, and no thread waiting on it yet; `Ok(false)` where it is not
+ * an agent's driving it any more.
  */
 export function takeBrowser(browserId: string): Promise<Result<boolean, ApiError>> {
 	return changed(
 		db.browserSession.updateMany({
 			where: {id: browserId, controller: 'agent', agentId: {not: null}},
-			data: {controller: 'person', reason: null, lastUsedAt: new Date()},
+			data: {controller: 'person', reason: null, wakeThreadId: null, lastUsedAt: new Date()},
 		}),
 	);
 }
 
 /**
- * Gives an agent's tab the person has, handed over or taken, back to its agent, unread by it, as the
- * person may have changed its page; `Ok(false)` where it is not one of those.
+ * Notes the thread whose call on the agent's tab was refused while the person has it, to wake as
+ * they give it back, where none waits on it yet: the first stopped, or the one that handed it over,
+ * is the one woken. Whether `threadId` is the one woken now; `Ok(false)` where another is, or the
+ * tab is not the person's any more.
  */
-export function handBackBrowser(browserId: string): Promise<Result<boolean, ApiError>> {
+export function waitOnBrowser(
+	browserId: string,
+	threadId: string,
+): Promise<Result<boolean, ApiError>> {
 	return changed(
 		db.browserSession.updateMany({
-			where: {id: browserId, controller: 'person', agentId: {not: null}},
-			data: {controller: 'agent', reason: null, unread: true, lastUsedAt: new Date()},
+			where: {
+				id: browserId,
+				controller: 'person',
+				agentId: {not: null},
+				OR: [{wakeThreadId: null}, {wakeThreadId: threadId}],
+			},
+			data: {wakeThreadId: threadId},
 		}),
 	);
+}
+
+/** What an agent's tab given back had, as the person had it: what the agent asked, none for one they took, and the thread waiting on it, none for none. */
+export type HandedBack = Pick<BrowserSessionRow, 'reason' | 'wakeThreadId'>;
+
+/**
+ * Gives an agent's tab the person has, handed over or taken, back to its agent, unread by it, as the
+ * person may have changed its page, with no thread waiting on it any more: what it had, for the
+ * thread to be told; `Ok(null)` where it is not one of those. Given back twice at once, as from two
+ * windows, one gets what it had and the other null, so the thread is told once.
+ */
+export function handBackBrowser(browserId: string): Promise<Result<HandedBack | null, ApiError>> {
+	return wrapDb(async () => {
+		// What it had is read under the row's lock, in the update that clears it: a write's RETURNING
+		// has only what it wrote.
+		const [was] = await db.$queryRaw<HandedBack[]>`
+			UPDATE "BrowserSession" AS b
+			SET "controller" = 'agent', "reason" = NULL, "wakeThreadId" = NULL, "unread" = true, "lastUsedAt" = ${NOW}
+			FROM (
+				SELECT "id", "reason", "wakeThreadId" FROM "BrowserSession"
+				WHERE "id" = ${browserId} AND "controller" = 'person' AND "agentId" IS NOT NULL
+				FOR UPDATE
+			) AS was
+			WHERE b."id" = was."id"
+			RETURNING was."reason", was."wakeThreadId"`;
+		return was ?? null;
+	});
 }
 
 /**
