@@ -6,7 +6,7 @@ import {ATTACHMENT_MARK} from '@proxy/utils/harness';
 
 import type {HarnessBackend} from '@proxy/backends/harness/backend';
 import {fakeHarness} from '@proxy/backends/harness/fake';
-import type {ChatThreadRow, EntryRow, ThreadRow} from '@proxy/db/harness';
+import type {ChatRow, EntryRow, ThreadRow} from '@proxy/db/harness';
 
 import type {HarnessRegistry} from '../backends/harness';
 import type {ChatFiles} from './attachments';
@@ -68,7 +68,6 @@ const chat: ThreadRow = {
 	agentId: 'login-1',
 	personaId: 'persona-1',
 	userId: 'user-1',
-	parentThreadId: null,
 	subAgentOfId: null,
 	parentCallId: null,
 	title: null,
@@ -142,7 +141,7 @@ beforeEach(async () => {
 	getMemberChat.mockResolvedValue(Ok(chat));
 	ensureMemberChat.mockResolvedValue(Ok(chat));
 	getChatDraft.mockResolvedValue(Ok(null));
-	store.listChatThreads.mockResolvedValue(Ok([]));
+	store.getChat.mockResolvedValue(Ok({...chat, state: {kind: 'stopped'}, alerts: 0, entries: [], attachments: [], subAgents: []}));
 });
 
 describe('the chat routes', () => {
@@ -194,16 +193,12 @@ describe('the chat routes', () => {
 		});
 	});
 
-	test('list the persona’s last answer in each of the viewer’s chats, on one line, and its threads whose last answer is unread, each on one line, with whether its turn ended, making nothing', async () => {
+	test('list the persona’s last answer in each of the viewer’s chats, on one line, whether they haven’t seen it and whether the chat’s turn ended, making nothing', async () => {
 		const {handleListAnswersRoute} = routes;
 		store.listAnswers.mockResolvedValue(
 			Ok([
-				{
-					personaId: 'persona-1',
-					personaName: 'Finance',
-					answer: {id: 'e9', text: 'Your vault\n has  one entry.'},
-					unread: [{threadId: 'thread-2', answer: {id: 'e7', text: 'Paid\n both.'}, ended: true}],
-				},
+				{personaId: 'persona-1', personaName: 'Finance', answer: {id: 'e9', text: 'Your vault\n has  one entry.'}, unread: true, ended: true},
+				{personaId: 'persona-3', personaName: 'General', answer: {id: 'e4', text: 'Paid\n both.'}, unread: false, ended: false},
 			]),
 		);
 
@@ -213,7 +208,8 @@ describe('the chat routes', () => {
 		expect(store.ensureFirstPersona).not.toHaveBeenCalled();
 		expect(listed).toEqual({
 			answers: [
-				{personaId: 'persona-1', name: 'Finance', answer: {id: 'e9', text: 'Your vault has one entry.'}, unread: [{threadId: 'thread-2', answer: {id: 'e7', text: 'Paid both.'}, ended: true}]},
+				{personaId: 'persona-1', name: 'Finance', answer: {id: 'e9', text: 'Your vault has one entry.'}, unread: true, ended: true},
+				{personaId: 'persona-3', name: 'General', answer: {id: 'e4', text: 'Paid both.'}, unread: false, ended: false},
 			],
 		});
 	});
@@ -349,7 +345,7 @@ describe('the chat routes', () => {
 	});
 
 	test('keep a file put in the chat’s input in the person’s drive and in the input, where it waits with what they typed; a full input takes no more', async () => {
-		const {handleUploadAttachmentRoute, handleListThreadsRoute, handleListPersonasRoute} = routes;
+		const {handleUploadAttachmentRoute, handleGetChatRoute, handleListPersonasRoute} = routes;
 		const {shown: _shown, gone: _gone, ...kept} = shownAttachment;
 
 		const uploaded = await handleUploadAttachmentRoute(request({personaId: 'persona-1'}));
@@ -360,7 +356,7 @@ describe('the chat routes', () => {
 
 		// The chat opens with it there, and the list says it is waiting where nothing was typed.
 		store.listDraftAttachments.mockResolvedValue(Ok([kept]));
-		expect((await handleListThreadsRoute(request({personaId: 'persona-1'}))).unwrap().draftAttachments).toEqual([shownAttachment]);
+		expect((await handleGetChatRoute(request({personaId: 'persona-1'}))).unwrap().draftAttachments).toEqual([shownAttachment]);
 		store.listPersonas.mockResolvedValue(Ok([{...persona, lastMessage: null, draft: null, draftAttachments: [kept, {...kept, fileId: 'file-2', name: 'chart.png'}]}]));
 		expect((await handleListPersonasRoute(request())).unwrap().personas[0]?.draft).toBe('pricing.md, chart.png');
 		store.listPersonas.mockResolvedValue(Ok([{...persona, lastMessage: null, draft: 'Book the train', draftAttachments: [kept]}]));
@@ -418,16 +414,16 @@ describe('the chat routes', () => {
 		expect(store.saveChatDraft).toHaveBeenCalledTimes(3);
 	});
 
-	test('mark the thread of the viewer’s chat with the persona that the answer shown is in read up to it, beginning none, and say where the answer, the chat or the persona is gone', async () => {
+	test('mark the viewer’s chat with the persona read up to the answer shown, beginning none, and say where the answer, the chat or the persona is gone', async () => {
 		const {handleMarkReadRoute} = routes;
-		store.markThreadRead.mockResolvedValue(Ok(true));
+		store.markChatRead.mockResolvedValue(Ok(true));
 
 		expect((await handleMarkReadRoute(request({personaId: 'persona-1'}, {entryId: 'e9'}))).isOk()).toBe(true);
-		expect(store.markThreadRead).toHaveBeenCalledWith('chat-1', 'e9');
+		expect(store.markChatRead).toHaveBeenCalledWith('chat-1', 'e9');
 
 		expect((await handleMarkReadRoute(request({personaId: 'persona-1'}, {}))).unwrapErr().kind).toBe('parse_error');
 
-		store.markThreadRead.mockResolvedValue(Ok(false));
+		store.markChatRead.mockResolvedValue(Ok(false));
 		expect((await handleMarkReadRoute(request({personaId: 'persona-1'}, {entryId: 'elsewhere'}))).unwrapErr().kind).toBe('not_found');
 
 		store.getMemberChat.mockResolvedValue(Ok(null));
@@ -437,258 +433,123 @@ describe('the chat routes', () => {
 
 		store.getPersona.mockResolvedValue(Ok(null));
 		expect((await handleMarkReadRoute(request({personaId: 'persona-9'}, {entryId: 'e9'}))).unwrapErr().kind).toBe('not_found');
-		expect(store.markThreadRead).toHaveBeenCalledTimes(2);
+		expect(store.markChatRead).toHaveBeenCalledTimes(2);
 	});
 });
 
-describe('the chat’s threads', () => {
+describe('the chat', () => {
 	const later = (minutes: number) => new Date(now.getTime() + minutes * 60_000);
 
-	// A thread of the viewer's chat, its message opening it, stopped unless the test says otherwise.
-	function chatThread(row: Partial<ChatThreadRow> & {id: string}): ChatThreadRow {
-		return {
-			...chat,
-			parentThreadId: 'chat-1',
-			subAgentOfId: null,
-			parentCallId: null,
-			title: 'Pricing review with Dana',
-			taskId: 'task-1',
-			state: {kind: 'stopped'},
-			alerts: 0,
-			entries: [],
-			attachments: [],
-			subAgents: [],
-			...row,
-		};
+	// The viewer's chat as the store shows it, stopped unless the test says otherwise.
+	function shownChat(row: Partial<ChatRow> = {}): ChatRow {
+		return {...chat, taskId: 'task-1', state: {kind: 'stopped'}, alerts: 0, entries: [], attachments: [], subAgents: [], ...row};
 	}
 
-	const review = chatThread({
-		id: 'thread-2',
-		taskId: 'task-2',
+	const review = shownChat({
+		alerts: 2,
 		entries: [
-			logEntry({id: 'e1', seq: 1, threadId: 'thread-2', kind: 'person', text: 'Find the pricing review with Dana'}),
+			logEntry({id: 'e1', seq: 1, kind: 'person', text: 'Find the pricing review with Dana'}),
 			logEntry({
 				id: 'e2',
 				seq: 2,
-				threadId: 'thread-2',
 				kind: 'assistant',
 				text: '',
 				toolCalls: [call('c1', 'send_to_person', {text: 'Looking through the shared drive.'}), call('c2', 'script', {code: 'return 1'})],
 				createdAt: later(1),
 			}),
-			logEntry({id: 'e3', seq: 4, threadId: 'thread-2', kind: 'assistant', text: 'It moved to **Friday**, with the new prices attached.', createdAt: later(2)}),
+			logEntry({id: 'e3', seq: 4, kind: 'assistant', text: 'It moved to **Friday**, with the new prices attached.', createdAt: later(2)}),
+			logEntry({id: 'e4', seq: 5, kind: 'event', text: 'The alert “Dana” is due now, which you set for 2026-10-21T10:30:00.000Z. What you noted for it: Check.', createdAt: later(30)}),
 		],
 		attachments: [{...attached, entryId: 'e1', gone: false}],
 	});
-	const watch = chatThread({
-		id: 'thread-3',
-		title: 'Tell me when Dana writes',
-		createdAt: later(-10),
-		state: {kind: 'asleep', until: later(60)},
-		entries: [
-			logEntry({id: 'e0', seq: 0, threadId: 'thread-3', kind: 'person', text: 'Tell me when Dana writes', createdAt: later(-10)}),
-			logEntry({id: 'e4', seq: 3, threadId: 'thread-3', kind: 'event', text: 'The alert “Dana” matched a new one of the emails.', createdAt: later(30)}),
-		],
-	});
 
 	beforeEach(() => {
-		store.listChatThreads.mockResolvedValue(Ok([watch, review]));
-		store.getChatThread.mockResolvedValue(Ok(review));
-		store.openThread.mockResolvedValue(Ok({thread: review, entry: logEntry({id: 'e1', seq: 1, threadId: 'thread-2', kind: 'person', text: 'Find the pricing review with Dana'})}));
-		store.replyInThread.mockResolvedValue(Ok(logEntry({id: 'e5', seq: 5, threadId: 'thread-2', kind: 'person', text: 'And the old prices?'})));
-		store.getThreadModel.mockResolvedValue(Ok({harness: 'proxy', chatModel: 'glm'}));
-		store.getThreadDraft.mockResolvedValue(Ok(null));
+		store.getChat.mockResolvedValue(Ok(review));
+		store.postMessage.mockResolvedValue(Ok(logEntry({id: 'e5', seq: 6, kind: 'person', text: 'And the old prices?'})));
+		store.setPersonaModel.mockResolvedValue(Ok(true));
 	});
 
-	test('list the chat, begun where there was none, with its draft and its threads in the order they were opened, the newest last, whichever last had a message: what is up with each, what opened it, the start of the latest thing said in it, and how many messages it holds', async () => {
-		const {handleListThreadsRoute} = routes;
+	test('is given begun where there was none, with its id, its persona, what is up with it, what was said in it, how many alerts come to it, and its draft with the files in its input', async () => {
+		const {handleGetChatRoute} = routes;
 		store.getMemberChat.mockResolvedValue(Ok(null));
 		store.getChatDraft.mockResolvedValue(Ok('Move the review'));
 		store.listDraftAttachments.mockResolvedValue(Ok([{connectionId: 'drive-1', fileId: 'file-1', version: 'v1', name: 'pricing.md', type: 'text/markdown', size: 42}]));
 
-		const listed = (await handleListThreadsRoute(request({personaId: 'persona-1'}))).unwrap();
+		const view = (await handleGetChatRoute(request({personaId: 'persona-1'}))).unwrap();
 
 		expect(store.ensureMemberChat).toHaveBeenCalledWith({orgId: 'org-1', agentId: 'login-1', personaId: 'persona-1', userId: 'user-1'});
-		expect(store.listChatThreads).toHaveBeenCalledWith('chat-1', ['send_to_person', 'create_subagent', 'send_to_subagent'], expect.any(Date));
-		expect(listed.persona).toEqual(personaResponse);
-		expect(listed.draft).toBe('Move the review');
-		expect(listed.draftAttachments).toEqual([shownAttachment]);
-		expect(listed.threads).toEqual([
-			{
-				id: 'thread-3',
-				title: 'Tell me when Dana writes',
-				state: {kind: 'asleep', until: later(60).toISOString()},
-				opener: {text: 'Tell me when Dana writes', attachments: []},
-				latest: null,
-				latestEntryId: null,
-				messageCount: 2,
-				lastMessageAt: later(30).toISOString(),
-				createdAt: later(-10).toISOString(),
-				alerts: 0,
-			},
-			{
-				id: 'thread-2',
-				title: 'Pricing review with Dana',
-				state: {kind: 'stopped'},
-				opener: {text: 'Find the pricing review with Dana', attachments: [shownAttachment]},
-				latest: 'It moved to Friday, with the new prices attached.',
-				latestEntryId: 'e3',
-				messageCount: 3,
-				lastMessageAt: later(2).toISOString(),
-				createdAt: now.toISOString(),
-				alerts: 0,
-			},
-		]);
-	});
-
-	test('give what runs a thread as the server offers the organization: its persona’s where it has none of its own, and the first harness offered where its own isn’t', async () => {
-		const {handleGetChatThreadRoute} = routes;
-		const get = async () => (await handleGetChatThreadRoute(request({personaId: 'persona-1', threadId: 'thread-2'}))).unwrap().model;
-
-		store.getThreadModel.mockResolvedValue(Ok(null));
-		expect(await get()).toEqual({harness: 'proxy', chatModel: 'claude'});
-
-		store.getThreadModel.mockResolvedValue(Ok({harness: 'gone', chatModel: 'old'}));
-		expect(await get()).toEqual({harness: 'claude-agent-sdk', chatModel: 'sonnet'});
-	});
-
-	test('switch what runs a thread of the viewer’s chat, of any persona they see, without changing the persona; refuse a harness or a model the server hasn’t got, and say where there is no such thread', async () => {
-		const {handleSetThreadModelRoute} = routes;
-		store.setThreadModel.mockResolvedValue(Ok(true));
-		// General, which the viewer may not change, as a member.
-		store.getPersona.mockResolvedValue(Ok({...persona, ownerUserId: null, createdById: 'user-2'}));
-		const asked = (body: unknown, threadId = 'thread-2') => handleSetThreadModelRoute(request({personaId: 'persona-1', threadId}, body));
-
-		expect((await asked({harness: 'claude-agent-sdk', chatModel: 'opus'})).isOk()).toBe(true);
-		expect(store.setThreadModel).toHaveBeenCalledWith('chat-1', 'thread-2', {harness: 'claude-agent-sdk', chatModel: 'opus'});
-		expect(store.updatePersona).not.toHaveBeenCalled();
-
-		expect((await asked({harness: 'claude-agent-sdk', chatModel: 'gpt'})).unwrapErr().kind).toBe('validation_error');
-		expect((await asked({harness: 'gone', chatModel: 'opus'})).unwrapErr().kind).toBe('validation_error');
-		expect((await asked({harness: 'proxy'})).unwrapErr().kind).toBe('parse_error');
-		// OpenRouter is the server's, offered only with the experiment.
-		requireViewer.mockResolvedValueOnce(Ok({...viewer, experiments: []}));
-		expect((await asked({harness: 'proxy', chatModel: 'glm'})).unwrapErr().kind).toBe('validation_error');
-		expect(store.setThreadModel).toHaveBeenCalledTimes(1);
-
-		store.setThreadModel.mockResolvedValue(Ok(false));
-		expect((await asked({harness: 'proxy', chatModel: 'glm'}, 'thread-9')).unwrapErr()).toMatchObject({kind: 'not_found', resource: 'thread'});
-		store.getMemberChat.mockResolvedValue(Ok(null));
-		expect((await asked({harness: 'proxy', chatModel: 'glm'})).unwrapErr()).toMatchObject({kind: 'not_found', resource: 'thread'});
-		expect(store.ensureMemberChat).not.toHaveBeenCalled();
-	});
-
-	test('give a thread with what the viewer typed in it and has not sent', async () => {
-		const {handleGetChatThreadRoute} = routes;
-		store.getThreadDraft.mockResolvedValue(Ok('Thursday works'));
-
-		expect((await handleGetChatThreadRoute(request({personaId: 'persona-1', threadId: 'thread-2'}))).unwrap().draft).toBe('Thursday works');
-		expect(store.getThreadDraft).toHaveBeenCalledWith('chat-1', 'thread-2');
-	});
-
-	test('keep what the viewer typed in a thread of their chat, forget it where nothing but whitespace is, and say where there is no such thread', async () => {
-		const {handleSaveThreadDraftRoute} = routes;
-		store.saveThreadDraft.mockResolvedValue(Ok(true));
-		const save = (text: string, threadId = 'thread-2') => handleSaveThreadDraftRoute(request({personaId: 'persona-1', threadId}, {text}));
-
-		expect((await save('Thursday works')).isOk()).toBe(true);
-		expect(store.saveThreadDraft).toHaveBeenCalledWith('chat-1', 'thread-2', 'Thursday works');
-		expect((await save('  \n')).isOk()).toBe(true);
-		expect(store.saveThreadDraft).toHaveBeenLastCalledWith('chat-1', 'thread-2', null);
-
-		store.saveThreadDraft.mockResolvedValue(Ok(false));
-		expect((await save('Hello', 'thread-9')).unwrapErr()).toMatchObject({kind: 'not_found', resource: 'thread'});
-
-		store.getMemberChat.mockResolvedValue(Ok(null));
-		expect((await save('Hello')).unwrapErr()).toMatchObject({kind: 'not_found', resource: 'thread'});
-		expect(store.saveThreadDraft).toHaveBeenCalledTimes(3);
-		expect(store.ensureMemberChat).not.toHaveBeenCalled();
-	});
-
-	test('give one thread with its messages: what the person said with their files, what the persona answered and told them as it went, and events, without the calls', async () => {
-		const {handleGetChatThreadRoute} = routes;
-		store.getChatThread.mockResolvedValue(Ok({...review, state: {kind: 'working'}}));
-
-		const view = (await handleGetChatThreadRoute(request({personaId: 'persona-1', threadId: 'thread-2'}))).unwrap();
-
-		expect(store.getChatThread).toHaveBeenCalledWith('chat-1', 'thread-2', ['send_to_person', 'create_subagent', 'send_to_subagent'], expect.any(Date));
-		expect(view.busy).toBe(true);
-		expect(view.thread).toMatchObject({id: 'thread-2', state: {kind: 'working'}, messageCount: 3});
-		// Asleep until it wakes, it is still at work; stopped, it is not.
-		store.getChatThread.mockResolvedValueOnce(Ok({...review, state: {kind: 'asleep', until: later(60)}}));
-		expect((await handleGetChatThreadRoute(request({personaId: 'persona-1', threadId: 'thread-2'}))).unwrap().busy).toBe(true);
-		store.getChatThread.mockResolvedValueOnce(Ok({...review, state: {kind: 'stopped'}}));
-		expect((await handleGetChatThreadRoute(request({personaId: 'persona-1', threadId: 'thread-2'}))).unwrap().busy).toBe(false);
-		// What runs it is its own, not its persona's.
-		expect(view.model).toEqual({harness: 'proxy', chatModel: 'glm'});
-		expect(view.persona).toMatchObject({harness: 'proxy', chatModel: 'claude'});
-		expect(view.messages).toEqual([
-			{id: 'e1', kind: 'person', text: 'Find the pricing review with Dana', isError: false, at: now.toISOString(), attachments: [shownAttachment]},
-			{id: 'e2:c1', kind: 'assistant', text: 'Looking through the shared drive.', isError: false, at: later(1).toISOString(), attachments: []},
-			{id: 'e3', kind: 'assistant', text: 'It moved to **Friday**, with the new prices attached.', isError: false, at: later(2).toISOString(), attachments: []},
-		]);
-
-		// What it told the person last, mid-turn, is its latest line.
-		const told = logEntry({
-			id: 'e6',
-			seq: 6,
-			threadId: 'thread-2',
-			kind: 'assistant',
-			text: '',
-			toolCalls: [call('c3', 'send_to_person', {text: 'Checking the old prices too.'})],
-			createdAt: later(3),
+		expect(store.getChat).toHaveBeenCalledWith('chat-1', ['send_to_person', 'create_subagent', 'send_to_subagent'], expect.any(Date));
+		expect(store.getChatDraft).toHaveBeenCalledWith('chat-1');
+		expect(view).toEqual({
+			id: 'chat-1',
+			persona: personaResponse,
+			state: {kind: 'stopped'},
+			busy: false,
+			messages: [
+				{id: 'e1', kind: 'person', text: 'Find the pricing review with Dana', isError: false, at: now.toISOString(), attachments: [shownAttachment]},
+				{id: 'e2:c1', kind: 'assistant', text: 'Looking through the shared drive.', isError: false, at: later(1).toISOString(), attachments: []},
+				{id: 'e3', kind: 'assistant', text: 'It moved to **Friday**, with the new prices attached.', isError: false, at: later(2).toISOString(), attachments: []},
+				{
+					id: 'e4',
+					kind: 'event',
+					text: 'The alert “Dana” is due now, which you set for 2026-10-21T10:30:00.000Z. What you noted for it: Check.',
+					line: '“Dana” is due',
+					isError: false,
+					at: later(30).toISOString(),
+					attachments: [],
+				},
+			],
+			alerts: 2,
+			draft: 'Move the review',
+			draftAttachments: [shownAttachment],
 		});
-		store.getChatThread.mockResolvedValue(Ok({...review, entries: [...review.entries, told]}));
-		expect((await handleGetChatThreadRoute(request({personaId: 'persona-1', threadId: 'thread-2'}))).unwrap().thread).toMatchObject({
-			latest: 'Checking the old prices too.',
-			latestEntryId: 'e6',
-		});
-
-		store.getChatThread.mockResolvedValue(Ok(watch));
-		expect((await handleGetChatThreadRoute(request({personaId: 'persona-1', threadId: 'thread-3'}))).unwrap().messages.map((message) => message.kind)).toEqual(['person', 'event']);
-
-		store.getChatThread.mockResolvedValue(Ok(null));
-		expect((await handleGetChatThreadRoute(request({personaId: 'persona-1', threadId: 'thread-9'}))).unwrapErr()).toMatchObject({kind: 'not_found', resource: 'thread'});
-		store.getMemberChat.mockResolvedValue(Ok(null));
-		expect((await handleGetChatThreadRoute(request({personaId: 'persona-1', threadId: 'thread-2'}))).unwrapErr()).toMatchObject({kind: 'not_found', resource: 'thread'});
-		expect(store.ensureMemberChat).not.toHaveBeenCalled();
 	});
 
-	test('show each sub-agent the persona started as a line where it started it, at work while it is or asleep, in place of what it said, which the persona passes on', async () => {
-		const {handleGetChatThreadRoute} = routes;
+	test('is at work while its agent works or sleeps until it wakes, and not once it stopped; one gone, or a persona the viewer doesn’t see, is not found', async () => {
+		const {handleGetChatRoute} = routes;
+		const get = () => handleGetChatRoute(request({personaId: 'persona-1'}));
+
+		store.getChat.mockResolvedValueOnce(Ok({...review, state: {kind: 'working'}}));
+		expect((await get()).unwrap()).toMatchObject({state: {kind: 'working'}, busy: true});
+		store.getChat.mockResolvedValueOnce(Ok({...review, state: {kind: 'asleep', until: later(60)}}));
+		expect((await get()).unwrap()).toMatchObject({state: {kind: 'asleep', until: later(60).toISOString()}, busy: true});
+
+		store.getChat.mockResolvedValueOnce(Ok(null));
+		expect((await get()).unwrapErr()).toMatchObject({kind: 'not_found', resource: 'chat'});
+		store.getPersona.mockResolvedValue(Ok(null));
+		expect((await get()).unwrapErr()).toMatchObject({kind: 'not_found', resource: 'persona'});
+	});
+
+	test('shows each sub-agent the persona started as a line where it started it, at work while it is or asleep, in place of what it said, which the persona passes on', async () => {
+		const {handleGetChatRoute} = routes;
 		const started = logEntry({
 			id: 'e7',
 			seq: 7,
-			threadId: 'thread-2',
 			kind: 'assistant',
 			text: '',
 			toolCalls: [call('c5', 'create_subagent', {title: 'Read the contract', brief: 'Find the notice period.'})],
 			createdAt: later(3),
 		});
-		const said = logEntry({id: 'e8', seq: 8, threadId: 'thread-2', kind: 'event', text: 'Notice is 90 days.', callId: 'c5', createdAt: later(4)});
+		const said = logEntry({id: 'e8', seq: 8, kind: 'event', text: 'Notice is 90 days.', callId: 'c5', createdAt: later(4)});
 		const sub = {id: 'sub-1', title: 'Read the contract', parentCallId: 'c5'};
-		const withSub = (state: ChatThreadRow['state']) => Ok({...review, entries: [...review.entries, started, said], subAgents: [{...sub, state}]});
-		store.getChatThread.mockResolvedValue(withSub({kind: 'working'}));
+		const withSub = (state: ChatRow['state']) => Ok(shownChat({entries: [started, said], subAgents: [{...sub, state}]}));
+		const messages = async () => (await handleGetChatRoute(request({personaId: 'persona-1'}))).unwrap().messages;
 
-		const view = (await handleGetChatThreadRoute(request({personaId: 'persona-1', threadId: 'thread-2'}))).unwrap();
-		expect(view.messages.slice(3)).toEqual([
+		store.getChat.mockResolvedValue(withSub({kind: 'working'}));
+		expect(await messages()).toEqual([
 			{id: 'e7:c5', kind: 'event', text: 'Read the contract', isError: false, at: later(3).toISOString(), attachments: [], subAgent: {id: 'sub-1', title: 'Read the contract', working: true}},
 		]);
-		// Its latest line is still what the persona said, not a sub-agent's title.
-		expect(view.thread).toMatchObject({latestEntryId: 'e3'});
-
-		store.getChatThread.mockResolvedValue(withSub({kind: 'asleep', until: later(60)}));
-		expect((await handleGetChatThreadRoute(request({personaId: 'persona-1', threadId: 'thread-2'}))).unwrap().messages[3]?.subAgent?.working).toBe(true);
-		store.getChatThread.mockResolvedValue(withSub({kind: 'stopped'}));
-		expect((await handleGetChatThreadRoute(request({personaId: 'persona-1', threadId: 'thread-2'}))).unwrap().messages[3]?.subAgent?.working).toBe(false);
+		store.getChat.mockResolvedValue(withSub({kind: 'asleep', until: later(60)}));
+		expect((await messages())[0]?.subAgent?.working).toBe(true);
+		store.getChat.mockResolvedValue(withSub({kind: 'stopped'}));
+		expect((await messages())[0]?.subAgent?.working).toBe(false);
 	});
 
-	test('show a follow-up to a sub-agent as its line again, where it was sent, the latest line alone at work; and in a sub-agent’s own thread, not what its persona sent it', async () => {
-		const {handleGetChatThreadRoute} = routes;
+	test('shows a follow-up to a sub-agent as its line again, where it was sent, the latest line alone at work', async () => {
+		const {handleGetChatRoute} = routes;
 		const started = logEntry({
 			id: 'e7',
 			seq: 7,
-			threadId: 'thread-2',
 			kind: 'assistant',
 			text: '',
 			toolCalls: [call('c5', 'create_subagent', {title: 'Prime counter', brief: 'Count them.'})],
@@ -697,108 +558,86 @@ describe('the chat’s threads', () => {
 		const followed = logEntry({
 			id: 'e9',
 			seq: 9,
-			threadId: 'thread-2',
 			kind: 'assistant',
 			text: '',
 			toolCalls: [call('c7', 'send_to_subagent', {subagent: 'sub-1', text: 'Below 2,000,000 too.'}), call('c8', 'send_to_subagent', {subagent: 'sub-9', text: 'Nobody.'})],
 			createdAt: later(5),
 		});
 		const sub = {id: 'sub-1', title: 'Prime counter', parentCallId: 'c5', state: {kind: 'working' as const}};
-		store.getChatThread.mockResolvedValue(Ok({...review, entries: [...review.entries, started, followed], subAgents: [sub]}));
+		store.getChat.mockResolvedValue(Ok(shownChat({entries: [started, followed], subAgents: [sub]})));
 
-		const lines = (await handleGetChatThreadRoute(request({personaId: 'persona-1', threadId: 'thread-2'}))).unwrap().messages.slice(3);
+		const lines = (await handleGetChatRoute(request({personaId: 'persona-1'}))).unwrap().messages;
 		expect(lines.map((message) => [message.id, message.subAgent])).toEqual([
 			['e7:c5', {id: 'sub-1', title: 'Prime counter', working: false}],
 			['e9:c7', {id: 'sub-1', title: 'Prime counter', working: true}],
 		]);
-
-		// The sub-agent's own thread: its answers, not its brief nor what it was sent later.
-		const brief = logEntry({id: 's1', seq: 10, threadId: 'sub-1', kind: 'person', text: 'Count them.'});
-		const answer = logEntry({id: 's2', seq: 11, threadId: 'sub-1', kind: 'assistant', text: '78,498.'});
-		const more = logEntry({id: 's3', seq: 12, threadId: 'sub-1', kind: 'person', text: 'Below 2,000,000 too.'});
-		store.getChatThread.mockResolvedValue(Ok(chatThread({id: 'sub-1', subAgentOfId: 'thread-2', parentCallId: 'c5', entries: [brief, answer, more]})));
-		expect((await handleGetChatThreadRoute(request({personaId: 'persona-1', threadId: 'sub-1'}))).unwrap().messages.map((message) => message.id)).toEqual(['s2']);
 	});
 
-	test('open a thread with what the viewer says, trimmed, and the files they attach, titled with a line of it, and answer with the thread', async () => {
-		const {handleOpenThreadRoute} = routes;
+	test('takes what the viewer says, trimmed, with the files they attach, its task’s work a line of it, and answers with the message', async () => {
+		const {handlePostMessageRoute} = routes;
 		const ref = {connectionId: 'drive-1', fileId: 'file-1', version: 'v1'};
 
-		const opened = (await handleOpenThreadRoute(request({personaId: 'persona-1'}, {text: ' Find the pricing review with Dana \n', attachments: [ref]}))).unwrap();
+		const posted = (await handlePostMessageRoute(request({personaId: 'persona-1'}, {text: ' And the old prices? \n', attachments: [ref], fromInput: true}))).unwrap();
 
-		expect(store.openThread).toHaveBeenCalledWith(
-			'chat-1',
-			'Find the pricing review with Dana',
-			{
-				title: 'Find the pricing review with Dana',
-				task: {
-					orgId: 'org-1',
-					agentId: 'login-1',
-					ownerUserId: 'user-1',
-					personaId: 'persona-1',
-					parentId: null,
-					title: 'Find the pricing review with Dana',
-					goal: 'Find the pricing review with Dana',
-					via: 'harness',
-				},
-			},
-			[attached],
-		);
-		expect(store.getChatThread).toHaveBeenCalledWith('chat-1', 'thread-2', ['send_to_person', 'create_subagent', 'send_to_subagent'], expect.any(Date));
-		expect(opened.thread).toMatchObject({id: 'thread-2', title: 'Pricing review with Dana'});
+		// Sent from the chat's own input, which goes with it.
+		expect(store.postMessage).toHaveBeenCalledWith('chat-1', 'And the old prices?', {title: 'And the old prices?', goal: 'And the old prices?'}, [attached], true);
+		expect(posted.message).toEqual({id: 'e5', kind: 'person', text: 'And the old prices?', isError: false, at: now.toISOString(), attachments: [shownAttachment]});
 
-		// With files alone, titled by their names.
-		await handleOpenThreadRoute(request({personaId: 'persona-1'}, {text: '', attachments: [ref]}));
-		expect(store.openThread).toHaveBeenLastCalledWith('chat-1', '', expect.objectContaining({title: 'pricing.md'}), [attached]);
+		// With files alone, the work is named by them.
+		// Sent from elsewhere, as from the command bar, the chat's input stays as it is.
+		await handlePostMessageRoute(request({personaId: 'persona-1'}, {text: '', attachments: [ref]}));
+		expect(store.postMessage).toHaveBeenLastCalledWith('chat-1', '', {title: 'pricing.md', goal: 'pricing.md'}, [attached], false);
 
 		// A file sits where its mark is in the words; a mark beyond the files named is taken out,
 		// and marks alone, with no file, are nothing said.
 		const mark = ATTACHMENT_MARK;
-		await handleOpenThreadRoute(request({personaId: 'persona-1'}, {text: `Does ${mark} match ${mark}?`, attachments: [ref]}));
-		expect(store.openThread).toHaveBeenLastCalledWith('chat-1', `Does ${mark} match ?`, expect.anything(), [attached]);
-		expect((await handleOpenThreadRoute(request({personaId: 'persona-1'}, {text: ` ${mark} `}))).unwrapErr()).toEqual(ApiErr.validationError('Say something, or attach a file'));
+		await handlePostMessageRoute(request({personaId: 'persona-1'}, {text: `Does ${mark} match ${mark}?`, attachments: [ref]}));
+		expect(store.postMessage).toHaveBeenLastCalledWith('chat-1', `Does ${mark} match ?`, {title: 'Does match ?', goal: 'Does [pricing.md] match ?'}, [attached], false);
+		expect((await handlePostMessageRoute(request({personaId: 'persona-1'}, {text: ` ${mark} `}))).unwrapErr()).toEqual(ApiErr.validationError('Say something, or attach a file'));
 
-		expect((await handleOpenThreadRoute(request({personaId: 'persona-1'}, {text: ' '}))).unwrapErr().kind).toBe('parse_error');
-		expect((await handleOpenThreadRoute(request({personaId: 'persona-1'}, {text: 'x'.repeat(20_001)}))).unwrapErr().kind).toBe('parse_error');
-		expect((await handleOpenThreadRoute(request({personaId: 'persona-1'}, {text: 'Too many', attachments: Array.from({length: 11}, () => ref)}))).unwrapErr().kind).toBe('parse_error');
-		expect((await handleOpenThreadRoute(request({personaId: 'persona-1'}, {text: 'And this', attachments: [{...ref, fileId: 'file-2'}]}))).unwrapErr()).toMatchObject({
+		expect((await handlePostMessageRoute(request({personaId: 'persona-1'}, {text: ' '}))).unwrapErr().kind).toBe('parse_error');
+		expect((await handlePostMessageRoute(request({personaId: 'persona-1'}, {text: 'x'.repeat(20_001)}))).unwrapErr().kind).toBe('parse_error');
+		expect((await handlePostMessageRoute(request({personaId: 'persona-1'}, {text: 'Too many', attachments: Array.from({length: 11}, () => ref)}))).unwrapErr().kind).toBe('parse_error');
+		expect((await handlePostMessageRoute(request({personaId: 'persona-1'}, {text: 'And this', attachments: [{...ref, fileId: 'file-2'}]}))).unwrapErr()).toMatchObject({
 			kind: 'not_found',
 			resource: 'file',
 		});
-		expect(store.openThread).toHaveBeenCalledTimes(3);
+		expect(store.postMessage).toHaveBeenCalledTimes(3);
 	});
 
-	test('reply in a thread with what the viewer says and the files they attach, and say where there is no such thread', async () => {
-		const {handleReplyInThreadRoute} = routes;
-		const ref = {connectionId: 'drive-1', fileId: 'file-1', version: 'v1'};
-
-		const replied = (await handleReplyInThreadRoute(request({personaId: 'persona-1', threadId: 'thread-2'}, {text: ' And the old prices? ', attachments: [ref]}))).unwrap();
-
-		expect(store.replyInThread).toHaveBeenCalledWith('chat-1', 'thread-2', 'And the old prices?', [attached]);
-		expect(replied.message).toEqual({id: 'e5', kind: 'person', text: 'And the old prices?', isError: false, at: now.toISOString(), attachments: [shownAttachment]});
-
-		store.replyInThread.mockResolvedValue(Ok(null));
-		expect((await handleReplyInThreadRoute(request({personaId: 'persona-1', threadId: 'thread-9'}, {text: 'Hi'}))).unwrapErr()).toMatchObject({kind: 'not_found', resource: 'thread'});
+	test('begins the chat with the viewer’s first message, and says where the chat went meanwhile', async () => {
+		const {handlePostMessageRoute} = routes;
 		store.getMemberChat.mockResolvedValue(Ok(null));
-		expect((await handleReplyInThreadRoute(request({personaId: 'persona-1', threadId: 'thread-2'}, {text: 'Hi'}))).unwrapErr().kind).toBe('not_found');
-		expect(store.replyInThread).toHaveBeenCalledTimes(2);
-		expect(store.ensureMemberChat).not.toHaveBeenCalled();
+
+		expect((await handlePostMessageRoute(request({personaId: 'persona-1'}, {text: 'Hi'}))).isOk()).toBe(true);
+		expect(store.ensureMemberChat).toHaveBeenCalledWith({orgId: 'org-1', agentId: 'login-1', personaId: 'persona-1', userId: 'user-1'});
+
+		store.postMessage.mockResolvedValue(Ok(null));
+		expect((await handlePostMessageRoute(request({personaId: 'persona-1'}, {text: 'Hi'}))).unwrapErr()).toMatchObject({kind: 'not_found', resource: 'chat'});
 	});
 
-	test('put a file for a reply into the viewer’s own drive, keeping it in no input on the server, only for a thread of their chat', async () => {
-		const {handleUploadThreadAttachmentRoute} = routes;
-		store.hasChatThread.mockResolvedValue(Ok(true));
+	test('switches what runs the persona, for every member’s chat with it, by any viewer who sees it; refuses a harness or a model the server hasn’t got', async () => {
+		const {handleSetModelRoute} = routes;
+		// General, which the viewer may not rename, as a member.
+		store.getPersona.mockResolvedValue(Ok({...persona, ownerUserId: null, createdById: 'user-2'}));
+		const asked = (body: unknown) => handleSetModelRoute(request({personaId: 'persona-1'}, body));
 
-		expect((await handleUploadThreadAttachmentRoute(request({personaId: 'persona-1', threadId: 'thread-2'}))).unwrap()).toEqual({attachment: shownAttachment});
-		expect(files.upload).toHaveBeenCalledWith(viewer, persona, expect.anything());
-		expect(store.addDraftAttachment).not.toHaveBeenCalled();
-		// Asked whether it is there, not read with all that was said in it.
-		expect(store.hasChatThread).toHaveBeenCalledWith('chat-1', 'thread-2');
-		expect(store.getChatThread).not.toHaveBeenCalled();
+		expect((await asked({harness: 'claude-agent-sdk', chatModel: 'opus'})).isOk()).toBe(true);
+		expect(store.setPersonaModel).toHaveBeenCalledWith('org-1', 'persona-1', {harness: 'claude-agent-sdk', chatModel: 'opus'});
+		expect(store.updatePersona).not.toHaveBeenCalled();
 
-		files.upload.mockClear();
-		store.hasChatThread.mockResolvedValue(Ok(false));
-		expect((await handleUploadThreadAttachmentRoute(request({personaId: 'persona-1', threadId: 'thread-9'}))).unwrapErr()).toMatchObject({kind: 'not_found', resource: 'thread'});
-		expect(files.upload).not.toHaveBeenCalled();
+		expect((await asked({harness: 'claude-agent-sdk', chatModel: 'gpt'})).unwrapErr()).toMatchObject({kind: 'validation_error', message: 'Claude has no model gpt.'});
+		expect((await asked({harness: 'gone', chatModel: 'opus'})).unwrapErr()).toMatchObject({kind: 'validation_error', message: 'This server has no harness gone.'});
+		expect((await asked({harness: 'proxy'})).unwrapErr().kind).toBe('parse_error');
+		// OpenRouter is the server's, offered only with the experiment.
+		requireViewer.mockResolvedValueOnce(Ok({...viewer, experiments: []}));
+		expect((await asked({harness: 'proxy', chatModel: 'glm'})).unwrapErr().kind).toBe('validation_error');
+		expect(store.setPersonaModel).toHaveBeenCalledTimes(1);
+
+		store.setPersonaModel.mockResolvedValue(Ok(false));
+		expect((await asked({harness: 'proxy', chatModel: 'glm'})).unwrapErr()).toMatchObject({kind: 'not_found', resource: 'persona'});
+		store.getPersona.mockResolvedValue(Ok(null));
+		expect((await asked({harness: 'proxy', chatModel: 'glm'})).unwrapErr()).toMatchObject({kind: 'not_found', resource: 'persona'});
+		expect(store.setPersonaModel).toHaveBeenCalledTimes(2);
 	});
 });

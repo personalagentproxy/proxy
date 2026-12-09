@@ -2,16 +2,16 @@ import {Err, Ok, type Result} from 'ts-results-es';
 import {z} from 'zod';
 
 import {cut} from '@proxy/utils/harness';
-import type {AlertRow, MemberAlertRow, NewAlert} from '@proxy/db/alerts';
+import type {AlertRow, NewAlert} from '@proxy/db/alerts';
 import {integrationFor} from '@proxy/integrations';
 
 import type {Change} from '../records/connector';
 import {checkEvery, DEFAULT_TIME_ZONE, everyText} from './alert-repeat';
 
 /**
- * The built-in agent's alerts: a wake-up from outside a thread, set by the thread's agent when the
+ * The built-in agent's alerts: a wake-up from outside a chat, set by the chat's agent when the
  * person asks to be told at a time, or when something happens in their accounts, and coming back to
- * that thread. A timed alert lands what the agent noted when it is due, and may repeat
+ * that chat. A timed alert lands what the agent noted when it is due, and may repeat
  * (alert-repeat.ts). A watch is a rule on a collection of some connections, polled every so often
  * (alert-sweep.ts): a record new or changed there that carries any of the watch's words, matched as
  * written, lands with its link. Here: what set_alert takes, how a record is matched, and the words
@@ -177,26 +177,13 @@ export function describeAlert(alert: AlertRow): string {
 	return `${alert.id}: “${alert.title}”, ${alertComes(alert)}`;
 }
 
-// Where an alert comes, as the agent of the thread `threadId` is told: to this thread, or to
-// another by its title.
-function comesTo(alert: MemberAlertRow, threadId: string): string {
-	if (alert.thread.id === threadId) {
-		return 'comes to this thread';
-	}
-	return alert.thread.title === '' ? 'comes to another thread' : `comes to the thread “${alert.thread.title}”`;
-}
-
-/**
- * What a thread's agent is told, in its instructions, of the person's alerts: every one of theirs,
- * whichever thread it was set in and comes to, since what they ask about an alert they may ask in
- * another thread.
- */
-export function alertsParagraph(alerts: MemberAlertRow[], threadId: string): string {
+/** What a chat's agent is told, in its instructions, of the alerts set in the chat, which come back to it: each in a line. */
+export function alertsParagraph(alerts: AlertRow[]): string {
 	if (alerts.length === 0) {
-		return 'No alerts.';
+		return 'No alerts are set in this chat.';
 	}
-	const lines = alerts.map((alert) => `- ${describeAlert(alert)}; ${comesTo(alert, threadId)}`);
-	return `The person’s alerts:\n${lines.join('\n')}`;
+	const lines = alerts.map((alert) => `- ${describeAlert(alert)}`);
+	return `The alerts set in this chat:\n${lines.join('\n')}`;
 }
 
 /** What a timed alert lands when it is due. */
@@ -208,13 +195,13 @@ export function dueText(alert: AlertRow): string {
 // How much of a record's summary a match carries.
 const MAX_SUMMARY = 300;
 
-// How dueText and matchText open, for the line the thread shows of what they landed: the alert's
+// How dueText and matchText open, for the line the chat shows of what they landed: the alert's
 // title, and how many records of which collection matched.
 const DUE_OPENING = /^The alert “(.+?)” is due now, which you set /;
 const MATCH_OPENING = /^The alert “(.+?)” matched (?:a new one of the (.+?)|(\d+) new (.+?)) it watches, /;
 
 /**
- * What an event says in a line, as the person sees it in its thread, where the whole of it is
+ * What an event says in a line, as the person sees it in the chat, where the whole of it is
  * for the agent: an alert that landed by its title and what came, “Mail from the bank” matched a
  * new email; anything else by its first line.
  */

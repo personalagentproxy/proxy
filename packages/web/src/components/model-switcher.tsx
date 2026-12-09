@@ -19,22 +19,19 @@ type Props = {
 	harnesses: ChatHarness[];
 	// What runs the agent now.
 	chosen: ModelChoice;
-	// Whether the person may change it: they made the agent, or own the organization.
-	mayChange: boolean;
 	onPick: (choice: ModelChoice) => void;
 };
 
 const PANEL_ID = 'model-switcher-models';
 const tabId = (harnessId: string) => `model-switcher-${harnessId}`;
 
-// What runs the agent, under the chat's input: the model, with the harness beside it. For
-// whoever may change the agent it opens on the harnesses as tabs, the app's ghost pills, and under
-// them the models of the one looked at, the model chosen checked on a gray row, and a gray tick on
-// whichever other is pointed at. Looking at another harness changes nothing; picking a model takes
-// its harness with it. For anyone else it only says what runs the agent. Under a chat, the choice
-// is the persona's, which every thread opened from then on starts with; under a thread, the
-// thread's own, from its next turn on (chat/composer.tsx). Nothing where the server has no harness.
-export function ModelSwitcher({harnesses, chosen, mayChange, onPick}: Props) {
+// What runs the agent, under the chat's input: the model, with the harness beside it. It opens on
+// the harnesses as tabs, the app's ghost pills, and under them the models of the one looked at,
+// the model chosen checked on a gray row, and a gray tick on whichever other is pointed at. Looking
+// at another harness changes nothing; picking a model takes its harness with it. The choice is the
+// persona's, which anyone who talks to it may make, in every member's chat with it, from its next
+// turn on (chat/composer.tsx). Nothing where the server has no harness.
+export function ModelSwitcher({harnesses, chosen, onPick}: Props) {
 	const harness = harnesses.find((candidate) => candidate.id === chosen.harness) ?? harnesses[0];
 	const model =
 		harness?.models.find((candidate) => candidate.id === chosen.chatModel) ?? harness?.models[0];
@@ -51,17 +48,6 @@ export function ModelSwitcher({harnesses, chosen, mayChange, onPick}: Props) {
 			<span className="text-muted-foreground">{harness.label}</span>
 		</>
 	);
-
-	if (!mayChange) {
-		return (
-			<span
-				className="flex h-5 items-center gap-1.5 border border-transparent px-1.5 text-xs font-normal"
-				title="Whoever made this agent, or owns the organization, chooses what runs it."
-			>
-				{name}
-			</span>
-		);
-	}
 
 	const listed = harnesses.find((candidate) => candidate.id === lookedAt) ?? harness;
 

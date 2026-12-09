@@ -44,16 +44,16 @@ const connection = {
 	credentialRejectedAt: null,
 	credential: 'secret',
 };
-const thread: ThreadRow = {
-	id: 'thread-1',
+// The member's chat the alerts were set in.
+const chat: ThreadRow = {
+	id: 'chat-1',
 	orgId: 'org-1',
 	agentId: 'agent-1',
 	personaId: 'persona-1',
 	userId: 'user-1',
-	parentThreadId: 'chat-1',
 	subAgentOfId: null,
 	parentCallId: null,
-	title: 'Invoices from the bank',
+	title: null,
 	taskId: 'task-1',
 	harness: null,
 	harnessSession: null,
@@ -65,7 +65,6 @@ const watch: AlertRow = {
 	orgId: 'org-1',
 	userId: 'user-1',
 	chatId: 'chat-1',
-	threadId: 'thread-1',
 	title: 'Bank',
 	brief: 'Tell me.',
 	at: null,
@@ -84,14 +83,10 @@ const items = [
 ];
 
 const timed: AlertRow = {...watch, id: 'alert-2', title: 'Call Dana', brief: 'Remind them.', at: now, nextAt: now, collectionId: null, connectionIds: [], terms: []};
-const chat: ThreadRow = {...thread, id: 'chat-1', parentThreadId: null, title: null, taskId: null};
 
-// The threads by id: the chat, the thread the alerts were set in, and any other.
-function threadById(id: string): ThreadRow {
-	if (id === 'chat-1') {
-		return chat;
-	}
-	return {...thread, id};
+// The chats by id: the one the alerts were set in, and any other.
+function chatById(id: string): ThreadRow {
+	return {...chat, id};
 }
 
 let store: FakeStore;
@@ -101,7 +96,7 @@ beforeEach(() => {
 	store = fakeStore();
 	store.listWatches.mockResolvedValue(Ok([watch]));
 	store.getPollConnection.mockResolvedValue(Ok(connection));
-	store.getJobThread.mockImplementation(async (id) => Ok(threadById(id)));
+	store.getJobThread.mockImplementation(async (id) => Ok(chatById(id)));
 	store.getThreadAgent.mockResolvedValue(Ok(signedIn));
 	store.recordLook.mockResolvedValue(Ok(true));
 	store.fireAlert.mockResolvedValue(Ok(true));
@@ -119,7 +114,7 @@ beforeEach(() => {
 describe('runPoll', () => {
 	test('reads the connection once since the cursor, and notes the new cursor with what matched each watch’s words', async () => {
 		const {runPoll} = await import('./alert-sweep');
-		const other: AlertRow = {...watch, id: 'alert-3', threadId: 'thread-2', terms: ['lunch']};
+		const other: AlertRow = {...watch, id: 'alert-3', chatId: 'chat-2', terms: ['lunch']};
 		(await runPoll(store, poll, now)).unwrap();
 		expect(changes).toHaveBeenCalledTimes(1);
 		expect(changes).toHaveBeenCalledWith(expect.objectContaining({connection, collection: {id: 'emails', read: 'read'}}), 'h1', now);
@@ -128,6 +123,8 @@ describe('runPoll', () => {
 		expect([looked, cursor, at]).toEqual([poll, 'h2', now]);
 		expect(matched).toHaveLength(1);
 		expect(matched?.[0]?.alert).toBe(watch);
+		// A task made for it, where the chat's last ended long before, is the alert's work.
+		expect(matched?.[0]?.work).toEqual({title: 'Bank', goal: 'Tell me.'});
 		expect(matched?.[0]?.text).toContain('Your loan');
 		expect(matched?.[0]?.text).not.toContain('Lunch?');
 
@@ -141,7 +138,7 @@ describe('runPoll', () => {
 		]);
 	});
 
-	test('a watch with no words lands every new record in its thread, in one event for the look', async () => {
+	test('a watch with no words lands every new record in its chat, in one event for the look', async () => {
 		const {runPoll} = await import('./alert-sweep');
 		store.listWatches.mockResolvedValue(Ok([{...watch, terms: []}]));
 		(await runPoll(store, poll, now)).unwrap();
@@ -206,11 +203,16 @@ describe('sweep', () => {
 		await sweep(store);
 		expect(store.claimDueAlerts).toHaveBeenCalledWith(10 * 60 * 1000, 50);
 		expect(store.claimDuePolls).toHaveBeenCalledWith(10 * 60 * 1000, 50);
-		expect(store.fireAlert).toHaveBeenCalledWith(timed, 'The alert “Call Dana” is due now, which you set for 2026-11-04T10:00:00.000Z. What you noted for it: Remind them.', null);
+		expect(store.fireAlert).toHaveBeenCalledWith(
+			timed,
+			'The alert “Call Dana” is due now, which you set for 2026-11-04T10:00:00.000Z. What you noted for it: Remind them.',
+			{title: 'Call Dana', goal: 'Remind them.'},
+			null,
+		);
 		expect(store.recordLook).toHaveBeenCalledTimes(1);
 	});
 
-	test('a timed alert that repeats lands in its thread and is due again at its next time', async () => {
+	test('a timed alert that repeats lands in its chat and is due again at its next time', async () => {
 		const {fireDue} = await import('./alert-sweep');
 		// Weekdays at 11 in Berlin, 10:00 UTC in November: next on Thursday.
 		const weekdays = {...timed, every: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=11;BYMINUTE=0', timeZone: 'Europe/Berlin'};
@@ -218,6 +220,7 @@ describe('sweep', () => {
 		expect(store.fireAlert).toHaveBeenLastCalledWith(
 			weekdays,
 			expect.stringMatching(/^The alert “Call Dana” is due now, which you set to come every .+ \(Europe\/Berlin\)\. What you noted for it: Remind them\.$/),
+			{title: 'Call Dana', goal: 'Remind them.'},
 			new Date('2026-11-05T10:00:00Z'),
 		);
 	});

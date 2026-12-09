@@ -13,22 +13,21 @@ import {
 	createPersona,
 	ensureMemberChat,
 	finishJob,
-	getChatThread,
+	getChat,
 	getJobThread,
 	getThreadModel,
 	listEntries,
 	listPendingMessages,
-	openThread,
-	replyInThread,
+	postMessage,
 	scheduleWake,
-	setThreadModel,
+	setPersonaModel,
 	type ClaimedJob,
 	type ThreadRow,
 } from './harness';
 
 // What a harness that runs its tools itself writes, against a database, as harness.test.ts runs:
 // with `bun run test:db` from the repository's root; skipped without DATABASE_URL. A turn's output
-// appended as it goes, the session kept on the thread as the job ends, and a sleep as a wake job,
+// appended as it goes, the session kept on the chat as the job ends, and a sleep as a wake job,
 // each fenced by the turn's job. Everything made here is one organization's, deleted at the end.
 const databaseUrl = process.env.DATABASE_URL;
 
@@ -48,7 +47,7 @@ async function claimFor(workerId: string, threadId: string): Promise<ClaimedJob>
 	return job;
 }
 
-// The thread's jobs still to run or running, the earliest due first.
+// The chat's jobs still to run or running, the earliest due first.
 function openJobs(threadId: string) {
 	return db.agentJob.findMany({
 		where: {threadId, status: {in: ['queued', 'running']}},
@@ -56,9 +55,14 @@ function openJobs(threadId: string) {
 	});
 }
 
-// What the member replies in the thread, which wakes it.
-async function reply(thread: ThreadRow, text: string): Promise<void> {
-	unwrap(await replyInThread(thread.parentThreadId ?? '', thread.id, text, readyForInference));
+// What the member says in the chat, with the files they attach, which wakes it.
+async function reply(
+	chat: ThreadRow,
+	text: string,
+	attachments: Parameters<typeof postMessage>[4] = [],
+): Promise<void> {
+	const work = {title: text, goal: text};
+	unwrap(await postMessage(chat.id, text, work, readyForInference, attachments));
 }
 
 describe.skipIf(!databaseUrl)('a turn written as it goes, against the database', () => {
@@ -66,26 +70,13 @@ describe.skipIf(!databaseUrl)('a turn written as it goes, against the database',
 	let userId = '';
 	let orgId = '';
 	let agentId = '';
-	let thread: ThreadRow;
+	let chat: ThreadRow;
 
-	// Opens a thread in a chat of the member's with the persona, with what they say, which wakes it.
+	// The member's chat with the persona, where they say `text`, which wakes it.
 	async function open(personaId: string, text: string): Promise<ThreadRow> {
 		const chat = unwrap(await ensureMemberChat({orgId, agentId, personaId, userId}));
-		const task = {
-			orgId,
-			agentId,
-			ownerUserId: userId,
-			personaId,
-			parentId: null,
-			title: text,
-			goal: text,
-			via: 'harness' as const,
-		};
-		const opened = unwrap(await openThread(chat.id, text, {title: text, task}, readyForInference));
-		if (!opened) {
-			throw new Error('no chat');
-		}
-		return opened.thread;
+		await reply(chat, text);
+		return chat;
 	}
 
 	beforeAll(async () => {
@@ -118,7 +109,7 @@ describe.skipIf(!databaseUrl)('a turn written as it goes, against the database',
 				color: 'teal',
 			}),
 		);
-		thread = await open(persona.id, 'Find my invoices');
+		chat = await open(persona.id, 'Find my invoices');
 	});
 
 	afterAll(async () => {
@@ -131,18 +122,18 @@ describe.skipIf(!databaseUrl)('a turn written as it goes, against the database',
 		await db.$disconnect();
 	});
 
-	test('a thread starts with no harness and no session', () => {
-		expect(thread).toMatchObject({harness: null, harnessSession: null});
+	test('a chat starts with no harness and no session', () => {
+		expect(chat).toMatchObject({harness: null, harnessSession: null});
 	});
 
 	test('the turn’s entries land in order, never pending, from the job that runs it alone; what the person says meanwhile waits; and the job ends with the session kept, nothing more written', async () => {
-		const job = await claimFor('worker-a', thread.id);
+		const job = await claimFor('worker-a', chat.id);
 		expect(job.kind).toBe('inference');
 
 		// Another worker's write, or a stale one, goes nowhere.
 		expect(
 			unwrap(
-				await appendTurnEntries(job.id, 'worker-z', thread.id, [
+				await appendTurnEntries(job.id, 'worker-z', chat.id, [
 					{kind: 'assistant', text: 'Not mine.', toolCalls: null},
 				]),
 			),
@@ -150,7 +141,7 @@ describe.skipIf(!databaseUrl)('a turn written as it goes, against the database',
 
 		expect(
 			unwrap(
-				await appendTurnEntries(job.id, 'worker-a', thread.id, [
+				await appendTurnEntries(job.id, 'worker-a', chat.id, [
 					{
 						kind: 'assistant',
 						text: '',
@@ -164,16 +155,16 @@ describe.skipIf(!databaseUrl)('a turn written as it goes, against the database',
 			),
 		).toBe(true);
 		// The person speaks while the turn runs: pending until it ends.
-		await reply(thread, 'Also September');
+		await reply(chat, 'Also September');
 		expect(
 			unwrap(
-				await appendTurnEntries(job.id, 'worker-a', thread.id, [
+				await appendTurnEntries(job.id, 'worker-a', chat.id, [
 					{kind: 'assistant', text: 'Three invoices from Dana.', toolCalls: [], inputTokens: 12},
 				]),
 			),
 		).toBe(true);
 
-		const during = unwrap(await listEntries(thread.id));
+		const during = unwrap(await listEntries(chat.id));
 		expect(
 			during.map((entry) => [entry.kind, entry.text, entry.callId, entry.jobId, entry.pending]),
 		).toEqual([
@@ -194,47 +185,42 @@ describe.skipIf(!databaseUrl)('a turn written as it goes, against the database',
 			outputTokens: null,
 			system: null,
 		});
-		expect(await db.agentEntry.count({where: {threadId: thread.id, pending: true}})).toBe(1);
+		expect(await db.agentEntry.count({where: {threadId: chat.id, pending: true}})).toBe(1);
 
 		const session = {id: 'session-1', state: {lastSeq: 4}};
 		expect(
 			unwrap(
-				await completeInference(
-					job.id,
-					'worker-a',
-					thread.id,
-					null,
-					{plans: {}},
-					readyForInference,
-					{harness: 'claude-agent-sdk', session},
-				),
+				await completeInference(job.id, 'worker-a', chat.id, null, {plans: {}}, readyForInference, {
+					harness: 'claude-agent-sdk',
+					session,
+				}),
 			),
 		).toBe(true);
 
 		// Nothing more was written for the turn; the message took its place after it, and woke the agent.
-		const after = unwrap(await listEntries(thread.id));
+		const after = unwrap(await listEntries(chat.id));
 		expect(after.map((entry) => [entry.kind, entry.text])).toEqual([
 			...during.map((entry) => [entry.kind, entry.text]),
 			['person', 'Also September'],
 		]);
-		expect(unwrap(await getJobThread(thread.id))).toMatchObject({
+		expect(unwrap(await getJobThread(chat.id))).toMatchObject({
 			harness: 'claude-agent-sdk',
 			harnessSession: session,
 		});
-		const queued = await openJobs(thread.id);
+		const queued = await openJobs(chat.id);
 		expect(queued.map((candidate) => [candidate.kind, candidate.status])).toEqual([
 			['inference', 'queued'],
 		]);
 
 		// The next turn ends with a session of nothing, and the job is still ended.
-		const next = await claimFor('worker-b', thread.id);
+		const next = await claimFor('worker-b', chat.id);
 		expect(next.id).toBe(queued[0]?.id ?? '');
 		expect(
 			unwrap(
 				await completeInference(
 					next.id,
 					'worker-b',
-					thread.id,
+					chat.id,
 					{
 						text: 'Two from September.',
 						toolCalls: [],
@@ -248,37 +234,36 @@ describe.skipIf(!databaseUrl)('a turn written as it goes, against the database',
 				),
 			),
 		).toBe(true);
-		expect(unwrap(await getJobThread(thread.id))).toMatchObject({
+		expect(unwrap(await getJobThread(chat.id))).toMatchObject({
 			harness: 'proxy',
 			harnessSession: null,
 		});
-		expect(await openJobs(thread.id)).toEqual([]);
+		expect(await openJobs(chat.id)).toEqual([]);
 
 		// A session that was never one reads as none.
-		await db.agentThread.update({where: {id: thread.id}, data: {harnessSession: '{"id":4}'}});
-		expect(unwrap(await getJobThread(thread.id))).toMatchObject({harnessSession: null});
+		await db.agentThread.update({where: {id: chat.id}, data: {harnessSession: '{"id":4}'}});
+		expect(unwrap(await getJobThread(chat.id))).toMatchObject({harnessSession: null});
 	});
 
-	test('a sleep the harness answered itself is a wake job: one per thread, moved earlier, never later; a reply pulls it to now and no second turn is queued; and a running wake-up holds what lands', async () => {
-		const chatOf = (one: ThreadRow) => one.parentThreadId ?? '';
-		await reply(thread, 'Watch for the invoice');
+	test('a sleep the harness answered itself is a wake job: one per chat, moved earlier, never later; a message pulls it to now and no second turn is queued; and a running wake-up holds what lands', async () => {
+		await reply(chat, 'Watch for the invoice');
 
 		// The turn sleeps for an hour, then asks for half an hour; a later time changes nothing.
-		const first = await claimFor('worker-d', thread.id);
+		const first = await claimFor('worker-d', chat.id);
 		const inAnHour = new Date(Date.now() + 60 * 60 * 1000);
 		const inHalfAnHour = new Date(Date.now() + 30 * 60 * 1000);
 		const inTwoHours = new Date(Date.now() + 2 * 60 * 60 * 1000);
-		expect(unwrap(await scheduleWake(first.id, 'worker-z', thread.id, inAnHour))).toBe(false);
-		expect(unwrap(await scheduleWake(first.id, 'worker-d', thread.id, inAnHour))).toBe(true);
-		expect(unwrap(await scheduleWake(first.id, 'worker-d', thread.id, inHalfAnHour))).toBe(true);
-		expect(unwrap(await scheduleWake(first.id, 'worker-d', thread.id, inTwoHours))).toBe(true);
-		const wakes = (await db.agentJob.findMany({where: {threadId: thread.id, kind: 'wake'}})).map(
+		expect(unwrap(await scheduleWake(first.id, 'worker-z', chat.id, inAnHour))).toBe(false);
+		expect(unwrap(await scheduleWake(first.id, 'worker-d', chat.id, inAnHour))).toBe(true);
+		expect(unwrap(await scheduleWake(first.id, 'worker-d', chat.id, inHalfAnHour))).toBe(true);
+		expect(unwrap(await scheduleWake(first.id, 'worker-d', chat.id, inTwoHours))).toBe(true);
+		const wakes = (await db.agentJob.findMany({where: {threadId: chat.id, kind: 'wake'}})).map(
 			(job) => [job.status, job.runAt],
 		);
 		expect(wakes).toEqual([['queued', inHalfAnHour]]);
 
 		unwrap(
-			await appendTurnEntries(first.id, 'worker-d', thread.id, [
+			await appendTurnEntries(first.id, 'worker-d', chat.id, [
 				{
 					kind: 'assistant',
 					text: '',
@@ -288,77 +273,62 @@ describe.skipIf(!databaseUrl)('a turn written as it goes, against the database',
 			]),
 		);
 		unwrap(
-			await completeInference(
-				first.id,
-				'worker-d',
-				thread.id,
-				null,
-				{plans: {}},
-				readyForInference,
-				{
-					harness: 'claude-agent-sdk',
-					session: {id: 'session-2', state: null},
-				},
-			),
+			await completeInference(first.id, 'worker-d', chat.id, null, {plans: {}}, readyForInference, {
+				harness: 'claude-agent-sdk',
+				session: {id: 'session-2', state: null},
+			}),
 		);
 		// Asleep until the wake-up, with no turn queued beside it: the wake-up is the turn.
-		expect(unwrap(await getChatThread(chatOf(thread), thread.id, []))?.state).toEqual({
+		expect(unwrap(await getChat(chat.id, []))?.state).toEqual({
 			kind: 'asleep',
 			until: inHalfAnHour,
 		});
-		expect((await openJobs(thread.id)).map((job) => job.kind)).toEqual(['wake']);
+		expect((await openJobs(chat.id)).map((job) => job.kind)).toEqual(['wake']);
 
 		// The member replies: the wake-up is due now, and the reply is in the log for it to read.
-		await reply(thread, 'Any sign of it?');
-		const due = await openJobs(thread.id);
+		await reply(chat, 'Any sign of it?');
+		const due = await openJobs(chat.id);
 		expect(due.map((job) => job.kind)).toEqual(['wake']);
 		expect(due[0]?.runAt.getTime()).toBeLessThanOrEqual(Date.now());
-		expect(unwrap(await getChatThread(chatOf(thread), thread.id, []))?.state).toEqual({
+		expect(unwrap(await getChat(chat.id, []))?.state).toEqual({
 			kind: 'working',
 		});
-		expect(unwrap(await listEntries(thread.id)).at(-1)).toMatchObject({
+		expect(unwrap(await listEntries(chat.id)).at(-1)).toMatchObject({
 			kind: 'person',
 			text: 'Any sign of it?',
 		});
 
 		// The wake-up is claimed as any job is; while it runs, what the member replies waits.
-		const woken = await claimFor('worker-f', thread.id);
+		const woken = await claimFor('worker-f', chat.id);
 		expect(woken.kind).toBe('wake');
-		await reply(thread, 'Still nothing?');
-		expect(unwrap(await listEntries(thread.id)).at(-1)).toMatchObject({text: 'Any sign of it?'});
+		await reply(chat, 'Still nothing?');
+		expect(unwrap(await listEntries(chat.id)).at(-1)).toMatchObject({text: 'Any sign of it?'});
 
 		// The wake-up ends as a turn does: the reply takes its place, and wakes the agent again.
 		unwrap(
-			await appendTurnEntries(woken.id, 'worker-f', thread.id, [
+			await appendTurnEntries(woken.id, 'worker-f', chat.id, [
 				{kind: 'assistant', text: 'Nothing yet.', toolCalls: null},
 			]),
 		);
 		unwrap(
-			await completeInference(
-				woken.id,
-				'worker-f',
-				thread.id,
-				null,
-				{plans: {}},
-				readyForInference,
-			),
+			await completeInference(woken.id, 'worker-f', chat.id, null, {plans: {}}, readyForInference),
 		);
 		expect(
-			unwrap(await listEntries(thread.id))
+			unwrap(await listEntries(chat.id))
 				.slice(-2)
 				.map((entry) => [entry.kind, entry.text]),
 		).toEqual([
 			['assistant', 'Nothing yet.'],
 			['person', 'Still nothing?'],
 		]);
-		expect((await openJobs(thread.id)).map((job) => [job.kind, job.status])).toEqual([
+		expect((await openJobs(chat.id)).map((job) => [job.kind, job.status])).toEqual([
 			['inference', 'queued'],
 		]);
 	});
 
-	// A thread of its own, opened with `text` in a chat with another persona, and the queue emptied
-	// of what the tests before left due, so that what is claimed next is this thread's or nothing.
-	async function quietThread(name: string, text: string): Promise<ThreadRow> {
+	// A chat of its own, with another persona, where the member says `text`, and the queue emptied
+	// of what the tests before left due, so that what is claimed next is this chat's or nothing.
+	async function quietChat(name: string, text: string): Promise<ThreadRow> {
 		for (
 			let left = unwrap(await claimJob('worker-sweep', 60_000));
 			left;
@@ -377,7 +347,7 @@ describe.skipIf(!databaseUrl)('a turn written as it goes, against the database',
 	}
 
 	test('a wake-up already due is not claimed while the turn that asked for it runs, nor while that turn waits for another worker after its own died, and is once the turn has ended', async () => {
-		const quiet = await quietThread('Wakes', 'Check back in a second');
+		const quiet = await quietChat('Wakes', 'Check back in a second');
 		const turn = await claimFor('worker-h', quiet.id);
 
 		// The sleep asked for is over before the turn is: the wake-up is due at once.
@@ -420,9 +390,9 @@ describe.skipIf(!databaseUrl)('a turn written as it goes, against the database',
 		unwrap(await finishJob(wake.id, 'worker-j'));
 	});
 
-	test('a claim told which harness is capped says whether the job is a turn of a thread on it, and one from a worker with no room for another leaves such a turn queued, taking the other jobs', async () => {
+	test('a claim told which harness is capped says whether the job is a turn of a chat whose persona is on it, and one from a worker with no room for another leaves such a turn queued, taking the other jobs', async () => {
 		const capped = (full: boolean) => ({harness: 'claude-agent-sdk', full});
-		const quiet = await quietThread('Capped', 'Hi');
+		const quiet = await quietChat('Capped', 'Hi');
 		const before = await claimFor('worker-k', quiet.id);
 		// On the proxy harness, as a persona is made: no turn of the capped harness's.
 		expect(before.capped).toBe(false);
@@ -450,22 +420,27 @@ describe.skipIf(!databaseUrl)('a turn written as it goes, against the database',
 				.map((entry) => [entry.harness, entry.model]),
 		).toEqual([['proxy', 'claude']]);
 
-		// Its persona switched to another harness leaves the thread on what it was opened with, the
-		// database's default for a persona.
-		await db.persona.update({
-			where: {id: quiet.personaId},
-			data: {harness: 'proxy', chatModel: 'claude'},
-		});
+		// The chat runs on its persona's model, whatever it is now: switched to another harness, from
+		// the database's default for a persona, the chat is on that one.
 		expect(unwrap(await getThreadModel(quiet))).toEqual({
 			harness: 'claude-agent-sdk',
 			chatModel: 'sonnet',
 		});
-
-		// The thread, its persona still off it, is switched to the capped harness while the call is
-		// still to run: its job is no turn, and is claimed by a worker with no room for one.
 		expect(
 			unwrap(
-				await setThreadModel(quiet.parentThreadId ?? '', quiet.id, {
+				await setPersonaModel(orgId, quiet.personaId, {harness: 'proxy', chatModel: 'claude'}),
+			),
+		).toBe(true);
+		expect(unwrap(await getThreadModel(quiet))).toEqual({harness: 'proxy', chatModel: 'claude'});
+		expect(
+			unwrap(await setPersonaModel('no-such-org', quiet.personaId, {harness: 'x', chatModel: 'y'})),
+		).toBe(false);
+
+		// The persona is switched to the capped harness while the call is still to run: its job is no
+		// turn, and is claimed by a worker with no room for one.
+		expect(
+			unwrap(
+				await setPersonaModel(orgId, quiet.personaId, {
 					harness: 'claude-agent-sdk',
 					chatModel: 'opus',
 				}),
@@ -494,14 +469,16 @@ describe.skipIf(!databaseUrl)('a turn written as it goes, against the database',
 		expect([turn?.kind, turn?.capped]).toEqual(['inference', true]);
 		unwrap(await finishJob(turn?.id ?? '', 'worker-k'));
 
+		// Off the capped harness, its next turn is none.
+		unwrap(await setPersonaModel(orgId, quiet.personaId, {harness: 'proxy', chatModel: 'claude'}));
 		await reply(quiet, 'And?');
-		const uncapped = unwrap(await claimJob('worker-k', 60_000));
+		const uncapped = unwrap(await claimJob('worker-k', 60_000, capped(false)));
 		expect([uncapped?.kind, uncapped?.capped]).toEqual(['inference', false]);
 		unwrap(await finishJob(uncapped?.id ?? '', 'worker-k'));
 	});
 
 	test('what came while the turn ran that the model was given beside a call’s answer lands after that result with the turn’s job; the rest, and a message with files, wait for the turn’s end', async () => {
-		const steered = await open(thread.personaId ?? '', 'Book the trip');
+		const steered = await quietChat('Trips', 'Book the trip');
 		const job = await claimFor('worker-s', steered.id);
 		expect(
 			unwrap(
@@ -522,15 +499,7 @@ describe.skipIf(!databaseUrl)('a turn written as it goes, against the database',
 			text: null,
 			cut: false,
 		};
-		unwrap(
-			await replyInThread(
-				steered.parentThreadId ?? '',
-				steered.id,
-				'See the map',
-				readyForInference,
-				[map],
-			),
-		);
+		await reply(steered, 'See the map', [map]);
 		const pending = unwrap(await listPendingMessages(steered.id));
 		expect(pending.map((entry) => [entry.kind, entry.text, entry.pending])).toEqual([
 			['person', 'Make it Tuesday', true],

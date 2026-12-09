@@ -106,31 +106,60 @@ describe('contracts', () => {
 		expect(intent.pickedSchema.safeParse({widget: 'nope', ms: 1}).success).toBe(false);
 	});
 
-	test('a chat thread says what it is up to, by its state, and the start of its latest answer, or null', () => {
-		const thread: harness.ChatThread = {
-			id: 't1',
-			title: 'add a date filter to the activity log, plan first',
-			state: {kind: 'stopped'},
-			opener: {text: 'add a date filter to the activity log, plan first', attachments: []},
-			latest: 'I have a plan, and one question before I build.',
-			latestEntryId: 'e2',
-			messageCount: 2,
-			lastMessageAt: '2026-03-02T09:24:00.000Z',
+	test('a chat says what it is up to, by its state, and what was said in it, and its answers whether they are unread and the turn ended', () => {
+		const persona: harness.ChatPersona = {
+			id: 'p1',
+			name: 'Finance',
+			look: {nose: 0.5, noseOut: 0.3, eye: 25, eyeTheta: 50, eyeLat: 8, eyes: 2},
+			color: 'teal',
+			harness: 'proxy',
+			chatModel: 'claude',
+			shared: false,
+			mayChange: true,
+			lastMessage: null,
+			draft: null,
 			createdAt: '2026-03-02T09:24:00.000Z',
-			alerts: 1,
 		};
-		expect(harness.chatThreadSchema.parse(thread)).toEqual(thread);
+		const view: harness.ChatView = {
+			id: 'c1',
+			persona,
+			state: {kind: 'stopped'},
+			busy: false,
+			messages: [
+				{
+					id: 'e1',
+					kind: 'person',
+					text: 'add a date filter to the activity log, plan first',
+					isError: false,
+					at: '2026-03-02T09:24:00.000Z',
+					attachments: [],
+				},
+			],
+			alerts: 1,
+			draft: null,
+			draftAttachments: [],
+		};
+		expect(harness.chatViewSchema.parse(view)).toEqual(view);
 		expect(
-			harness.chatThreadSchema.parse({...thread, latest: null, latestEntryId: null}).latest,
-		).toBeNull();
-		expect(
-			harness.chatThreadSchema.parse({
-				...thread,
+			harness.chatViewSchema.parse({
+				...view,
 				state: {kind: 'asleep', until: '2026-03-02T10:00:00.000Z'},
 			}).state.kind,
 		).toBe('asleep');
-		expect(harness.chatThreadSchema.safeParse({...thread, state: {kind: 'waiting'}}).success).toBe(
+		expect(harness.chatViewSchema.safeParse({...view, state: {kind: 'waiting'}}).success).toBe(
 			false,
 		);
+		const {id: _id, ...noId} = view;
+		expect(harness.chatViewSchema.safeParse(noId).success).toBe(false);
+
+		const answer: harness.ChatAnswer = {
+			personaId: 'p1',
+			name: 'Finance',
+			answer: {id: 'e2', text: 'I have a plan.'},
+			unread: true,
+			ended: false,
+		};
+		expect(harness.chatAnswerSchema.parse(answer)).toEqual(answer);
+		expect(harness.chatAnswerSchema.safeParse({...answer, unread: []}).success).toBe(false);
 	});
 });

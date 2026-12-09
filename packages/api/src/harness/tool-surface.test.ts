@@ -28,12 +28,12 @@ type Params = {properties: Record<string, unknown>; required: string[]};
 function tool(name: string) {
 	const found = THREAD_TOOLS.find((candidate) => candidate.name === name);
 	if (!found) {
-		throw new Error(`No thread tool ${name}`);
+		throw new Error(`No chat tool ${name}`);
 	}
 	return {...found, parameters: found.parameters as Params};
 }
 
-describe('a thread’s tools', () => {
+describe('a chat’s tools', () => {
 	test('are the MCP server’s script, a message to the person, a sleep, setting an alert and cancelling one, and starting a sub-agent and messaging one', () => {
 		expect(THREAD_TOOLS.map((candidate) => candidate.name)).toEqual(['script', 'send_to_person', 'sleep_until', 'set_alert', 'cancel_alert', 'create_subagent', 'send_to_subagent']);
 		expect(tool('create_subagent').parameters.required).toEqual(['title', 'brief']);
@@ -44,17 +44,16 @@ describe('a thread’s tools', () => {
 		expect(tool('cancel_alert').parameters.required).toEqual(['id']);
 	});
 
-	test('a thread has the tools any thread has, whatever opened it', () => {
+	test('a chat has the tools any chat has', () => {
 		const base = {
-			id: 'thread-1',
+			id: 'chat-1',
 			orgId: 'org-1',
 			agentId: 'agent-1',
 			personaId: 'persona-1',
 			userId: 'user-1',
-			parentThreadId: 'chat-1',
 			subAgentOfId: null,
 			parentCallId: null,
-			title: 'Bank',
+			title: null,
 			taskId: 'task-1',
 			harness: null,
 			harnessSession: null,
@@ -63,15 +62,14 @@ describe('a thread’s tools', () => {
 		expect(threadTools(base)).toBe(THREAD_TOOLS);
 	});
 
-	test('a sub-agent has the script, a message to the thread it works for and a sleep alone', () => {
+	test('a sub-agent has the script, a message to the chat it works for and a sleep alone', () => {
 		const base = {
 			id: 'sub-1',
 			orgId: 'org-1',
 			agentId: 'agent-1',
 			personaId: 'persona-1',
 			userId: 'user-1',
-			parentThreadId: 'chat-1',
-			subAgentOfId: 'thread-1',
+			subAgentOfId: 'chat-1',
 			parentCallId: 'c0',
 			title: 'Read the contract',
 			taskId: 'task-2',
@@ -101,29 +99,27 @@ describe('a thread’s tools', () => {
 describe('running a call inline', () => {
 	const now = new Date('2026-10-21T10:00:00Z');
 	const signedIn = {agentId: 'agent-1', orgId: 'org-1', ownerUserId: 'user-1', providerId: 'proxy', name: 'Finance', orgSlug: 'acme', experiments: []};
-	// A thread of the member's chat, which their message opened, with the inference job running its turn.
+	// The member's chat, which their message set working, with the inference job running its turn.
 	const thread: ThreadRow = {
-		id: 'thread-1',
+		id: 'chat-1',
 		orgId: 'org-1',
 		agentId: 'agent-1',
 		personaId: 'persona-1',
 		userId: 'user-1',
-		parentThreadId: 'chat-1',
 		subAgentOfId: null,
 		parentCallId: null,
-		title: 'Pricing review with Dana',
+		title: null,
 		taskId: 'task-1',
 		harness: null,
 		harnessSession: null,
 		createdAt: now,
 	};
-	const job = {jobId: 'job-1', workerId: 'w1', threadId: 'thread-1'};
+	const job = {jobId: 'job-1', workerId: 'w1', threadId: 'chat-1'};
 	const alert: AlertRow = {
 		id: 'alert-1',
 		orgId: 'org-1',
 		userId: 'user-1',
 		chatId: 'chat-1',
-		threadId: 'thread-1',
 		title: 'Call Dana',
 		brief: 'Remind them.',
 		at: new Date('2026-10-22T07:30:00Z'),
@@ -169,7 +165,7 @@ describe('running a call inline', () => {
 		listAgentConnections.mockResolvedValue(Ok({agent: {id: 'agent-1', providerId: 'proxy', name: 'Finance'}, connections: [watchable]}));
 	});
 
-	test('gives the harness the thread’s tools', () => {
+	test('gives the harness the chat’s tools', () => {
 		expect(surface().tools.map((candidate) => candidate.name)).toEqual(['script', 'send_to_person', 'sleep_until', 'set_alert', 'cancel_alert', 'create_subagent', 'send_to_subagent']);
 		expect(surface().tools.every((candidate) => !candidate.readOnly)).toBe(true);
 	});
@@ -189,7 +185,7 @@ describe('running a call inline', () => {
 		expect(store.messageSubAgentInline).toHaveBeenCalledWith({jobId: 'job-1', workerId: 'w1', threadId: thread.id}, 'sub-9', {kind: 'person', text: 'Also the date.'});
 	});
 
-	test('create_subagent names a model where the thread may use more than one, and a model it may not use is refused', async () => {
+	test('create_subagent names a model where the chat may use more than one, and a model it may not use is refused', async () => {
 		const surface2 = toolSurfaceFor(store, thread, {id: 'job-1'}, 'w1', () => now, new Map(), ['opus', 'sonnet']);
 		const create = surface2.tools.find((candidate) => candidate.name === 'create_subagent');
 		expect((create?.inputSchema as {properties: Record<string, {enum?: string[]}>}).properties.model?.enum).toEqual(['opus', 'sonnet']);
@@ -202,7 +198,7 @@ describe('running a call inline', () => {
 		expect(store.startSubAgentInline).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({model: 'sonnet'}));
 	});
 
-	test('a thread has no send_to_parent, and a sub-agent none of a thread’s calls but its own', async () => {
+	test('a chat has no send_to_parent, and a sub-agent none of a chat’s calls but its own', async () => {
 		expect((await run('send_to_parent', JSON.stringify({text: 'Hi'}))).unwrap()).toEqual({text: expect.stringContaining('send_to_parent'), isError: true});
 		const sub = {...thread, id: 'sub-1', subAgentOfId: thread.id, parentCallId: 'c0'};
 		const subSurface = toolSurfaceFor(store, sub, {id: 'job-2'}, 'w1', () => now);
@@ -217,7 +213,7 @@ describe('running a call inline', () => {
 		expect((await subSurface.execute({id: 'c1', name: 'send_to_parent', arguments: JSON.stringify({text: 'Halfway.'})})).isErr()).toBe(true);
 	});
 
-	test('a script goes through the MCP dispatch as the agent acting as the member, for the thread’s task, a refusal answered as an error, and a long result cut', async () => {
+	test('a script goes through the MCP dispatch as the agent acting as the member, for the chat’s task, a refusal answered as an error, and a long result cut', async () => {
 		const code = 'return pap.call("mail-1", "emails_list")';
 		expect((await run('script', JSON.stringify({code}))).unwrap()).toEqual({text: '{"records":[]}', isError: false});
 		expect(callMcpTool).toHaveBeenCalledWith(signedIn, {code, task: 'task-1'}, 'harness');
@@ -231,7 +227,7 @@ describe('running a call inline', () => {
 		expect(long.text).toEndWith('[Cut: the result was 70000 characters long.]');
 	});
 
-	test('a tool the thread hasn’t got, and arguments that aren’t a JSON object, are answered as errors, and nothing is run', async () => {
+	test('a tool the chat hasn’t got, and arguments that aren’t a JSON object, are answered as errors, and nothing is run', async () => {
 		expect((await run('read', '{}')).unwrap()).toEqual({text: 'There is no tool read.', isError: true});
 		expect((await run('fly', '{"to":"Lisbon"}')).unwrap()).toEqual({text: 'There is no tool fly.', isError: true});
 		expect((await run('script', 'not json')).unwrap()).toEqual({text: 'The arguments were not a JSON object.', isError: true});
@@ -240,13 +236,13 @@ describe('running a call inline', () => {
 		expect(store.scheduleWake).not.toHaveBeenCalled();
 	});
 
-	test('a sleep has the thread woken at the time, and its answer ends the turn; without a time it is refused', async () => {
+	test('a sleep has the chat woken at the time, and its answer ends the turn; without a time it is refused', async () => {
 		expect((await run('sleep_until', '{"seconds":60}')).unwrap()).toEqual({
 			text: 'Sleeping until 2026-10-21T10:01:00.000Z. You will be woken then, or earlier by a message.',
 			isError: false,
 			endTurn: true,
 		});
-		expect(store.scheduleWake).toHaveBeenCalledWith('job-1', 'w1', 'thread-1', new Date('2026-10-21T10:01:00Z'));
+		expect(store.scheduleWake).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', new Date('2026-10-21T10:01:00Z'));
 
 		expect((await run('sleep_until', '{}')).unwrap()).toEqual({text: 'Give until, a time in ISO 8601, or seconds from now.', isError: true});
 		expect(store.scheduleWake).toHaveBeenCalledTimes(1);
@@ -262,7 +258,7 @@ describe('running a call inline', () => {
 		time = new Date('2026-10-21T10:03:00Z');
 
 		expect((await late.execute({id: 'c1', name: 'sleep_until', arguments: '{"seconds":60}'})).unwrap()).toMatchObject({text: expect.stringContaining('Sleeping until 2026-10-21T10:04:00.000Z')});
-		expect(store.scheduleWake).toHaveBeenCalledWith('job-1', 'w1', 'thread-1', new Date('2026-10-21T10:04:00Z'));
+		expect(store.scheduleWake).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', new Date('2026-10-21T10:04:00Z'));
 	});
 
 	test('a message to the person is answered at once, nothing written for it: the call is what the person reads', async () => {
@@ -273,7 +269,7 @@ describe('running a call inline', () => {
 
 	test('set_alert sets the alert on its own, fenced by the job, a watch on the connections the agent may read with the collection, and answers with it; cancel_alert deletes one', async () => {
 		expect((await run('set_alert', '{"title":"Call Dana","brief":"Remind them.","at":"2026-10-22T07:30:00Z"}')).unwrap()).toEqual({
-			text: 'Set the alert alert-1: “Call Dana”, due 2026-10-22T07:30:00.000Z. It comes to this thread.',
+			text: 'Set the alert alert-1: “Call Dana”, due 2026-10-22T07:30:00.000Z. It comes back to this chat.',
 			isError: false,
 		});
 		expect(store.setAlertInline).toHaveBeenCalledWith(job, {kind: 'time', title: 'Call Dana', brief: 'Remind them.', at: new Date('2026-10-22T07:30:00Z'), every: null});
@@ -322,12 +318,12 @@ describe('running a call inline', () => {
 		expect(store.finishJob).not.toHaveBeenCalled();
 	});
 
-	// What came into the thread while the turn ran, pending.
+	// What came into the chat while the turn ran, pending.
 	function landed(id: string, kind: 'person' | 'event', text: string): EntryRow {
 		return {
 			id,
 			seq: 100,
-			threadId: 'thread-1',
+			threadId: 'chat-1',
 			kind,
 			pending: true,
 			text,
@@ -345,7 +341,7 @@ describe('running a call inline', () => {
 		};
 	}
 
-	test('a call is answered with what came into the thread meanwhile, the person’s words and an alert’s with its lead-in, each once in the turn, its ids kept for the call', async () => {
+	test('a call is answered with what came into the chat meanwhile, the person’s words and an alert’s with its lead-in, each once in the turn, its ids kept for the call', async () => {
 		const delivered = new Map<string, string[]>();
 		const steering = toolSurfaceFor(store, thread, {id: 'job-1'}, 'w1', () => now, delivered);
 		store.listPendingMessages.mockResolvedValueOnce(Ok([landed('m1', 'person', 'Use March instead'), landed('m2', 'event', 'Dana replied.')]));
@@ -359,7 +355,7 @@ describe('running a call inline', () => {
 		expect(first.unwrap()).toEqual({text: 'Sent.', isError: false, meanwhile: ['Use March instead', `${EVENT_LEAD}\n\nDana replied.`]});
 		expect(second.unwrap()).toEqual({text: 'Sent.', isError: false, meanwhile: ['And April']});
 		expect(third.unwrap()).toEqual({text: 'Sent.', isError: false});
-		expect(store.listPendingMessages).toHaveBeenCalledWith('thread-1');
+		expect(store.listPendingMessages).toHaveBeenCalledWith('chat-1');
 		expect([...delivered]).toEqual([
 			['c1', ['m1', 'm2']],
 			['c2', ['m3']],

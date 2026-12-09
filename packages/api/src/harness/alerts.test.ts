@@ -1,6 +1,6 @@
 import {describe, expect, test} from 'bun:test';
 
-import type {AlertRow, MemberAlertRow} from '@proxy/db/alerts';
+import type {AlertRow} from '@proxy/db/alerts';
 
 import {checkEvery, everyText, nextTime} from './alert-repeat';
 import {alertArgs, alertsParagraph, describeAlert, dueText, eventLine, matches, matchText} from './alerts';
@@ -12,7 +12,6 @@ const watch: AlertRow = {
 	orgId: 'org-1',
 	userId: 'user-1',
 	chatId: 'chat-1',
-	threadId: 'thread-1',
 	title: 'Mail from the bank',
 	brief: 'Tell me what it says.',
 	at: null,
@@ -107,17 +106,6 @@ describe('matches', () => {
 });
 
 describe('the words', () => {
-	const persona = {
-		id: 'persona-1',
-		name: 'General',
-		look: {nose: 0.5, noseOut: 0.3, eye: 25, eyeTheta: 50, eyeLat: 8, eyes: 2 as const},
-		color: 'teal' as const,
-		harness: 'proxy',
-		chatModel: 'claude',
-		ownerUserId: null,
-		createdById: null,
-		createdAt: now,
-	};
 	const timed = {...watch, collectionId: null, connectionIds: [], terms: [], at: now, nextAt: now};
 
 	test('an alert is described by its id, what it watches and its terms, or its time, and how it repeats', () => {
@@ -128,25 +116,15 @@ describe('the words', () => {
 		);
 	});
 
-	test('a thread’s agent is told of every alert of the person’s, with the thread it comes to', () => {
-		const mine: MemberAlertRow = {...watch, persona, thread: {id: 'thread-1', title: 'Watch the bank'}};
-		const morning: MemberAlertRow = {
-			...timed,
-			id: 'alert-2',
-			threadId: 'thread-2',
-			title: 'Morning check',
-			persona,
-			thread: {id: 'thread-2', title: 'Check the review every morning'},
-		};
-		const untitled: MemberAlertRow = {...watch, id: 'alert-3', threadId: 'thread-3', persona, thread: {id: 'thread-3', title: ''}};
+	test('the chat’s agent is told of the alerts set in its chat, one a line', () => {
+		const morning: AlertRow = {...timed, id: 'alert-2', title: 'Morning check'};
 
-		expect(alertsParagraph([], 'thread-1')).toBe('No alerts.');
-		expect(alertsParagraph([mine, morning, untitled], 'thread-1')).toBe(
+		expect(alertsParagraph([])).toBe('No alerts are set in this chat.');
+		expect(alertsParagraph([watch, morning])).toBe(
 			[
-				'The person’s alerts:',
-				'- alert-1: “Mail from the bank”, watching emails in connection conn-a for “@bank.com” or “loan”; comes to this thread',
-				'- alert-2: “Morning check”, due 2026-11-04T10:00:00.000Z; comes to the thread “Check the review every morning”',
-				'- alert-3: “Mail from the bank”, watching emails in connection conn-a for “@bank.com” or “loan”; comes to another thread',
+				'The alerts set in this chat:',
+				'- alert-1: “Mail from the bank”, watching emails in connection conn-a for “@bank.com” or “loan”',
+				'- alert-2: “Morning check”, due 2026-11-04T10:00:00.000Z',
 			].join('\n'),
 		);
 	});

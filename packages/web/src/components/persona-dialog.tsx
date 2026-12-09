@@ -25,7 +25,7 @@ type Props = {
 	onClose: () => void;
 	// Saves the persona; what went wrong, shown in the dialog, or null once saved.
 	onSave: (persona: Persona) => Promise<string | null>;
-	// Deletes the persona with its conversation, where it is one that exists.
+	// Deletes the persona with its chat, where it is one that exists.
 	onDelete?: () => Promise<string | null>;
 };
 
@@ -57,7 +57,7 @@ const ROUND =
 
 // Making a persona, or changing one: its name, and its head, which looks at the cursor as the
 // person works, in one of the colors, with another look a click away. What runs it, the harness
-// and the model, is chosen under the conversation's input (model-switcher.tsx), and a new one
+// and the model, is chosen under the chat's input (model-switcher.tsx), and a new one
 // starts on the server's first. Mount it keyed by what is edited, so the fields start from it.
 export function PersonaDialog({open, initial, onClose, onSave, onDelete}: Props) {
 	const [persona, setPersona] = useState<Persona>(() => initial ?? fresh());
@@ -101,8 +101,8 @@ export function PersonaDialog({open, initial, onClose, onSave, onDelete}: Props)
 						<DialogTitle>{initial ? 'Edit agent' : 'New agent'}</DialogTitle>
 						<DialogDescription>
 							{initial
-								? 'Its name and its head. The conversation stays as it is.'
-								: 'An agent for one kind of thing, such as Finance or Outreach, with a conversation that keeps going.'}
+								? 'Its name and its head. The chat stays as it is.'
+								: 'An agent for one kind of thing, such as Finance or Outreach, with a chat that keeps going.'}
 						</DialogDescription>
 					</DialogHeader>
 					<div className="flex items-center gap-5">

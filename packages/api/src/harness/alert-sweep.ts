@@ -11,6 +11,7 @@ import type {Change, Changes, RecordTarget} from '../records/connector';
 import {integrationOf} from '../utils/connection-actions';
 import {DEFAULT_TIME_ZONE, nextTime} from './alert-repeat';
 import {dueText, matches, matchText, POLL_EVERY_MS} from './alerts';
+import {alertWork} from './thread-rules';
 import {watchableConnections, watchedCollection} from './watch-connections';
 import type {HarnessStore} from './store';
 
@@ -21,8 +22,9 @@ import type {HarnessStore} from './store';
  * next time. A poll is looked at once for every watch on it: its connector says what is new since
  * where the last look left off (`changes`), and what carries any of a watch's words lands, after a
  * check that the agent may still read the connection for the member whose watch it is, all in the
- * transaction that moves the poll's cursor on. What lands goes into the thread the alert was set
- * in, the one it comes to. Every turn is one transaction, so one that fails, or is cut short as the
+ * transaction that moves the poll's cursor on. What lands goes into the chat the alert was set in,
+ * the one it comes to, where it takes up the chat's task, or, one ended long before, starts a new one
+ * for the alert (thread-rules.ts alertWork). Every turn is one transaction, so one that fails, or is cut short as the
  * instance stops, writes nothing; it is logged, and comes again in ten minutes from where it was.
  */
 
@@ -80,7 +82,7 @@ function watchMatches(store: SweepStore, watches: AlertRow[], changes: Change[],
 				allowed.set(watch.chatId, chat !== null && $(await mayStillRead(store, chat, poll)));
 			}
 			if (allowed.get(watch.chatId) === true) {
-				told.push({alert: watch, text: matchText(watch, matched)});
+				told.push({alert: watch, text: matchText(watch, matched), work: alertWork(watch)});
 			}
 		}
 		return told;
@@ -88,12 +90,12 @@ function watchMatches(store: SweepStore, watches: AlertRow[], changes: Change[],
 }
 
 /**
- * Fires a timed alert: what it lands in its thread, and its next time where it repeats, after now,
+ * Fires a timed alert: what it lands in its chat, and its next time where it repeats, after now,
  * so one missed while the sweep was down is skipped.
  */
 export function fireDue(store: SweepStore, alert: AlertRow, now: Date): Promise<Result<boolean, ApiError>> {
 	const next = alert.every !== null && alert.at !== null ? nextTime({at: alert.at, every: alert.every, timeZone: alert.timeZone ?? DEFAULT_TIME_ZONE}, now) : null;
-	return store.fireAlert(alert, dueText(alert), next);
+	return store.fireAlert(alert, dueText(alert), alertWork(alert), next);
 }
 
 /** One look at a connection's collection, for every watch on it. */

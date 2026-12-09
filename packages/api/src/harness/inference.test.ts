@@ -40,23 +40,22 @@ const on = (proxy: HarnessBackend | null, claudeAgentSdk: HarnessBackend | null 
 const now = new Date('2026-10-21T10:00:00Z');
 // The time as a turn is told it, as it goes: the same throughout, unless a test moves it on.
 const clock = () => now;
-// A thread of the member's chat, which their message opened.
+// The member's chat, which their message set working.
 const thread: ThreadRow = {
-	id: 'thread-1',
+	id: 'chat-1',
 	orgId: 'org-1',
 	agentId: 'agent-1',
 	personaId: 'persona-1',
 	userId: 'user-1',
-	parentThreadId: 'chat-1',
 	subAgentOfId: null,
 	parentCallId: null,
-	title: 'Find the invoices',
+	title: null,
 	taskId: 'task-1',
 	harness: null,
 	harnessSession: null,
 	createdAt: now,
 };
-const job: JobRow = {id: 'job-1', threadId: 'thread-1', kind: 'inference', status: 'running', entryId: null, callId: null, runAt: now, claimedBy: 'w1', attempts: 1};
+const job: JobRow = {id: 'job-1', threadId: 'chat-1', kind: 'inference', status: 'running', entryId: null, callId: null, runAt: now, claimedBy: 'w1', attempts: 1};
 
 let seq = 0;
 
@@ -69,7 +68,7 @@ function entry(
 	return {
 		id: `e-${text}`,
 		seq,
-		threadId: 'thread-1',
+		threadId: 'chat-1',
 		kind,
 		pending: false,
 		text,
@@ -87,7 +86,7 @@ function entry(
 	};
 }
 
-// What the store gives and takes: the thread, its log, the agent as it acts in it, and every write going through.
+// What the store gives and takes: the chat, its log, the agent as it acts in it, and every write going through.
 let store: FakeStore;
 let getJobThread: FakeStore['getJobThread'];
 let listEntries: FakeStore['listEntries'];
@@ -105,7 +104,6 @@ beforeEach(() => {
 	({getJobThread, listEntries, getThreadAgent, getThreadModel, finishJob, completeInference, requeueJob, appendSummary, appendTurnEntries} = store);
 	getJobThread.mockResolvedValue(Ok(thread));
 	listEntries.mockResolvedValue(Ok([entry('person', 'Hi')]));
-	store.listMemberAlerts.mockResolvedValue(Ok([]));
 	store.listAttachments.mockResolvedValue(Ok([]));
 	getThreadAgent.mockResolvedValue(Ok({agentId: 'agent-1', orgId: 'org-1', ownerUserId: 'user-1', providerId: 'proxy', name: 'Finance', orgSlug: 'acme', experiments: ['openrouter']}));
 	getThreadModel.mockResolvedValue(Ok({harness: 'proxy', chatModel: 'claude'}));
@@ -118,14 +116,13 @@ beforeEach(() => {
 });
 
 describe('runInference', () => {
-	test('runs the model on the thread’s log, as the chat form, with the thread’s prompt and the alerts set in it, in the persona’s folder, and plans its calls: the person told at once, a sleep when it ends, a script now', async () => {
+	test('runs the model on the chat’s log, with the chat’s prompt and the alerts set in it, in the persona’s folder, and plans its calls: the person told at once, a sleep when it ends, a script now', async () => {
 		const {runInference} = await import('./inference');
 		const alert = {
 			id: 'alert-1',
 			orgId: 'org-1',
 			userId: 'user-1',
 			chatId: 'chat-1',
-			threadId: 'thread-1',
 			title: 'Check the review',
 			brief: 'See whether Dana moved it.',
 			at: new Date('2026-10-22T07:30:00Z'),
@@ -137,32 +134,8 @@ describe('runInference', () => {
 			terms: [],
 			lastMatchedAt: null,
 			createdAt: now,
-			persona: {
-				id: 'persona-1',
-				name: 'Coding Agent',
-				look: {nose: 0.5, noseOut: 0.3, eye: 25, eyeTheta: 50, eyeLat: 8, eyes: 2 as const},
-				color: 'teal' as const,
-				harness: 'proxy',
-				chatModel: 'claude',
-				ownerUserId: null,
-				createdById: null,
-				createdAt: now,
-			},
-			thread: {id: 'thread-1', title: 'Find the invoices'},
 		};
-		// One of the person's set in another thread is told of too.
-		store.listMemberAlerts.mockResolvedValue(
-			Ok([
-				alert,
-				{
-					...alert,
-					id: 'alert-2',
-					threadId: 'thread-2',
-					title: 'Morning check',
-					thread: {id: 'thread-2', title: 'Check the review every morning'},
-				},
-			]),
-		);
+		store.listChatAlerts.mockResolvedValue(Ok([alert, {...alert, id: 'alert-2', title: 'Morning check'}]));
 		const log = [
 			entry('person', 'Find my invoices'),
 			entry('assistant', 'Looking.', {toolCalls: [{id: 'c1', name: 'script', arguments: '{"code":"return 1"}'}]}),
@@ -187,22 +160,28 @@ describe('runInference', () => {
 		const result = await runInference(store, on(harness), job, 'w1', false, clock);
 
 		expect(result.isOk()).toBe(true);
-		// The agent acts as the member whose chat the thread is of.
+		// The agent acts as the member whose chat it is.
 		expect(getThreadAgent).toHaveBeenCalledWith(thread);
-		expect(store.listMemberAlerts).toHaveBeenCalledWith('org-1', 'user-1');
+		expect(store.listChatAlerts).toHaveBeenCalledWith('chat-1');
 		// What it makes goes in the persona's folder, where what the person attaches goes.
 		expect(agentInstructions).toHaveBeenCalledWith(
 			expect.objectContaining({agentId: 'agent-1', ownerUserId: 'user-1'}),
-			expect.stringContaining('You are talking with the person in a thread'),
+			expect.stringContaining('You are talking with the person in their chat'),
 			'Chats/Coding Agent',
 		);
+		// One ongoing conversation, where an alert with nothing worth telling may be let pass.
+		const flow = String(agentInstructions.mock.calls[0]?.[1]);
+		expect(flow).toContain('one ongoing conversation');
+		expect(flow).toContain('it comes back to this chat');
+		expect(flow).toContain('When an alert comes and there is nothing worth telling the person, you may answer with nothing.');
 		const request = askForTurn.mock.calls[0]?.[0] as {model: string; messages: Array<Record<string, unknown>>; tools: unknown[]};
-		// With the harness and the model of the persona the thread is with.
+		// With the harness and the model of the persona the chat is with.
 		expect(getThreadModel).toHaveBeenCalledWith(thread);
 		expect(request.model).toBe('claude');
 		expect(request.messages[0]).toMatchObject({role: 'system'});
-		expect(String(request.messages[0]?.content)).toContain('- alert-1: “Check the review”, due 2026-10-22T07:30:00.000Z; comes to this thread');
-		expect(String(request.messages[0]?.content)).toContain('- alert-2: “Morning check”, due 2026-10-22T07:30:00.000Z; comes to the thread “Check the review every morning”');
+		expect(String(request.messages[0]?.content)).toContain(
+			'The alerts set in this chat:\n- alert-1: “Check the review”, due 2026-10-22T07:30:00.000Z\n- alert-2: “Morning check”, due 2026-10-22T07:30:00.000Z',
+		);
 		expect(String(request.messages[0]?.content)).toContain('The time now is 2026-10-21T10:00:00.000Z');
 		expect(String(request.messages[0]?.content)).toContain('The person’s time zone isn’t known');
 		expect(request.messages.slice(1)).toEqual([
@@ -215,7 +194,7 @@ describe('runInference', () => {
 		expect(completeInference).toHaveBeenCalledWith(
 			'job-1',
 			'w1',
-			'thread-1',
+			'chat-1',
 			{
 				text: '',
 				toolCalls: [expect.objectContaining({id: 'c2'}), expect.objectContaining({id: 'c3'}), expect.objectContaining({id: 'c4'}), expect.objectContaining({id: 'c5'})],
@@ -229,7 +208,7 @@ describe('runInference', () => {
 					c2: {kind: 'answer', text: 'Sent.', isError: false},
 					c3: {kind: 'job', runAt: new Date('2026-10-21T10:01:00Z')},
 					c4: {kind: 'job', runAt: now},
-					// A tool the thread hasn't got: its job answers that there is no such tool.
+					// A tool the chat hasn't got: its job answers that there is no such tool.
 					c5: {kind: 'job', runAt: now},
 				},
 			},
@@ -238,14 +217,14 @@ describe('runInference', () => {
 		// Where the persona is gone, no folder is named.
 		store.getPersonaName.mockResolvedValue(Ok(null));
 		await runInference(store, on(harness), job, 'w1', false, clock);
-		expect(agentInstructions).toHaveBeenLastCalledWith(expect.anything(), expect.stringContaining('You are talking with the person in a thread'), undefined);
+		expect(agentInstructions).toHaveBeenLastCalledWith(expect.anything(), expect.stringContaining('You are talking with the person in their chat'), undefined);
 	});
 
 	test('a message to the person without text is answered with the error at once', async () => {
 		const {runInference} = await import('./inference');
 		askForTurn.mockResolvedValue(Ok({text: '', toolCalls: [{id: 'c2', name: 'send_to_person', arguments: '{}'}], inputTokens: 10, outputTokens: 2}));
 		await runInference(store, on(harness), job, 'w1', false, clock);
-		expect(completeInference).toHaveBeenCalledWith('job-1', 'w1', 'thread-1', expect.anything(), {plans: {c2: {kind: 'answer', text: expect.stringContaining('Give text'), isError: true}}});
+		expect(completeInference).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', expect.anything(), {plans: {c2: {kind: 'answer', text: expect.stringContaining('Give text'), isError: true}}});
 	});
 
 	test('ends its turn on an answer without calls, its task finished with what it said, telling nobody', async () => {
@@ -254,7 +233,7 @@ describe('runInference', () => {
 
 		(await runInference(store, on(harness), job, 'w1', false, clock)).unwrap();
 
-		expect(completeInference).toHaveBeenCalledWith('job-1', 'w1', 'thread-1', expect.objectContaining({text: 'The review moved to Friday.'}), {
+		expect(completeInference).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', expect.objectContaining({text: 'The review moved to Friday.'}), {
 			end: expect.objectContaining({outcome: 'The review moved to Friday.'}),
 		});
 	});
@@ -264,15 +243,9 @@ describe('runInference', () => {
 		askForTurn.mockResolvedValue(Ok({text: ' ', toolCalls: [], inputTokens: 10, outputTokens: 0}));
 
 		await runInference(store, on(harness), job, 'w1', false, clock);
-		expect(completeInference).toHaveBeenCalledWith(
-			'job-1',
-			'w1',
-			'thread-1',
-			expect.objectContaining({text: 'I had nothing to say to that. Say something to go on.', toolCalls: [], inputTokens: 10}),
-			{
-				end: expect.objectContaining({outcome: 'I had nothing to say to that. Say something to go on.'}),
-			},
-		);
+		expect(completeInference).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', expect.objectContaining({text: 'I had nothing to say to that. Say something to go on.', toolCalls: [], inputTokens: 10}), {
+			end: expect.objectContaining({outcome: 'I had nothing to say to that. Say something to go on.'}),
+		});
 	});
 
 	test('may answer an alert that came with nothing, kept as no words', async () => {
@@ -281,7 +254,7 @@ describe('runInference', () => {
 		listEntries.mockResolvedValue(Ok([entry('person', 'Tell me when Dana writes'), entry('assistant', 'I will.'), entry('event', 'The alert “Dana” matched a new one of the emails.')]));
 
 		await runInference(store, on(harness), job, 'w1', false, clock);
-		expect(completeInference).toHaveBeenCalledWith('job-1', 'w1', 'thread-1', expect.objectContaining({text: '', toolCalls: []}), {end: expect.objectContaining({outcome: ''})});
+		expect(completeInference).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', expect.objectContaining({text: '', toolCalls: []}), {end: expect.objectContaining({outcome: ''})});
 	});
 
 	test('a job that was no longer the worker’s by the time the answer came is a conflict', async () => {
@@ -301,7 +274,7 @@ describe('runInference', () => {
 		expect(completeInference).not.toHaveBeenCalled();
 	});
 
-	test('a thread that is gone ends the job', async () => {
+	test('a chat that is gone ends the job', async () => {
 		const {runInference} = await import('./inference');
 		getJobThread.mockResolvedValue(Ok(null));
 		await runInference(store, on(harness), job, 'w1', false, clock);
@@ -315,7 +288,7 @@ describe('runInference', () => {
 		await runInference(store, on(null), job, 'w1', false, clock);
 
 		expect(askForTurn).not.toHaveBeenCalled();
-		expect(completeInference).toHaveBeenCalledWith('job-1', 'w1', 'thread-1', expect.objectContaining({text: expect.stringContaining('Chat is not set up'), toolCalls: []}), {
+		expect(completeInference).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', expect.objectContaining({text: expect.stringContaining('Chat is not set up'), toolCalls: []}), {
 			end: expect.objectContaining({outcome: expect.stringContaining('Chat is not set up')}),
 		});
 		expect(store.failJob).not.toHaveBeenCalled();
@@ -326,11 +299,11 @@ describe('runInference', () => {
 		askForTurn.mockResolvedValue(Err(ApiErr.providerUnreachable(new Error('down'))));
 
 		await runInference(store, on(harness), job, 'w1', false, clock);
-		expect(requeueJob).toHaveBeenCalledWith('job-1', 'w1', 'thread-1', new Date('2026-10-21T10:00:05Z'), expect.stringContaining('The model could not be reached'));
+		expect(requeueJob).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', new Date('2026-10-21T10:00:05Z'), expect.stringContaining('The model could not be reached'));
 		expect(completeInference).not.toHaveBeenCalled();
 
 		await runInference(store, on(harness), {...job, attempts: 3}, 'w1', false, clock);
-		expect(completeInference).toHaveBeenCalledWith('job-1', 'w1', 'thread-1', expect.objectContaining({text: expect.stringContaining('could not be reached')}), {end: expect.anything()});
+		expect(completeInference).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', expect.objectContaining({text: expect.stringContaining('could not be reached')}), {end: expect.anything()});
 	});
 
 	test('a log grown long is summarized first, and the model reads the summary in place of what it covers', async () => {
@@ -363,10 +336,10 @@ describe('runInference', () => {
 		expect(asked[0]?.tools).toEqual([]);
 		expect(asked[0]?.messages[0]).toMatchObject({role: 'system', content: expect.stringContaining('Summarize this conversation')});
 		expect(asked[0]?.messages.slice(1)).toEqual([{role: 'user', content: 'Person:\nOne\n\nAgent called read with {}\n\nread answered:\nrows one\n\nAgent:\nDone one\n\nWrite the summary now.'}]);
-		expect(appendSummary).toHaveBeenCalledWith('job-1', 'w1', 'thread-1', {text: 'The person asked for one; it was done.', inputTokens: 90_000, outputTokens: 300}, long[3]?.seq);
+		expect(appendSummary).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', {text: 'The person asked for one; it was done.', inputTokens: 90_000, outputTokens: 300}, long[3]?.seq);
 		expect(listEntries).toHaveBeenCalledTimes(1);
 		expect(asked[1]?.messages.slice(1).map((message) => message.content)).toEqual([expect.stringContaining('The person asked for one; it was done.'), 'Two', 'Done two', 'Three', null, 'rows three']);
-		expect(completeInference).toHaveBeenCalledWith('job-1', 'w1', 'thread-1', expect.objectContaining({text: 'Three is done too.'}), {end: expect.objectContaining({outcome: 'Three is done too.'})});
+		expect(completeInference).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', expect.objectContaining({text: 'Three is done too.'}), {end: expect.objectContaining({outcome: 'Three is done too.'})});
 	});
 
 	test('the answer is written with the system prompt the model was sent; an answer given without the model, with none', async () => {
@@ -374,13 +347,13 @@ describe('runInference', () => {
 		listEntries.mockResolvedValue(Ok([entry('person', 'Hi')]));
 
 		await runInference(store, on(harness), job, 'w1', false, clock);
-		expect(completeInference).toHaveBeenCalledWith('job-1', 'w1', 'thread-1', expect.objectContaining({text: 'Hello', system: expect.stringContaining('You are signed in.')}), {
+		expect(completeInference).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', expect.objectContaining({text: 'Hello', system: expect.stringContaining('You are signed in.')}), {
 			end: expect.objectContaining({outcome: 'Hello'}),
 		});
 
 		completeInference.mockClear();
 		await runInference(store, on(null), job, 'w1', false, clock);
-		expect(completeInference).toHaveBeenCalledWith('job-1', 'w1', 'thread-1', expect.objectContaining({system: null}), {end: expect.anything()});
+		expect(completeInference).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', expect.objectContaining({system: null}), {end: expect.anything()});
 	});
 
 	describe('on any harness', () => {
@@ -411,7 +384,7 @@ describe('runInference', () => {
 
 			(await runInference(store, on(fake), job, 'w1', false, clock)).unwrap();
 
-			expect(store.listAttachments).toHaveBeenCalledWith('thread-1');
+			expect(store.listAttachments).toHaveBeenCalledWith('chat-1');
 			const read = fake.turns[0]?.entries.map((given) => given.text) ?? [];
 			expect(read[0]).toBe('Hi');
 			expect(read[1]).toStartWith('What does this say?\n\nThe person attached a file, kept in their drive.');
@@ -516,7 +489,7 @@ describe('runInference', () => {
 			expect(fake.turns[0]?.entries.map((given) => given.text)).toEqual(['Chart it', answer.text, 'Thanks']);
 		});
 
-		test('gives the harness the thread, the log, the prompt, the tools and the model and no session, and writes the answer as it ended', async () => {
+		test('gives the harness the chat, the log, the prompt, the tools and the model and no session, and writes the answer as it ended', async () => {
 			const {runInference} = await import('./inference');
 			const fake = fakeHarness();
 			const log = [entry('person', 'Find my invoices')];
@@ -528,7 +501,7 @@ describe('runInference', () => {
 			expect(result.isOk()).toBe(true);
 			expect(fake.turns).toHaveLength(1);
 			expect(fake.turns[0]).toMatchObject({
-				thread: {id: 'thread-1'},
+				thread: {id: 'chat-1'},
 				job: 'job-1',
 				session: null,
 				entries: log,
@@ -542,7 +515,7 @@ describe('runInference', () => {
 			expect(completeInference).toHaveBeenCalledWith(
 				'job-1',
 				'w1',
-				'thread-1',
+				'chat-1',
 				{
 					text: 'Looking\n\nin two places.',
 					toolCalls: [{id: 'c2', name: 'script', arguments: '{"code":"return 1"}'}],
@@ -580,7 +553,7 @@ describe('runInference', () => {
 
 			await runInference(store, on(fake), job, 'w1', false, moving);
 
-			expect(requeueJob).toHaveBeenCalledWith('job-1', 'w1', 'thread-1', new Date('2026-10-21T10:03:05Z'), expect.stringContaining('could not be reached'));
+			expect(requeueJob).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', new Date('2026-10-21T10:03:05Z'), expect.stringContaining('could not be reached'));
 		});
 
 		test('a member’s account at its limit is told them, with when it resets where the provider said, and not tried again', async () => {
@@ -598,7 +571,7 @@ describe('runInference', () => {
 			expect(completeInference).toHaveBeenCalledWith(
 				'job-1',
 				'w1',
-				'thread-1',
+				'chat-1',
 				expect.objectContaining({text: 'Your Claude account has reached its limit for now, which resets at 2026-10-21 15:00 UTC. Say something to try again after that.'}),
 				{end: expect.anything()},
 			);
@@ -608,7 +581,7 @@ describe('runInference', () => {
 			expect(completeInference).toHaveBeenLastCalledWith(
 				'job-1',
 				'w1',
-				'thread-1',
+				'chat-1',
 				expect.objectContaining({text: 'Your Claude account has reached its limit for now. Say something to try again after that.'}),
 				{end: expect.anything()},
 			);
@@ -622,7 +595,7 @@ describe('runInference', () => {
 			fake.script([{kind: 'summary', text: 'So far.', coversSeq: 3, inputTokens: 100, outputTokens: 10}, {kind: 'text', text: 'Then'}, done]);
 
 			expect((await runInference(store, on(fake), job, 'w1', false, clock)).unwrapErr().kind).toBe('conflict');
-			expect(appendSummary).toHaveBeenCalledWith('job-1', 'w1', 'thread-1', {text: 'So far.', inputTokens: 100, outputTokens: 10}, 3);
+			expect(appendSummary).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', {text: 'So far.', inputTokens: 100, outputTokens: 10}, 3);
 			expect(completeInference).not.toHaveBeenCalled();
 		});
 
@@ -645,7 +618,7 @@ describe('runInference', () => {
 			expect(completeInference).not.toHaveBeenCalled();
 		});
 
-		test('gives a harness that runs its tools itself the thread’s session', async () => {
+		test('gives a harness that runs its tools itself the chat’s session', async () => {
 			const {runInference} = await import('./inference');
 			const fake = fakeHarness('claude-agent-sdk');
 			const session = {id: 'session-1', state: {lastSeq: 3}};
@@ -690,9 +663,9 @@ describe('runInference', () => {
 
 			expect(result.isOk()).toBe(true);
 			expect(appendTurnEntries.mock.calls.map((call) => call.slice(0, 3))).toEqual([
-				['job-1', 'w1', 'thread-1'],
-				['job-1', 'w1', 'thread-1'],
-				['job-1', 'w1', 'thread-1'],
+				['job-1', 'w1', 'chat-1'],
+				['job-1', 'w1', 'chat-1'],
+				['job-1', 'w1', 'chat-1'],
 			]);
 			expect(appendTurnEntries.mock.calls.map((call) => call[3])).toEqual([
 				[
@@ -714,18 +687,18 @@ describe('runInference', () => {
 					{kind: 'tool_result', callId: 'c3', text: 'three', isError: false},
 				],
 			]);
-			// The last step is the thread's answer: no calls, so its turn ends.
+			// The last step is the chat's answer: no calls, so its turn ends.
 			expect(completeInference).toHaveBeenCalledWith(
 				'job-1',
 				'w1',
-				'thread-1',
+				'chat-1',
 				{text: 'Three invoices.', toolCalls: [], inputTokens: 50, outputTokens: 9, system: 'Sent.', ranOn: {harness: 'claude-agent-sdk', model: 'other'}},
 				{end: expect.objectContaining({outcome: 'Three invoices.'})},
 				{harness: 'claude-agent-sdk', session},
 			);
 		});
 
-		test('what came into the thread that the model was given beside a call’s answer goes in the log after that result, and with no other', async () => {
+		test('what came into the chat that the model was given beside a call’s answer goes in the log after that result, and with no other', async () => {
 			const {runInference} = await import('./inference');
 			// The surface gives the first call's answer a message of the person's besides, and keeps its id for the call.
 			toolSurfaceFor.mockImplementationOnce((...args) => {
@@ -767,17 +740,17 @@ describe('runInference', () => {
 			]);
 		});
 
-		test('a turn that ends with a call it answered, as a sleep ends one, writes no entry more and stops nothing; the session goes on the thread where the harness kept one, or the thread has a harness already', async () => {
+		test('a turn that ends with a call it answered, as a sleep ends one, writes no entry more and stops nothing; the session goes on the chat where the harness kept one, or the chat has a harness already', async () => {
 			const {runInference} = await import('./inference');
 			fake.script([{kind: 'tool_call', id: 'c1', name: 'sleep_until', arguments: '{"seconds":60}'}, {kind: 'tool_result', callId: 'c1', text: 'Sleeping.', isError: false}, ended(null)]);
 			await runInference(store, on(null, fake), job, 'w1', false, clock);
 			expect(appendTurnEntries).toHaveBeenCalledTimes(1);
-			expect(completeInference).toHaveBeenCalledWith('job-1', 'w1', 'thread-1', null, {plans: {}});
+			expect(completeInference).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', null, {plans: {}});
 
 			getJobThread.mockResolvedValue(Ok({...thread, harness: 'claude-agent-sdk'}));
 			fake.script([{kind: 'tool_call', id: 'c1', name: 'sleep_until', arguments: '{"seconds":60}'}, {kind: 'tool_result', callId: 'c1', text: 'Sleeping.', isError: false}, ended(null)]);
 			await runInference(store, on(null, fake), job, 'w1', false, clock);
-			expect(completeInference).toHaveBeenLastCalledWith('job-1', 'w1', 'thread-1', null, {plans: {}}, {harness: 'claude-agent-sdk', session: null});
+			expect(completeInference).toHaveBeenLastCalledWith('job-1', 'w1', 'chat-1', null, {plans: {}}, {harness: 'claude-agent-sdk', session: null});
 		});
 
 		test('a step the job could no longer write, the job no longer the worker’s, is a conflict, and the turn goes no further', async () => {
@@ -808,7 +781,7 @@ describe('runInference', () => {
 
 			await runInference(store, on(null, fake), {...job, attempts: 2}, 'w1', false, clock);
 
-			expect(appendTurnEntries).toHaveBeenCalledWith('job-1', 'w1', 'thread-1', [
+			expect(appendTurnEntries).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', [
 				{kind: 'tool_result', callId: 'c1', text: 'Interrupted: the outcome of this call is unknown. Check what it changed before running it again.', isError: true},
 				{kind: 'tool_result', callId: 'c3', text: 'This call was interrupted before it was answered.', isError: true},
 			]);
@@ -816,7 +789,7 @@ describe('runInference', () => {
 			expect(completeInference).toHaveBeenCalledWith(
 				'job-1',
 				'w1',
-				'thread-1',
+				'chat-1',
 				expect.objectContaining({text: 'Sent.'}),
 				{end: expect.objectContaining({outcome: 'Sent.'})},
 				{harness: 'claude-agent-sdk', session},
@@ -833,7 +806,7 @@ describe('runInference', () => {
 			expect(completeInference).toHaveBeenCalledWith(
 				'job-1',
 				'w1',
-				'thread-1',
+				'chat-1',
 				expect.objectContaining({text: 'Your Claude sign-in has run out or was refused. Connect it again on the [Account page](/account).'}),
 				{end: expect.anything()},
 			);
@@ -844,7 +817,7 @@ describe('runInference', () => {
 			fake.script([{kind: 'failed', error: ApiErr.credentialsRejected(), retry: false}]);
 			expect((await runInference(store, on(null, fake), job, 'w1', false, clock)).isOk()).toBe(true);
 			expect(fake.turns.at(-1)?.auth).toEqual({kind: 'api_key', key: 'sk-ant-api-test'});
-			expect(completeInference).toHaveBeenLastCalledWith('job-1', 'w1', 'thread-1', expect.objectContaining({text: expect.stringContaining('Connect it again')}), {end: expect.anything()});
+			expect(completeInference).toHaveBeenLastCalledWith('job-1', 'w1', 'chat-1', expect.objectContaining({text: expect.stringContaining('Connect it again')}), {end: expect.anything()});
 			expect(store.failJob).not.toHaveBeenCalled();
 		});
 
@@ -858,7 +831,7 @@ describe('runInference', () => {
 
 			expect(recordUsage).toHaveBeenNthCalledWith(1, 'user-1', {fiveHour: {utilization: 0.37, resetsAt}, readAt: now});
 			expect(recordUsage).toHaveBeenNthCalledWith(2, 'user-1', {sevenDay: {utilization: 0.12, resetsAt: null}, readAt: now});
-			expect(completeInference).toHaveBeenCalledWith('job-1', 'w1', 'thread-1', expect.objectContaining({text: 'Hello.'}), expect.anything(), {harness: 'claude-agent-sdk', session});
+			expect(completeInference).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', expect.objectContaining({text: 'Hello.'}), expect.anything(), {harness: 'claude-agent-sdk', session});
 		});
 
 		test('a turn on the server’s key keeps nothing of a usage event', async () => {
@@ -881,14 +854,14 @@ describe('runInference', () => {
 			const proxy = fakeHarness('proxy');
 			claudeCredentialFor.mockResolvedValue(Err(ApiErr.unavailable('Your Claude sign-in has run out or was refused. Connect it again on the Account page.')));
 			await runInference(store, on(proxy, fake), job, 'w1', false, clock);
-			expect(completeInference).toHaveBeenLastCalledWith('job-1', 'w1', 'thread-1', expect.objectContaining({text: expect.stringContaining('Connect it again')}), {end: expect.anything()});
+			expect(completeInference).toHaveBeenLastCalledWith('job-1', 'w1', 'chat-1', expect.objectContaining({text: expect.stringContaining('Connect it again')}), {end: expect.anything()});
 
 			claudeCredentialFor.mockResolvedValue(Ok(null));
 			await runInference(store, on(proxy, fake), job, 'w1', false, clock);
 			expect(completeInference).toHaveBeenLastCalledWith(
 				'job-1',
 				'w1',
-				'thread-1',
+				'chat-1',
 				expect.objectContaining({text: 'This agent runs on your own Claude account, and you haven’t connected one. Connect it under Claude on the [Account page](/account).'}),
 				{end: expect.anything()},
 			);
@@ -907,10 +880,10 @@ describe('runInference', () => {
 			expect(proxy.turns).toHaveLength(1);
 			expect(proxy.turns[0]).toMatchObject({model: 'other'});
 			expect(proxy.turns[0]?.auth).toBeUndefined();
-			expect(completeInference).toHaveBeenCalledWith('job-1', 'w1', 'thread-1', expect.objectContaining({ranOn: {harness: 'proxy', model: 'other'}}), {end: expect.anything()});
+			expect(completeInference).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', expect.objectContaining({ranOn: {harness: 'proxy', model: 'other'}}), {end: expect.anything()});
 		});
 
-		test('a persona switched to the proxy harness, or one whose harness the server turned off, runs there from its next turn, without the session the other harness left, which the thread then no longer keeps', async () => {
+		test('a persona switched to the proxy harness, or one whose harness the server turned off, runs there from its next turn, without the session the other harness left, which the chat then no longer keeps', async () => {
 			const {runInference} = await import('./inference');
 			const kept = {id: 'session-1', state: {lastSeq: 3, job: 'job-0'}};
 			getJobThread.mockResolvedValue(Ok({...thread, harness: 'claude-agent-sdk', harnessSession: kept}));
@@ -930,7 +903,7 @@ describe('runInference', () => {
 			]);
 			expect(fake.turns).toHaveLength(before);
 			expect(completeInference).toHaveBeenCalledTimes(2);
-			expect(completeInference).toHaveBeenLastCalledWith('job-1', 'w1', 'thread-1', expect.anything(), {end: expect.anything()}, {harness: 'proxy', session: null});
+			expect(completeInference).toHaveBeenLastCalledWith('job-1', 'w1', 'chat-1', expect.anything(), {end: expect.anything()}, {harness: 'proxy', session: null});
 		});
 
 		test('a persona switched to the SDK harness runs there from its next turn, on the model chosen, without a session, on the log, each entry with the job that wrote it', async () => {
@@ -947,14 +920,14 @@ describe('runInference', () => {
 			expect(completeInference).toHaveBeenCalledWith(
 				'job-1',
 				'w1',
-				'thread-1',
+				'chat-1',
 				expect.objectContaining({text: 'Two more.', ranOn: {harness: 'claude-agent-sdk', model: 'other'}}),
 				{end: expect.objectContaining({outcome: 'Two more.'})},
 				{harness: 'claude-agent-sdk', session},
 			);
 		});
 
-		test('a thread whose persona is gone runs as a new persona would, on the server’s first harness', async () => {
+		test('a chat whose persona is gone runs as a new persona would, on the server’s first harness', async () => {
 			const {runInference} = await import('./inference');
 			const proxy = fakeHarness('proxy');
 			getThreadModel.mockResolvedValue(Ok(null));
@@ -981,7 +954,7 @@ describe('runInference', () => {
 			claudeCredentialFor.mockResolvedValue(Ok(null));
 			await runInference(store, on(proxy, fake), job, 'w1', false, clock);
 			expect(proxy.turns).toHaveLength(0);
-			expect(completeInference).toHaveBeenLastCalledWith('job-1', 'w1', 'thread-1', expect.objectContaining({text: expect.stringContaining('Connect it under Claude')}), {end: expect.anything()});
+			expect(completeInference).toHaveBeenLastCalledWith('job-1', 'w1', 'chat-1', expect.objectContaining({text: expect.stringContaining('Connect it under Claude')}), {end: expect.anything()});
 		});
 
 		test('a harness with a cap on its turns at once runs that many, the rest waiting their turn', async () => {
@@ -1014,7 +987,7 @@ describe('runInference', () => {
 	});
 });
 
-describe('a thread on a harness that runs its tools itself', () => {
+describe('a chat on a harness that runs its tools itself', () => {
 	test('writes each step as it goes, and ends its turn on its last answer, showing the person the files it links', async () => {
 		const {runInference} = await import('./inference');
 		const fake = fakeHarness('claude-agent-sdk');
@@ -1034,7 +1007,7 @@ describe('a thread on a harness that runs its tools itself', () => {
 
 		(await runInference(store, {...on(null, fake), pinned}, job, 'w1', false, clock)).unwrap();
 
-		expect(fake.turns[0]?.thread).toEqual({id: 'thread-1'});
+		expect(fake.turns[0]?.thread).toEqual({id: 'chat-1'});
 		expect(appendTurnEntries.mock.calls.map((call) => call[3]?.map((written) => written.kind))).toEqual([
 			['assistant', 'tool_result'],
 			['assistant', 'tool_result'],
@@ -1042,7 +1015,7 @@ describe('a thread on a harness that runs its tools itself', () => {
 		expect(completeInference).toHaveBeenCalledWith(
 			'job-1',
 			'w1',
-			'thread-1',
+			'chat-1',
 			expect.objectContaining({text: `It moved to Friday: ![Chart](${link})`, attachments: [chart], toolCalls: []}),
 			{end: expect.objectContaining({outcome: `It moved to Friday: ![Chart](${link})`})},
 			{harness: 'claude-agent-sdk', session: {id: 'session-1', state: null}},

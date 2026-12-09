@@ -12,7 +12,7 @@ export const RESTART_CHANNEL = 'updates:restart';
 export const NOTIFY_CHANNEL = 'notifications:show';
 // Main to page: the page of the app to open, from a notification clicked.
 export const OPEN_PATH_CHANNEL = 'notifications:open';
-// Page to main: how many conversations have something unread, for the app's badge.
+// Page to main: how many chats ended with an answer unread, for the app's badge.
 export const BADGE_CHANNEL = 'badge:set';
 // Page to main: begin a Claude sign-in, opening Claude's page in the browser.
 export const CLAUDE_SIGN_IN_START_CHANNEL = 'claude-sign-in:start';

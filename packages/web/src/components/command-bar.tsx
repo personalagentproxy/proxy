@@ -101,12 +101,12 @@ type Props = {
 /**
  * The command bar, as Sana's, in the dialog Cmd+K opens over any page (command-palette.tsx): one
  * input that goes somewhere, does a quick action, or hands what is typed to an agent. Before
- * anything is typed it lists where to go; as it is typed in, it lists the pages, conversations, connections and
+ * anything is typed it lists where to go; as it is typed in, it lists the pages, chats, connections and
  * external agents the words lead to, which Enter opens; the api picks the widget for what is
  * typed every 300 ms while typing goes on, which shows at once and fills in when its fields come.
  * In an organization with Chat, a wish for a new agent opens into one to make, and what no quick
  * action does into a message to one of Chat's agents, General unless the text names another;
- * Enter makes the one and sends the other, and leads to the conversation. A text said to an agent
+ * Enter makes the one and sends the other, and leads to the chat. A text said to an agent
  * by name ("ask Finance …") is a message to it, of what follows the name, without being classified
  * at all.
  */

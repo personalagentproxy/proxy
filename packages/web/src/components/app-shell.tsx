@@ -1,21 +1,17 @@
 import {
 	createContext,
-	type CSSProperties,
 	type ReactNode,
 	Suspense,
 	useContext,
 	useEffect,
 	useMemo,
-	useRef,
 	useState,
 } from 'react';
 import {createPortal} from 'react-dom';
 import {useLoaderData, useLocation, useNavigate} from 'react-router';
-import {ResizeHandle} from '@/components/resize-handle';
 import {ContentBoundary} from '@/components/route-error';
 import {InSidebar} from '@/components/sidebar-panel';
 import {Skeleton} from '@proxy/ui/components/skeleton';
-import {useStoredWidth} from '@/hooks/use-stored-width';
 import {useTitleBarHeader} from '@/hooks/use-title-bar-header';
 import {type Later, Redirected} from '@/lib/loader-utils';
 import {cn} from '@proxy/ui/lib/utils';
@@ -45,36 +41,9 @@ type Props = {
 	// What stands for the content while it loads; rows of a list, unless the page has its own.
 	waiting?: ReactNode;
 	// What the content is, which it is drawn anew for, as it loads again; the address, unless the
-	// page keeps its content across addresses, as Chat keeps an agent's list of tasks while one and
-	// another open beside it.
+	// page says otherwise.
 	contentKey?: string;
-	// A column beside the content, on a page that scrolls inside, as Chat's open task, with its own
-	// cell of the title bar (`Side`).
-	side?: Side;
 };
-
-/**
- * A column beside a page's content, at the right: its cell of the title bar, and what is under it.
- * It is the page's main column and the content the narrower one at its left, as Chat's open task
- * beside its list of tasks; on a narrow window, where the two can't stand side by side, one of
- * them shows, as `narrow` says.
- */
-export type Side = {
-	header: ReactNode;
-	content: ReactNode;
-	narrow: 'side' | 'content';
-};
-
-// The content's width while a side stands beside it, the side taking the rest of the page's
-// (`cqw`, the page being the container): as wide as the person dragged the line between them, on
-// this device (`--content-width`), or, until they do, as wide as the navigation starts out (ui's
-// sidebar.tsx), as a second sidebar resized apart from it; but never so wide that the side has
-// less than `SIDE_ROOM` beside it. The side's cell of the title bar is as wide as its column, so
-// the line between the two cells falls in the same place in the title bar and under it.
-const CONTENT_MIN = 192;
-const SIDE_ROOM = 420;
-const SIDE_DEFAULTS =
-	'@container [--content-width:16rem] [--side-room:420px] [--content-split:min(var(--content-width),_100cqw_-_var(--side-room))] [--side-width:calc(100cqw_-_var(--content-split))]';
 
 // Where in the header the content puts what only it knows, once loaded: the title and its
 // actions. Null until the frame has drawn them, and where it has none.
@@ -184,7 +153,6 @@ export function AppShell({
 	scroll = 'page',
 	waiting,
 	contentKey,
-	side,
 }: Props) {
 	const {pathname} = useLocation();
 	const titleBarHeader = useTitleBarHeader();
@@ -192,29 +160,11 @@ export function AppShell({
 	const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
 	const slots = useMemo(() => ({title: titleSlot, actions: actionsSlot}), [titleSlot, actionsSlot]);
 	useFollowRedirect();
-	const page = useRef<HTMLDivElement>(null);
-	const contentColumn = useRef<HTMLDivElement>(null);
-	// Its own key: the width the chat's wider column was dragged to before it became a second
-	// sidebar, under `proxy-content-width`, would open it far wider than the navigation.
-	const {width: storedContentWidth, setWidth: setContentWidth} = useStoredWidth('proxy-list-width');
 	const heading = loadsTitle ? <span ref={setTitleSlot} className="contents" /> : title;
 	// Each address has its own content, and its own failure, unless the page says what it is.
 	const key = contentKey ?? pathname;
-	// The content's column and its cell of the title bar: the rest of the page beside the side's,
-	// or, on a narrow window, the page's whole width, or none where the side shows in its place.
-	const contentSlide = cn(
-		'flex min-w-0 flex-1 overflow-hidden',
-		side?.narrow === 'side' && 'max-lg:hidden',
-	);
-	// The side's column and its cell of the title bar: as wide as the page less the content's
-	// column, or, on a narrow window, the page's whole width, or none where the content shows in its
-	// place.
-	const sideSlide =
-		side !== undefined &&
-		cn(
-			'flex min-w-0 overflow-hidden max-lg:flex-1 lg:w-(--side-width) lg:shrink-0 lg:border-l',
-			side.narrow === 'content' && 'max-lg:hidden',
-		);
+	// The content's column and its cell of the title bar: the page's whole width.
+	const contentSlide = 'flex min-w-0 flex-1 overflow-hidden';
 	const content = (
 		<Suspense
 			key={key}
@@ -233,17 +183,10 @@ export function AppShell({
 			{panel !== undefined && <InSidebar label={panelLabel}>{panel}</InSidebar>}
 			<div
 				data-page
-				ref={page}
 				className={cn(
 					'relative flex w-full min-w-0 flex-1 flex-col bg-background text-foreground',
 					scroll === 'inside' ? 'h-dvh overflow-hidden' : 'min-h-dvh',
-					SIDE_DEFAULTS,
 				)}
-				style={
-					storedContentWidth === null
-						? undefined
-						: ({'--content-width': `${storedContentWidth}px`} as CSSProperties)
-				}
 			>
 				{/* Sticky only when the window scrolls. It is the title bar's cell over the page's
 				    column (index.css). */}
@@ -263,22 +206,12 @@ export function AppShell({
 							</div>
 						</div>
 					</div>
-					{side !== undefined && (
-						<div className={cn('h-full', sideSlide)}>
-							<div className="flex h-full w-full min-w-0 items-center gap-2.5 pr-2.5">
-								{/* Its name starts where the side's column does, past the line between them;
-								    on a narrow window, where the content's would. */}
-								<span aria-hidden className="w-2.5 shrink-0 max-lg:hidden" />
-								{side.header}
-							</div>
-						</div>
-					)}
 				</header>
 				<main
 					className={cn(
 						'flex w-full flex-1',
 						// Scrolling inside, the page lays out its own column, so its scroller can
-						// reach the window's edge, and a side may stand beside it.
+						// reach the window's edge.
 						scroll === 'inside'
 							? 'relative min-h-0'
 							: 'page-column mx-auto max-w-3xl flex-col gap-4 pt-6 pb-12',
@@ -287,33 +220,9 @@ export function AppShell({
 					{scroll === 'page' ? (
 						content
 					) : (
-						<>
-							<div ref={contentColumn} className={cn('min-h-0', contentSlide)}>
-								<div className="flex min-h-0 w-full flex-col">{content}</div>
-							</div>
-							{side !== undefined && (
-								<div className={cn('min-h-0', sideSlide)}>
-									<div className="flex min-h-0 w-full min-w-0 flex-col">{side.content}</div>
-								</div>
-							)}
-							{/* On the line between the content and the side. */}
-							{side !== undefined && (
-								<ResizeHandle
-									label="Resize list"
-									grows="right"
-									measure={() =>
-										contentColumn.current?.getBoundingClientRect().width ?? CONTENT_MIN
-									}
-									bounds={() => ({
-										min: CONTENT_MIN,
-										max: (page.current?.getBoundingClientRect().width ?? 0) - SIDE_ROOM,
-									})}
-									apply={(next) => page.current?.style.setProperty('--content-width', `${next}px`)}
-									commit={setContentWidth}
-									className="absolute inset-y-0 left-(--content-split) z-10 -translate-x-1/2 max-lg:hidden"
-								/>
-							)}
-						</>
+						<div className={cn('min-h-0', contentSlide)}>
+							<div className="flex min-h-0 w-full flex-col">{content}</div>
+						</div>
 					)}
 				</main>
 			</div>

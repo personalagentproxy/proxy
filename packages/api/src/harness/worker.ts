@@ -19,14 +19,14 @@ import {runToolJob, type ToolJobStore} from './tool-job';
 /**
  * The worker that runs the built-in agents' jobs, a few at a time, in each api instance: it
  * claims the next job due while it has room, keeps each job's lease while it runs, and claims
- * the next as soon as one is done, so a turn's calls, threads at work side by side and the next
+ * the next as soon as one is done, so a turn's calls, chats at work side by side and the next
  * turn follow one another without waiting; nothing due, it looks again in a moment. The queue
  * is the database, so instances need nothing of each other: one that goes down mid-job loses its
  * lease, and another picks the job up. Stopping, as for a deploy, the worker claims nothing more
  * and finishes the jobs it is on, up to a point. An inference job is a turn of a harness
- * (@proxy/backends/harness), chosen for its thread among those the worker was given
+ * (@proxy/backends/harness), chosen for its chat among those the worker was given
  * (backends/harness.ts), and a wake job one too, after a sleep the harness answered itself, told
- * so; a thread none fits, as on a server without an OpenRouter key, has the person told so
+ * so; a chat none fits, as on a server without an OpenRouter key, has the person told so
  * (inference.ts). The turns of personas on the SDK harness, each a subprocess, are capped
  * (backends/harness.ts): the worker counts those it runs, and, at the cap, claims only the other
  * jobs, so a turn it has no subprocess for stays in the queue, for it later or for another
@@ -108,7 +108,7 @@ async function runOrFail(store: WorkerStore, harnesses: Harnesses, job: JobRow, 
 	await fail(store, job, workerId, message.slice(0, 1000));
 }
 
-/** Starts the worker on the store, its inference jobs run by the harness `harnesses` has for each thread; it runs until stopped. */
+/** Starts the worker on the store, its inference jobs run by the harness `harnesses` has for each chat; it runs until stopped. */
 export function startHarnessWorker(store: WorkerStore, harnesses: Harnesses): HarnessWorker {
 	const workerId = workerName();
 	const cap = cappedHarness(harnesses.registry);

@@ -7,7 +7,7 @@ import {findCollection, findIntegration} from '@proxy/integrations';
 
 import {type FakeStore, fakeStore} from './fake-store';
 
-// The agent as it acts in the thread: signed in as the member whose chat it is of.
+// The agent as it acts in the chat: signed in as the member whose chat it is.
 const signedIn = {agentId: 'agent-1', orgId: 'org-1', ownerUserId: 'user-1', providerId: 'proxy', name: 'Finance', orgSlug: 'acme', experiments: []};
 
 const callMcpTool = mock();
@@ -23,17 +23,16 @@ mock.module('../records/connectors', () => ({connectorFor: () => ({list: mock(),
 const EMAILS_READ = findCollection(findIntegration('google') ?? {collections: []}, 'emails')?.read ?? '';
 
 const now = new Date('2026-10-21T10:00:00Z');
-// A thread of the member's chat, which their message opened.
+// The member's chat, which their message set working.
 const thread: ThreadRow = {
-	id: 'thread-1',
+	id: 'chat-1',
 	orgId: 'org-1',
 	agentId: 'agent-1',
 	personaId: 'persona-1',
 	userId: 'user-1',
-	parentThreadId: 'chat-1',
 	subAgentOfId: null,
 	parentCallId: null,
-	title: 'Find the invoices',
+	title: null,
 	taskId: 'task-1',
 	harness: null,
 	harnessSession: null,
@@ -41,14 +40,14 @@ const thread: ThreadRow = {
 };
 
 function job(callId: string, attempts = 1): JobRow {
-	return {id: 'job-1', threadId: 'thread-1', kind: 'tool', status: 'running', entryId: 'entry-1', callId, runAt: now, claimedBy: 'w1', attempts};
+	return {id: 'job-1', threadId: 'chat-1', kind: 'tool', status: 'running', entryId: 'entry-1', callId, runAt: now, claimedBy: 'w1', attempts};
 }
 
 function entryWith(calls: Array<{id: string; name: string; arguments: string}>): EntryRow {
 	return {
 		id: 'entry-1',
 		seq: 2,
-		threadId: 'thread-1',
+		threadId: 'chat-1',
 		kind: 'assistant',
 		pending: false,
 		text: '',
@@ -81,7 +80,7 @@ beforeEach(() => {
 		write.mockResolvedValue(Ok(true));
 	}
 	store.getThreadAgent.mockResolvedValue(Ok(signedIn));
-	// The thread's task, under way (thread-task.ts).
+	// The chat's task, under way (thread-task.ts).
 	store.getAgentTask.mockResolvedValue(
 		Ok({
 			id: 'task-1',
@@ -104,21 +103,21 @@ beforeEach(() => {
 });
 
 describe('runToolJob', () => {
-	test('runs a gate tool through the MCP dispatch as the built-in agent, for the thread’s task', async () => {
+	test('runs a gate tool through the MCP dispatch as the built-in agent, for the chat’s task', async () => {
 		const {runToolJob} = await import('./tool-job');
 
 		const result = await runToolJob(store, job('c1'), 'w1', now);
 
 		expect(result.isOk()).toBe(true);
 		expect(callMcpTool).toHaveBeenCalledWith(signedIn, {code: 'return await pap.call("mail-1", "emails_list");', task: 'task-1'}, 'harness');
-		expect(completeToolJob).toHaveBeenCalledWith('job-1', 'w1', 'thread-1', {callId: 'c1', text: '{"records":[]}', isError: false});
+		expect(completeToolJob).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', {callId: 'c1', text: '{"records":[]}', isError: false});
 	});
 
-	test('a tool the thread hasn’t got is answered that there is no such tool', async () => {
+	test('a tool the chat hasn’t got is answered that there is no such tool', async () => {
 		const {runToolJob} = await import('./tool-job');
 		getEntry.mockResolvedValue(Ok(entryWith([{id: 'c1', name: 'fly', arguments: '{"to":"Lisbon"}'}])));
 		await runToolJob(store, job('c1'), 'w1', now);
-		expect(completeToolJob).toHaveBeenLastCalledWith('job-1', 'w1', 'thread-1', {callId: 'c1', text: 'There is no tool fly.', isError: true});
+		expect(completeToolJob).toHaveBeenLastCalledWith('job-1', 'w1', 'chat-1', {callId: 'c1', text: 'There is no tool fly.', isError: true});
 		expect(callMcpTool).not.toHaveBeenCalled();
 	});
 
@@ -128,7 +127,7 @@ describe('runToolJob', () => {
 
 		await runToolJob(store, job('c1'), 'w1', now);
 
-		expect(completeToolJob).toHaveBeenCalledWith('job-1', 'w1', 'thread-1', {callId: 'c1', text: 'This login may not run emails_list with this connection.', isError: true});
+		expect(completeToolJob).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', {callId: 'c1', text: 'This login may not run emails_list with this connection.', isError: true});
 	});
 
 	test('a sleep answers with the time, since its job was due when the sleep ended, or a message woke it', async () => {
@@ -138,7 +137,7 @@ describe('runToolJob', () => {
 		await runToolJob(store, job('c1'), 'w1', now);
 
 		expect(callMcpTool).not.toHaveBeenCalled();
-		expect(completeToolJob).toHaveBeenCalledWith('job-1', 'w1', 'thread-1', {callId: 'c1', text: 'Woken at 2026-10-21T10:00:00.000Z.', isError: false});
+		expect(completeToolJob).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', {callId: 'c1', text: 'Woken at 2026-10-21T10:00:00.000Z.', isError: false});
 	});
 
 	test('a script a worker was interrupted in is not run again, since it may have changed something: the model is told the outcome is unknown', async () => {
@@ -148,7 +147,7 @@ describe('runToolJob', () => {
 		await runToolJob(store, job('c1', 2), 'w1', now);
 
 		expect(callMcpTool).not.toHaveBeenCalled();
-		expect(completeToolJob).toHaveBeenCalledWith('job-1', 'w1', 'thread-1', {callId: 'c1', text: expect.stringContaining('outcome of this call is unknown'), isError: true});
+		expect(completeToolJob).toHaveBeenCalledWith('job-1', 'w1', 'chat-1', {callId: 'c1', text: expect.stringContaining('outcome of this call is unknown'), isError: true});
 	});
 
 	test('bad arguments, an unknown tool and a missing call are answered or failed, never thrown', async () => {
@@ -163,10 +162,10 @@ describe('runToolJob', () => {
 		);
 
 		await runToolJob(store, job('c1'), 'w1', now);
-		expect(completeToolJob).toHaveBeenLastCalledWith('job-1', 'w1', 'thread-1', {callId: 'c1', text: 'The arguments were not a JSON object.', isError: true});
+		expect(completeToolJob).toHaveBeenLastCalledWith('job-1', 'w1', 'chat-1', {callId: 'c1', text: 'The arguments were not a JSON object.', isError: true});
 
 		await runToolJob(store, job('c2'), 'w1', now);
-		expect(completeToolJob).toHaveBeenLastCalledWith('job-1', 'w1', 'thread-1', {callId: 'c2', text: 'There is no tool fly.', isError: true});
+		expect(completeToolJob).toHaveBeenLastCalledWith('job-1', 'w1', 'chat-1', {callId: 'c2', text: 'There is no tool fly.', isError: true});
 
 		await runToolJob(store, job('c9'), 'w1', now);
 		expect(failJob).toHaveBeenCalledWith('job-1', 'w1', 'No call c9 in entry entry-1', expect.any(Function));
@@ -177,13 +176,12 @@ describe('runToolJob', () => {
 	});
 });
 
-describe('a thread’s alert calls', () => {
+describe('a chat’s alert calls', () => {
 	const alert: AlertRow = {
 		id: 'alert-1',
 		orgId: 'org-1',
 		userId: 'user-1',
 		chatId: 'chat-1',
-		threadId: 'thread-1',
 		title: 'Call Dana',
 		brief: 'Remind them.',
 		at: new Date('2026-10-22T07:30:00Z'),
@@ -197,7 +195,7 @@ describe('a thread’s alert calls', () => {
 		createdAt: now,
 	};
 	const watchable = {id: 'conn-a', integrationId: 'google', account: 'a@example.com', shared: true, actions: [EMAILS_READ], tools: null, name: null};
-	const set = {jobId: 'job-1', workerId: 'w1', threadId: 'thread-1', callId: 'c1'};
+	const set = {jobId: 'job-1', workerId: 'w1', threadId: 'chat-1', callId: 'c1'};
 
 	// How the last set_alert call was answered, with the alert it set.
 	function answered(made: AlertRow): string {
@@ -217,7 +215,7 @@ describe('a thread’s alert calls', () => {
 		await runToolJob(store, job('c1'), 'w1', now);
 
 		expect(store.completeSetAlert).toHaveBeenCalledWith(set, {kind: 'time', title: 'Call Dana', brief: 'Remind them.', at: new Date('2026-10-22T07:30:00Z'), every: null}, expect.any(Function));
-		expect(answered(alert)).toBe('Set the alert alert-1: “Call Dana”, due 2026-10-22T07:30:00.000Z. It comes to this thread.');
+		expect(answered(alert)).toBe('Set the alert alert-1: “Call Dana”, due 2026-10-22T07:30:00.000Z. It comes back to this chat.');
 		expect(completeToolJob).not.toHaveBeenCalled();
 	});
 
@@ -233,7 +231,7 @@ describe('a thread’s alert calls', () => {
 
 		getEntry.mockResolvedValue(Ok(entryWith([{id: 'c1', name: 'set_alert', arguments: '{"title":"Bank","brief":"Tell me.","collection":"emails","connections":["conn-b"]}'}])));
 		await runToolJob(store, job('c1'), 'w1', now);
-		expect(completeToolJob).toHaveBeenLastCalledWith('job-1', 'w1', 'thread-1', {
+		expect(completeToolJob).toHaveBeenLastCalledWith('job-1', 'w1', 'chat-1', {
 			callId: 'c1',
 			text: 'You may not watch conn-b for emails. The connections you may watch for it: conn-a (Google (a@example.com)).',
 			isError: true,
@@ -241,7 +239,7 @@ describe('a thread’s alert calls', () => {
 
 		listAgentConnections.mockResolvedValue(Ok({agent: {id: 'agent-1', providerId: 'proxy', name: 'Finance'}, connections: []}));
 		await runToolJob(store, job('c1'), 'w1', now);
-		expect(completeToolJob).toHaveBeenLastCalledWith('job-1', 'w1', 'thread-1', {
+		expect(completeToolJob).toHaveBeenLastCalledWith('job-1', 'w1', 'chat-1', {
 			callId: 'c1',
 			text: 'No connection you may read has emails: the person has to connect one, or give you access to it.',
 			isError: true,
@@ -252,7 +250,7 @@ describe('a thread’s alert calls', () => {
 		const {runToolJob} = await import('./tool-job');
 		getEntry.mockResolvedValue(Ok(entryWith([{id: 'c1', name: 'set_alert', arguments: '{"title":"Bank","brief":"Tell me."}'}])));
 		await runToolJob(store, job('c1'), 'w1', now);
-		expect(completeToolJob).toHaveBeenLastCalledWith('job-1', 'w1', 'thread-1', {
+		expect(completeToolJob).toHaveBeenLastCalledWith('job-1', 'w1', 'chat-1', {
 			callId: 'c1',
 			text: 'Give at, for a message at that time, or collection, for a watch: one of the two.',
 			isError: true,
@@ -265,11 +263,11 @@ describe('a thread’s alert calls', () => {
 		getEntry.mockResolvedValue(Ok(entryWith([{id: 'c1', name: 'cancel_alert', arguments: '{"id":"alert-1"}'}])));
 		await runToolJob(store, job('c1'), 'w1', now);
 		expect(store.deleteAlert).toHaveBeenCalledWith('alert-1', {orgId: 'org-1', userId: 'user-1'});
-		expect(completeToolJob).toHaveBeenLastCalledWith('job-1', 'w1', 'thread-1', {callId: 'c1', text: 'Cancelled the alert alert-1.', isError: false});
+		expect(completeToolJob).toHaveBeenLastCalledWith('job-1', 'w1', 'chat-1', {callId: 'c1', text: 'Cancelled the alert alert-1.', isError: false});
 
 		store.deleteAlert.mockResolvedValue(Ok(false));
 		await runToolJob(store, job('c1'), 'w1', now);
-		expect(completeToolJob).toHaveBeenLastCalledWith('job-1', 'w1', 'thread-1', {
+		expect(completeToolJob).toHaveBeenLastCalledWith('job-1', 'w1', 'chat-1', {
 			callId: 'c1',
 			text: 'No alert alert-1.',
 			isError: true,

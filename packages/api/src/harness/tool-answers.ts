@@ -15,12 +15,12 @@ import {watchableConnections} from './watch-connections';
 /**
  * What a call the model made is answered with, by its tool: the part shared by the two ways a call
  * is run, as a job of the api's once the turn is written (tool-job.ts), and inline, mid-turn, by a
- * harness that runs its tools itself (tool-surface.ts). A thread's scripts make their calls
- * through the gate as its agent acting as the member, for the thread's task, logged like any
+ * harness that runs its tools itself (tool-surface.ts). A chat's scripts make their calls
+ * through the gate as its agent acting as the member, for the chat's task, logged like any
  * agent's call, the result cut to what the log keeps. Its alert calls: a cancel is done here, and
  * a set is checked, the alert it is to set given back rather than set, since setting it is a write
  * the two ways fence differently. And the words both ways answer
- * with: for arguments that aren't a JSON object, a tool the thread hasn't got, a sleep without a
+ * with: for arguments that aren't a JSON object, a tool the chat or the sub-agent hasn't got, a sleep without a
  * time, and a call a worker was interrupted in, whose outcome is unknown for a script and which
  * is simply not answered for anything else, in the words `@proxy/utils/harness` has for it.
  */
@@ -43,7 +43,7 @@ export function error(text: string): ToolAnswer {
 	return {text, isError: true};
 }
 
-/** What a call to a tool the thread's agent hasn't got is answered with. */
+/** What a call to a tool the agent hasn't got is answered with. */
 export function noSuchTool(name: string): ToolAnswer {
 	return error(`There is no tool ${name}.`);
 }
@@ -90,10 +90,10 @@ function alertToSet(store: ToolAnswerStore, thread: ThreadRow, spec: AlertSpec):
 
 /** How a set_alert call is answered, with the alert it set. */
 export function setText(alert: AlertRow): string {
-	return `Set the alert ${describeAlert(alert)}. It comes to this thread.`;
+	return `Set the alert ${describeAlert(alert)}. It comes back to this chat.`;
 }
 
-/** A thread's alert calls: a cancel answered, of any of the member's alerts, whichever of their threads it was set in; or the alert to set, in this one. */
+/** A chat's alert calls: a cancel answered, of any of the member's alerts, whichever of their chats it was set in; or the alert to set, in this one. */
 export function alertCall(store: ToolAnswerStore, thread: ThreadRow, call: ToolCall, args: Record<string, unknown>, now: Date): Promise<Result<AlertCallOutcome, ApiError>> {
 	return Do(async ($) => {
 		if (call.name === CANCEL_ALERT_TOOL) {

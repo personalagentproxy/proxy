@@ -15,9 +15,9 @@ import type {HarnessStore} from './store';
 
 /**
  * The Alerts page's routes, under the organization: the member's own alerts, those the agents they
- * talk with on the Chat page set in their chats' threads, each with the connections it watches,
- * and deleting one. Nothing here sets an alert: the agent does, asked to in its thread
- * (tool-job.ts).
+ * talk with on the Chat page set in their chats, each with the persona whose chat it comes to and
+ * the connections it watches, and deleting one. Nothing here sets an alert: the agent does, asked
+ * to in its chat (tool-job.ts).
  */
 
 /** What the Alerts page's routes need of the store. */
@@ -34,7 +34,6 @@ function toAlert(alert: MemberAlertRow, connections: Map<string, ConnectionRow>)
 		title: alert.title,
 		brief: alert.brief,
 		persona: {id: alert.persona.id, name: alert.persona.name, look: alert.persona.look, color: toAvatarColor(alert.persona.color)},
-		thread: alert.thread,
 		at: nextAt(alert)?.toISOString() ?? null,
 		every: alert.every === null ? null : everyText(alert.every, alert.timeZone ?? DEFAULT_TIME_ZONE),
 		collection: collectionName(alert.collectionId),
@@ -48,7 +47,7 @@ function toAlert(alert: MemberAlertRow, connections: Map<string, ConnectionRow>)
 	};
 }
 
-/** `GET /api/orgs/:org/alerts`: the viewer's alerts in the organization, newest first, each with the persona it was set with and the connections it watches. */
+/** `GET /api/orgs/:org/alerts`: the viewer's alerts in the organization, newest first, each with the persona whose chat it comes to and the connections it watches. */
 function handleListAlertsRoute(store: AlertsStore, request: AuthenticatedRequest): Promise<Result<z.infer<typeof alertListSchema>, ApiError>> {
 	return Do(async ($) => {
 		const viewer = $(await requireViewer(request));

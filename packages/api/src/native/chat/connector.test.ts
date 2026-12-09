@@ -3,18 +3,10 @@ import {Ok} from 'ts-results-es';
 
 import {findCollection, findIntegration, type Collection} from '@proxy/integrations';
 import type {MemberAlertRow} from '@proxy/db/alerts';
-import type {MemberThreadRow} from '@proxy/db/chat';
-import type {ChatThreadRow} from '@proxy/db/harness';
-
 mock.module('../../utils/env', () => ({env: {APP_URL: 'https://app.example.test'}}));
 
-const listMemberThreads = mock();
-const getThreadPlace = mock();
 const getOrgSlug = mock();
-mock.module('@proxy/db/chat', () => ({listMemberThreads, getThreadPlace, getOrgSlug}));
-
-const getMemberThread = mock();
-mock.module('@proxy/db/harness', () => ({getMemberThread}));
+mock.module('@proxy/db/chat', () => ({getOrgSlug}));
 
 const listMemberAlerts = mock();
 const deleteAlert = mock();
@@ -44,130 +36,21 @@ const connection = {
 	credentialRejectedAt: null,
 	credential: null,
 };
-const threads = {connection, collection: collection('threads')};
 const alerts = {connection, collection: collection('alerts')};
 const all = {search: null, page: null, filter: null, parent: null};
 
 const at = (minute: number) => new Date(Date.UTC(2026, 9, 21, 10, minute));
 
-// A thread as a list of the member's has it, something said in it a moment after it opened.
-function listed(over: Partial<MemberThreadRow> = {}): MemberThreadRow {
-	return {
-		id: 'thread-1',
-		personaId: 'persona-1',
-		personaName: 'Finance',
-		title: 'Pricing review with Dana',
-		createdAt: at(0),
-		last: {createdAt: at(2)},
-		...over,
-	};
-}
-
 beforeEach(() => {
 	mock.clearAllMocks();
-	listMemberThreads.mockResolvedValue(Ok({orgSlug: 'acme', threads: [listed()]}));
-	getThreadPlace.mockResolvedValue(Ok({orgSlug: 'acme', personaName: 'Finance'}));
 	getOrgSlug.mockResolvedValue(Ok('acme'));
 });
 
-describe('the Chat connection’s threads', () => {
-	test('are the member’s, whoever reads them through the connection, each with whom it is with, when something was last said in it and its page in Chat', async () => {
-		const {threadsConnector} = await import('./connector');
-
-		const page = (await threadsConnector.list(threads, all)).unwrap();
-
-		expect(listMemberThreads).toHaveBeenCalledWith('org-1', 'user-1', {search: null, skip: 0, take: 51});
-		expect(page).toEqual({
-			records: [
-				{
-					id: 'thread-1',
-					values: {
-						title: 'Pricing review with Dana',
-						agent: 'Finance',
-						lastMessageAt: at(2).toISOString(),
-						messages: '',
-					},
-					updatedAt: at(2).toISOString(),
-					url: 'https://app.example.test/acme/chat/persona-1/threads/thread-1',
-				},
-			],
-			nextPage: null,
-		});
-	});
-
-	test('date one nothing was said in by when it was opened, with no title', async () => {
-		const {threadsConnector} = await import('./connector');
-		listMemberThreads.mockResolvedValue(Ok({orgSlug: 'acme', threads: [listed({id: 'empty', title: null, last: null})]}));
-
-		const {records} = (await threadsConnector.list(threads, all)).unwrap();
-
-		expect(records[0]?.values).toMatchObject({title: '', lastMessageAt: at(0).toISOString()});
-	});
-
-	test('are searched, a page at a time', async () => {
-		const {threadsConnector} = await import('./connector');
-		listMemberThreads.mockResolvedValue(Ok({orgSlug: 'acme', threads: Array.from({length: 51}, (_, index) => listed({id: `thread-${index}`}))}));
-
-		const first = (await threadsConnector.list(threads, {...all, search: 'pricing'})).unwrap();
-
-		expect(listMemberThreads).toHaveBeenCalledWith('org-1', 'user-1', {search: 'pricing', skip: 0, take: 51});
-		expect(first.records).toHaveLength(50);
-		expect(first.nextPage).toBe('50');
-
-		listMemberThreads.mockResolvedValue(Ok({orgSlug: 'acme', threads: [listed()]}));
-		const second = (await threadsConnector.list(threads, {...all, page: '50'})).unwrap();
-		expect(listMemberThreads).toHaveBeenLastCalledWith('org-1', 'user-1', {search: null, skip: 50, take: 51});
-		expect(second.nextPage).toBeNull();
-
-		expect((await threadsConnector.list(threads, {...all, page: 'next'})).unwrapErr().kind).toBe('validation_error');
-		// An organization that is gone has none.
-		listMemberThreads.mockResolvedValue(Ok(null));
-		expect((await threadsConnector.list(threads, all)).unwrap()).toEqual({records: [], nextPage: null});
-	});
-
-	test('open with what was said in one, as the member sees it, and say where there is none such of theirs', async () => {
-		const {threadsConnector} = await import('./connector');
-		const entry = (id: string, seq: number, kind: 'person' | 'assistant', text: string) => ({id, seq, kind, text, pending: false, toolCalls: null, callId: null, isError: false, createdAt: at(seq)});
-		const thread: ChatThreadRow = {
-			id: 'thread-1',
-			orgId: 'org-1',
-			agentId: 'login-1',
-			personaId: 'persona-1',
-			userId: 'user-1',
-			parentThreadId: 'chat-1',
-			subAgentOfId: null,
-			parentCallId: null,
-			title: 'Pricing review with Dana',
-			taskId: 'task-1',
-			harness: null,
-			harnessSession: null,
-			createdAt: at(0),
-			state: {kind: 'stopped'},
-			alerts: 0,
-			entries: [entry('e1', 1, 'person', 'Move the pricing review'), entry('e2', 2, 'assistant', 'Which day suits Dana?')],
-			attachments: [],
-			subAgents: [],
-		};
-		getMemberThread.mockResolvedValue(Ok(thread));
-
-		const record = (await threadsConnector.get(threads, 'thread-1')).unwrap();
-
-		expect(getMemberThread).toHaveBeenCalledWith({orgId: 'org-1', userId: 'user-1'}, 'thread-1', ['send_to_person']);
-		expect(getThreadPlace).toHaveBeenCalledWith('org-1', 'persona-1');
-		expect(record).toEqual({
-			id: 'thread-1',
-			values: {
-				title: 'Pricing review with Dana',
-				agent: 'Finance',
-				lastMessageAt: at(2).toISOString(),
-				messages: 'Person: Move the pricing review\n\nAgent: Which day suits Dana?',
-			},
-			updatedAt: at(2).toISOString(),
-			url: 'https://app.example.test/acme/chat/persona-1/threads/thread-1',
-		});
-
-		getMemberThread.mockResolvedValue(Ok(null));
-		expect((await threadsConnector.get(threads, 'thread-9')).unwrapErr()).toMatchObject({kind: 'not_found', resource: 'record'});
+describe('the Chat connection', () => {
+	test('has the alerts alone, to read and cancel', () => {
+		const integration = findIntegration('chat');
+		expect(integration?.collections.map((one) => one.id)).toEqual(['alerts']);
+		expect(integration?.actions.map((action) => action.id)).toEqual(['readAlerts', 'cancelAlerts']);
 	});
 });
 
@@ -178,7 +61,6 @@ describe('the Chat connection’s alerts', () => {
 		orgId: 'org-1',
 		userId: 'user-1',
 		chatId: 'chat-1',
-		threadId: 'thread-2',
 		title: 'Morning check',
 		brief: 'See whether Dana moved the review.',
 		at: at(30),
@@ -191,20 +73,19 @@ describe('the Chat connection’s alerts', () => {
 		lastMatchedAt: null,
 		createdAt: at(0),
 		persona: {id: 'persona-1', name: 'Finance', look, color: 'teal', harness: 'proxy', chatModel: 'claude', ownerUserId: null, createdById: null, createdAt: at(0)},
-		thread: {id: 'thread-2', title: 'Check the review every morning'},
 	};
 	const record = {
 		id: 'alert-1',
-		values: {title: 'Morning check', comes: 'due 2026-10-21T10:30:00.000Z', note: 'See whether Dana moved the review.', thread: 'Check the review every morning', agent: 'Finance'},
+		values: {title: 'Morning check', comes: 'due 2026-10-21T10:30:00.000Z', note: 'See whether Dana moved the review.', agent: 'Finance'},
 		updatedAt: at(0).toISOString(),
-		url: 'https://app.example.test/acme/chat/persona-1/threads/thread-2',
+		url: 'https://app.example.test/acme/chat/persona-1',
 	};
 
 	beforeEach(() => {
 		listMemberAlerts.mockResolvedValue(Ok([alert]));
 	});
 
-	test('are every one the member has, each with when it comes, its note and the thread it comes to, by its page', async () => {
+	test('are every one the member has, each with when it comes, its note and the agent whose chat it comes back to, by that chat’s page', async () => {
 		const {alertsConnector} = await import('./connector');
 
 		expect((await alertsConnector.list(alerts, all)).unwrap()).toEqual({records: [record], nextPage: null});
@@ -217,7 +98,7 @@ describe('the Chat connection’s alerts', () => {
 		expect((await alertsConnector.list(alerts, all)).unwrap()).toEqual({records: [], nextPage: null});
 	});
 
-	test('are cancelled as the member’s, whichever thread one was set in', async () => {
+	test('are cancelled as the member’s, whichever chat one was set in', async () => {
 		const {alertsConnector} = await import('./connector');
 		deleteAlert.mockResolvedValue(Ok(true));
 

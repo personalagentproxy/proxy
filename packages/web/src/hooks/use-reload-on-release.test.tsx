@@ -61,7 +61,7 @@ function Box({label}: {label: string}) {
 	);
 }
 
-// A page of two parts that each say so, as a chat and the thread open beside it.
+// A page of two parts that each say so, as a page with two inputs.
 function TwoBoxPage() {
 	return (
 		<>

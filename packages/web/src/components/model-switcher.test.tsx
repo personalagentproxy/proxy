@@ -31,7 +31,7 @@ const harnesses: ChatHarness[] = [
 ];
 
 function open(chosen: {harness: string; chatModel: string}, onPick = mock()) {
-	render(<ModelSwitcher harnesses={harnesses} chosen={chosen} mayChange onPick={onPick} />);
+	render(<ModelSwitcher harnesses={harnesses} chosen={chosen} onPick={onPick} />);
 	fireEvent.click(screen.getByRole('button', {name: /^Model:/}));
 	return onPick;
 }
@@ -42,7 +42,6 @@ describe('ModelSwitcher', () => {
 			<ModelSwitcher
 				harnesses={harnesses}
 				chosen={{harness: 'claude-agent-sdk', chatModel: 'opus'}}
-				mayChange
 				onPick={() => {}}
 			/>,
 		);
@@ -123,27 +122,11 @@ describe('ModelSwitcher', () => {
 		expect(models.map((item) => item.textContent)).toEqual(['Claude Sonnet 5.5', 'GLM 5.3']);
 	});
 
-	test('only says what runs the agent to someone who may not change it', () => {
-		render(
-			<ModelSwitcher
-				harnesses={harnesses}
-				chosen={{harness: 'proxy', chatModel: 'claude'}}
-				mayChange={false}
-				onPick={() => {}}
-			/>,
-		);
-
-		expect(screen.queryByRole('button')).toBeNull();
-		expect(screen.getByText('Claude Sonnet 5.5')).toBeTruthy();
-		expect(screen.getByText('OpenRouter')).toBeTruthy();
-	});
-
 	test('shows what runs it here where the agent was set to a harness or a model the server hasn’t got, and nothing where the server has no harness', () => {
 		const {unmount} = render(
 			<ModelSwitcher
 				harnesses={harnesses.slice(0, 1)}
 				chosen={{harness: 'claude-agent-sdk', chatModel: 'opus'}}
-				mayChange
 				onPick={() => {}}
 			/>,
 		);
@@ -156,7 +139,6 @@ describe('ModelSwitcher', () => {
 			<ModelSwitcher
 				harnesses={[]}
 				chosen={{harness: 'proxy', chatModel: 'claude'}}
-				mayChange
 				onPick={() => {}}
 			/>,
 		);

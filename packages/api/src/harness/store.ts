@@ -12,7 +12,7 @@ import type {
 	AssistantTurn,
 	AttachmentRow,
 	CappedHarness,
-	ChatThreadRow,
+	ChatRow,
 	ClaimedJob,
 	ChatAnswerRow,
 	DraftAttachment,
@@ -25,11 +25,11 @@ import type {
 	Persona,
 	PersonaModel,
 	PersonaRow,
-	ThreadOpening,
 	SaidToParent,
 	SubAgentRow,
 	SubAgentStart,
 	NewEntry,
+	TaskWork,
 	ThreadRow,
 	ThreadSession,
 } from '@proxy/db/harness';
@@ -40,18 +40,18 @@ import type {SignedInAgent} from '@proxy/db/agent';
 import {getUserTimeZone} from '@proxy/db/user';
 
 /**
- * What the harness reads and writes: the job queue, each thread's log and its jobs, the Chat
- * page's personas, the member's chats and their threads, and the alerts set in the threads with
- * the polls their watches read, in the database (@proxy/db/harness, @proxy/db/alerts). Every
- * write is one transaction, fenced by the worker's lease where it is a job's, and takes what it
- * writes as the harness composed it: the rules of a thread are the harness's own
- * (thread-rules.ts). The agent is woken where
+ * What the harness reads and writes: the job queue, each chat's log and its jobs, and its
+ * sub-agents', the Chat page's personas and the member's chats with them, and the alerts set in
+ * the chats with the polls their watches read, in the database (@proxy/db/harness,
+ * @proxy/db/alerts). Every write is one transaction, fenced by the worker's lease where it is a
+ * job's, and takes what it writes as the harness composed it: the rules of a chat are the
+ * harness's own (thread-rules.ts). The agent is woken where
  * what lands leaves its log ready for it (@proxy/utils/harness readyForInference). Each part of
  * the harness takes the store, or the part of it it uses, so its tests give it a fake one. A turn
  * whose harness runs its tools itself writes its output as it goes (`appendTurnEntries`), does
  * what its calls do beside the log in transactions of their own, each fenced by the job (the
- * `Inline` methods), has the thread woken after a sleep it answered (`scheduleWake`), and leaves
- * its session on the thread as the job ends; the Claude Agent SDK's transcripts are kept through
+ * `Inline` methods), has the agent woken after a sleep it answered (`scheduleWake`), and leaves
+ * its session on the chat as the job ends; the Claude Agent SDK's transcripts are kept through
  * the transcript methods (session-store.ts), the model's memory beside the log.
  */
 export type HarnessStore = {
@@ -63,11 +63,11 @@ export type HarnessStore = {
 
 	getJobThread: (threadId: string) => Promise<Result<ThreadRow | null, ApiError>>;
 	getThreadAgent: (thread: ThreadRow) => Promise<Result<SignedInAgent | null, ApiError>>;
-	/** What runs the thread's turns: its own choice, or its persona's where it has none. */
+	/** What runs the turns of a chat, its persona's, or of a sub-agent, with the model it was started on. */
 	getThreadModel: (thread: ThreadRow) => Promise<Result<PersonaModel | null, ApiError>>;
 	getPersonaName: (thread: ThreadRow) => Promise<Result<string | null, ApiError>>;
 	listEntries: (threadId: string) => Promise<Result<EntryRow[], ApiError>>;
-	/** What came into the thread while its turn runs that the model can be given beside a call's answer: the person's messages and events without files, pending, in order. */
+	/** What came into the chat while its turn runs that the model can be given beside a call's answer: the person's messages and events without files, pending, in order. */
 	listPendingMessages: (threadId: string) => Promise<Result<EntryRow[], ApiError>>;
 	getEntry: (entryId: string) => Promise<Result<EntryRow, ApiError>>;
 	appendSummary: (jobId: string, workerId: string, threadId: string, summary: {text: string; inputTokens: number; outputTokens: number}, coversSeq: number) => Promise<Result<boolean, ApiError>>;
@@ -85,25 +85,18 @@ export type HarnessStore = {
 	getPersona: (orgId: string, userId: string, personaId: string) => Promise<Result<PersonaRow | null, ApiError>>;
 	createPersona: (orgId: string, userId: string, persona: Persona) => Promise<Result<PersonaRow, ApiError>>;
 	updatePersona: (orgId: string, personaId: string, persona: Persona) => Promise<Result<boolean, ApiError>>;
+	/** Switches what runs the persona in every chat with it, from its next turn on. */
+	setPersonaModel: (orgId: string, personaId: string, model: PersonaModel) => Promise<Result<boolean, ApiError>>;
 	deletePersona: (orgId: string, personaId: string) => Promise<Result<boolean, ApiError>>;
 	getMemberChat: (personaId: string, userId: string) => Promise<Result<ThreadRow | null, ApiError>>;
 	ensureMemberChat: (data: {orgId: string; agentId: string; personaId: string; userId: string}) => Promise<Result<ThreadRow, ApiError>>;
-	/** What the person attached in a thread, each with the entry it was said with. */
+	/** What the person attached in a chat, or a sub-agent, each with the entry it was said with. */
 	listAttachments: (threadId: string) => Promise<Result<AttachmentRow[], ApiError>>;
-	/** A thread opened in the member's chat with what they said, with the files they attached to it, as its first entry. */
-	openThread: (chatId: string, text: string, opening: ThreadOpening, attachments?: EntryAttachment[]) => Promise<Result<{thread: ThreadRow; entry: EntryRow} | null, ApiError>>;
-	/** What the member replies in one of their chat's threads, with the files they attached to it. */
-	replyInThread: (chatId: string, threadId: string, text: string, attachments?: EntryAttachment[]) => Promise<Result<EntryRow | null, ApiError>>;
-	listChatThreads: (chatId: string, calls: string[], now: Date) => Promise<Result<ChatThreadRow[], ApiError>>;
-	getChatThread: (chatId: string, threadId: string, calls: string[], now: Date) => Promise<Result<ChatThreadRow | null, ApiError>>;
-	hasChatThread: (chatId: string, threadId: string) => Promise<Result<boolean, ApiError>>;
-	/** The member switches what runs one of their chat's threads, leaving its persona as it is. */
-	setThreadModel: (chatId: string, threadId: string, model: PersonaModel) => Promise<Result<boolean, ApiError>>;
-	markThreadRead: (chatId: string, entryId: string) => Promise<Result<boolean, ApiError>>;
+	/** What the member says in their chat, with the files they attached to it; a task of the chat's that ended long before is made anew as `work`. Sent `fromInput`, from the chat's own input, what they typed there and its files go with it. */
+	postMessage: (chatId: string, text: string, work: TaskWork, attachments: EntryAttachment[], fromInput: boolean) => Promise<Result<EntryRow | null, ApiError>>;
+	getChat: (chatId: string, calls: string[], now: Date) => Promise<Result<ChatRow | null, ApiError>>;
+	markChatRead: (chatId: string, entryId: string) => Promise<Result<boolean, ApiError>>;
 	getChatDraft: (chatId: string) => Promise<Result<string | null, ApiError>>;
-	/** What the member typed in one of their chat's threads and hasn't sent, kept in place of what was; null forgets it. False for no such thread. */
-	getThreadDraft: (chatId: string, threadId: string) => Promise<Result<string | null, ApiError>>;
-	saveThreadDraft: (chatId: string, threadId: string, draft: string | null) => Promise<Result<boolean, ApiError>>;
 	saveChatDraft: (chatId: string, draft: string | null, order?: Array<Pick<DraftAttachment, 'connectionId' | 'fileId' | 'version'>>) => Promise<Result<boolean, ApiError>>;
 	/** The files in a chat's input, not sent yet; put there after those there, at most `max`, and taken out. False for no such chat. */
 	listDraftAttachments: (chatId: string) => Promise<Result<DraftAttachment[], ApiError>>;
@@ -112,13 +105,15 @@ export type HarnessStore = {
 
 	completeSetAlert: (job: {jobId: string; workerId: string; threadId: string; callId: string}, alert: NewAlert, answer: (alert: AlertRow) => string) => Promise<Result<boolean, ApiError>>;
 	setAlertInline: (job: InlineJob, alert: NewAlert) => Promise<Result<AlertRow | null, ApiError>>;
-	/** The sub-agents the thread's agent started, each with what it is up to. */
+	/** The alerts set in the chat, which come to it. */
+	listChatAlerts: (chatId: string) => Promise<Result<AlertRow[], ApiError>>;
+	/** The sub-agents the chat's agent started, each with what it is up to. */
 	listSubAgents: (threadId: string, now: Date) => Promise<Result<SubAgentRow[], ApiError>>;
 	/** A sub-agent started mid-turn, its id; null where the job is no longer the worker's. */
 	startSubAgentInline: (job: InlineJob, start: SubAgentStart) => Promise<Result<string | null, ApiError>>;
-	/** A message to one of the thread's sub-agents mid-turn, with the sub-agent as it was, null for no such sub-agent; null where the job is no longer the worker's. */
+	/** A message to one of the chat's sub-agents mid-turn, with the sub-agent as it was, null for no such sub-agent; null where the job is no longer the worker's. */
 	messageSubAgentInline: (job: InlineJob, subAgentId: string, entry: NewEntry) => Promise<Result<{subAgent: SubAgentRow | null} | null, ApiError>>;
-	/** What a sub-agent says mid-turn to the thread it works for; false where the job is no longer the worker's. */
+	/** What a sub-agent says mid-turn to the chat it works for; false where the job is no longer the worker's. */
 	tellParentInline: (job: InlineJob, said: SaidToParent) => Promise<Result<boolean, ApiError>>;
 	/** The member's time zone, an IANA name; null where they have none set. */
 	getUserTimeZone: (userId: string) => Promise<Result<string | null, ApiError>>;
@@ -126,7 +121,7 @@ export type HarnessStore = {
 	listMemberAlerts: (orgId: string, userId: string) => Promise<Result<MemberAlertRow[], ApiError>>;
 	listConnectionsByIds: (orgId: string, ids: string[]) => Promise<Result<ConnectionRow[], ApiError>>;
 	claimDueAlerts: (everyMs: number, limit: number) => Promise<Result<AlertRow[], ApiError>>;
-	fireAlert: (alert: AlertRow, text: string, next: Date | null) => Promise<Result<boolean, ApiError>>;
+	fireAlert: (alert: AlertRow, text: string, work: TaskWork, next: Date | null) => Promise<Result<boolean, ApiError>>;
 	claimDuePolls: (everyMs: number, limit: number) => Promise<Result<PollRow[], ApiError>>;
 	listWatches: (connectionId: string, collectionId: string) => Promise<Result<AlertRow[], ApiError>>;
 	recordLook: (poll: PollRow, cursor: string, matched: WatchMatch[], at: Date) => Promise<Result<boolean, ApiError>>;
@@ -171,20 +166,15 @@ export const harnessStore: HarnessStore = {
 	getPersona: harness.getPersona,
 	createPersona: harness.createPersona,
 	updatePersona: harness.updatePersona,
+	setPersonaModel: harness.setPersonaModel,
 	deletePersona: harness.deletePersona,
 	getMemberChat: harness.getMemberChat,
 	ensureMemberChat: harness.ensureMemberChat,
 	listAttachments: harness.listAttachments,
-	openThread: (chatId, text, opening, attachments) => harness.openThread(chatId, text, opening, readyForInference, attachments),
-	replyInThread: (chatId, threadId, text, attachments) => harness.replyInThread(chatId, threadId, text, readyForInference, attachments),
-	listChatThreads: harness.listChatThreads,
-	getChatThread: harness.getChatThread,
-	hasChatThread: harness.hasChatThread,
-	setThreadModel: harness.setThreadModel,
-	markThreadRead: harness.markThreadRead,
+	postMessage: (chatId, text, work, attachments, fromInput) => harness.postMessage(chatId, text, work, readyForInference, attachments, fromInput),
+	getChat: harness.getChat,
+	markChatRead: harness.markChatRead,
 	getChatDraft: harness.getChatDraft,
-	getThreadDraft: harness.getThreadDraft,
-	saveThreadDraft: harness.saveThreadDraft,
 	saveChatDraft: harness.saveChatDraft,
 	listDraftAttachments: harness.listDraftAttachments,
 	addDraftAttachment: harness.addDraftAttachment,
@@ -192,6 +182,7 @@ export const harnessStore: HarnessStore = {
 
 	completeSetAlert: (job, alert, answer) => alerts.completeSetAlert(job, alert, answer, readyForInference),
 	setAlertInline: alerts.setAlertInline,
+	listChatAlerts: alerts.listChatAlerts,
 	listSubAgents: harness.listSubAgents,
 	startSubAgentInline: (job, start) => harness.startSubAgentInline(job, start, readyForInference),
 	messageSubAgentInline: (job, subAgentId, entry) => harness.messageSubAgentInline(job, subAgentId, entry, readyForInference),
@@ -201,7 +192,7 @@ export const harnessStore: HarnessStore = {
 	listMemberAlerts: alerts.listMemberAlerts,
 	listConnectionsByIds,
 	claimDueAlerts: alerts.claimDueAlerts,
-	fireAlert: (alert, text, next) => alerts.fireAlert(alert, text, next, readyForInference),
+	fireAlert: (alert, text, work, next) => alerts.fireAlert(alert, text, work, next, readyForInference),
 	claimDuePolls: alerts.claimDuePolls,
 	listWatches: alerts.listWatches,
 	recordLook: (poll, cursor, matched, at) => alerts.recordLook(poll, cursor, matched, at, readyForInference),

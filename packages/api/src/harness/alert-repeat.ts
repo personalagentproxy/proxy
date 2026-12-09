@@ -4,7 +4,7 @@ import {Frequency, type Options, RRule} from 'rrule';
 /**
  * How a timed alert repeats: an RFC 5545 RRULE, such as `FREQ=WEEKLY;BYDAY=MO;BYHOUR=9;BYMINUTE=0`,
  * read on the wall clock of the member's time zone, so that "Mondays at 9" stays at 9 across a
- * change to or from summer time; each time it lands in the thread the alert was set in. The rule is
+ * change to or from summer time; each time it lands in the chat the alert was set in. The rule is
  * worked out in that zone's wall clock, written as if it were UTC (what the rrule package reads a
  * date as), and each time it gives is turned back into the moment it is in the zone. The first time
  * is the alert's `at`; each after it is the rule's next after the one that fired, or after now

@@ -9,9 +9,9 @@ import {
 	endJob,
 	type InlineJob,
 	lockChat,
-	lockThread,
 	type PersonaRow,
 	personaSelect,
+	type TaskWork,
 	type ThreadRow,
 	toPersona,
 	type Wakes,
@@ -27,21 +27,19 @@ import {
  * each moved on as it is taken, so one api instance takes each, and what each comes to is written
  * in one transaction: a timed alert lands as it is deleted, or moved on to its next time where it
  * repeats, and a poll's look lands what matched, for every watch on it, as it moves the cursor on
- * from where the look started. What lands goes into the thread the alert was set in, the one it
- * comes to, waking it. A turn that fails, is cut short, or was taken over by another instance
- * writes nothing, and comes again from where it was. An alert is deleted when it fires once and
- * for all, when the agent cancels it, when the person deletes it on the Alerts page, or with its
- * thread; a poll goes with its connection.
+ * from where the look started. What lands goes into the chat the alert was set in, the one it
+ * comes to, waking its agent. A turn that fails, is cut short, or was taken over by another
+ * instance writes nothing, and comes again from where it was. An alert is deleted when it fires
+ * once and for all, when the agent cancels it, when the person deletes it on the Alerts page, or
+ * with its chat; a poll goes with its connection.
  */
 
 export type AlertRow = {
 	id: string;
 	orgId: string;
 	userId: string;
-	// The member's chat it was set in a thread of.
+	// The member's chat it was set in, and comes to, where what it comes to lands.
 	chatId: string;
-	// The thread it was set in, and comes to, where what it comes to lands.
-	threadId: string;
 	title: string;
 	brief: string;
 	// A timed alert's time, the first where it repeats; null for a watch.
@@ -62,7 +60,7 @@ export type AlertRow = {
 };
 
 /**
- * An alert to set, which comes to the thread it is set in: at a time, repeating or not by an RRULE
+ * An alert to set, which comes to the chat it is set in: at a time, repeating or not by an RRULE
  * in a time zone, or a watch on a collection of some connections.
  */
 export type NewAlert = {title: string; brief: string} & (
@@ -73,15 +71,17 @@ export type NewAlert = {title: string; brief: string} & (
 /** Where a connection's collection was last looked at: `cursor` null before the first look. */
 export type PollRow = {connectionId: string; collectionId: string; cursor: string | null};
 
-/** What a look tells a watch that matched: the text that lands in its thread, as an event. */
-export type WatchMatch = {alert: AlertRow; text: string};
+/**
+ * What a look tells a watch that matched: the text that lands in its chat, as an event, and the
+ * piece of work it is, for a task of the chat's that ended long before to be made anew as.
+ */
+export type WatchMatch = {alert: AlertRow; text: string; work: TaskWork};
 
 const alertSelect = {
 	id: true,
 	orgId: true,
 	userId: true,
 	chatId: true,
-	threadId: true,
 	title: true,
 	brief: true,
 	at: true,
@@ -113,8 +113,10 @@ function whenData(alert: NewAlert): Partial<Prisma.AgentAlertUncheckedCreateInpu
 	};
 }
 
-// Sets the alert in the thread, coming to it: a timed one due at its time, or a watch with the
-// polls of its connections, made where there are none yet. With the thread locked.
+// Sets the alert in the chat, coming to it: a timed one due at its time, or a watch with the polls
+// of its connections, made where there are none yet: a sub-agent has none of its own, so one
+// set in it would be its chat's. Its `threadId`, which nothing reads, is the chat too. With the
+// chat locked.
 async function createAlert(
 	tx: Prisma.TransactionClient,
 	thread: ThreadRow,
@@ -124,8 +126,8 @@ async function createAlert(
 		data: {
 			orgId: thread.orgId,
 			userId: thread.userId,
-			chatId: thread.parentThreadId ?? thread.id,
-			threadId: thread.id,
+			chatId: thread.subAgentOfId ?? thread.id,
+			threadId: thread.subAgentOfId ?? thread.id,
 			title: alert.title,
 			brief: alert.brief,
 			...whenData(alert),
@@ -145,7 +147,7 @@ async function createAlert(
 }
 
 /**
- * Finishes the tool job of a set_alert call: sets the alert in the thread, a timed one due
+ * Finishes the tool job of a set_alert call: sets the alert in the chat, a timed one due
  * at its time and a watch with the polls of its connections, and answers the call as `answer`
  * says of it, in one transaction. Wakes the agent where the log then `wakes` it. `Ok(false)` when
  * the job was no longer the worker's, and nothing is set.
@@ -181,7 +183,7 @@ export async function completeSetAlert(
  * Sets the alert of a set_alert call from the inference job that runs the turn, where the harness
  * runs the call itself: the alert alone, in its own transaction; the call's answer is the turn's
  * to write (appendTurnEntries), and the job goes on. The alert set: `Ok(null)` when the job was no
- * longer the worker's, or its thread is gone, and nothing is set.
+ * longer the worker's, or its chat is gone, and nothing is set.
  */
 export async function setAlertInline(
 	job: InlineJob,
@@ -204,13 +206,21 @@ export async function listWatches(
 	);
 }
 
-/** The thread an alert comes to, the one it was set in, by its id and title. */
-export type ThreadRef = {id: string; title: string};
+/** The alerts set in the chat, which come to it, oldest first: what its agent is told of. */
+export async function listChatAlerts(chatId: string): Promise<Result<AlertRow[], ApiError>> {
+	return wrapDb(() =>
+		db.agentAlert.findMany({
+			where: {chatId},
+			select: alertSelect,
+			orderBy: {createdAt: 'asc'},
+		}),
+	);
+}
 
-/** One of a member's alerts, with the persona it was set with and the thread it comes to. */
-export type MemberAlertRow = AlertRow & {persona: PersonaRow; thread: ThreadRef};
+/** One of a member's alerts, with the persona whose chat it comes to. */
+export type MemberAlertRow = AlertRow & {persona: PersonaRow};
 
-/** The member's alerts in the organization, newest first, each with the persona it was set with and its thread. */
+/** The member's alerts in the organization, newest first, each with the persona whose chat it comes to. */
 export async function listMemberAlerts(
 	orgId: string,
 	userId: string,
@@ -222,23 +232,18 @@ export async function listMemberAlerts(
 				select: {
 					...alertSelect,
 					chat: {select: {persona: {select: personaSelect}}},
-					thread: {select: {id: true, title: true}},
 				},
 				orderBy: {createdAt: 'desc'},
 			}),
 		)
 	).map((alerts) =>
-		alerts.map(({chat, thread, ...alert}) => ({
-			...alert,
-			persona: toPersona(chat.persona),
-			thread: {id: thread.id, title: thread.title ?? ''},
-		})),
+		alerts.map(({chat, ...alert}) => ({...alert, persona: toPersona(chat.persona)})),
 	);
 }
 
 /**
- * Deletes one of the member's alerts, whichever of their threads it was set in: as a thread's
- * agent cancels one, as the Alerts page deletes one, and as their Chat connection does.
+ * Deletes one of the member's alerts, whichever of their chats it was set in: as a chat's agent
+ * cancels one, as the Alerts page deletes one, and as their Chat connection does.
  * `Ok(false)` when there is none such.
  */
 export async function deleteAlert(
@@ -282,31 +287,35 @@ export async function claimDueAlerts(
 	);
 }
 
-// Lands what an alert comes to, with its chat locked: into its thread, as an event that wakes it
-// (wakeWith). False where the thread is gone.
+// Lands what an alert comes to, with its chat locked: into the chat, as an event that wakes its
+// agent (wakeWith), a task of its that ended long before made anew as `work`. False where the chat
+// is gone.
 async function land(
 	tx: Prisma.TransactionClient,
 	alert: AlertRow,
 	text: string,
+	work: TaskWork,
 	wakes: Wakes,
 ): Promise<boolean> {
-	const thread = await lockThread(tx, alert.threadId);
-	if (!thread) {
+	const chat = await lockChat(tx, alert.chatId);
+	if (!chat) {
 		return false;
 	}
-	await wakeWith(tx, thread, {kind: 'event', text}, wakes);
+	await wakeWith(tx, chat, {kind: 'event', text}, wakes, {work});
 	return true;
 }
 
 /**
- * Fires a timed alert: what it comes to, `text`, lands in its thread, and the alert is deleted,
+ * Fires a timed alert: what it comes to, `text`, lands in its chat, and the alert is deleted,
  * or, one that repeats, due again at `next`, in one transaction; deleted where it comes no more,
- * `next` null. Wakes the agent as a reply would: a thread asleep is woken now, and its task taken
- * up again. `Ok(false)` when the alert or its thread is gone, and nothing is written.
+ * `next` null. Wakes the agent as a message would: one asleep is woken now, and its task taken
+ * up again, or made anew as `work`. `Ok(false)` when the alert or its chat is gone, and nothing is
+ * written.
  */
 export async function fireAlert(
 	alert: AlertRow,
 	text: string,
+	work: TaskWork,
 	next: Date | null,
 	wakes: Wakes,
 ): Promise<Result<boolean, ApiError>> {
@@ -323,7 +332,7 @@ export async function fireAlert(
 			if (count === 0) {
 				return false;
 			}
-			return land(tx, alert, text, wakes);
+			return land(tx, alert, text, work, wakes);
 		}),
 	);
 }
@@ -365,7 +374,7 @@ export async function claimDuePolls(
 
 /**
  * Notes a look at a poll: where it left off, `cursor`, and what it matched, which lands for each
- * matching watch, in its thread, in one transaction, only from where the look started, the cursor
+ * matching watch, in its chat, in one transaction, only from where the look started, the cursor
  * the poll was taken with. A watch deleted since is told nothing. The chats are locked in the
  * order of their ids, so two looks never wait on each other in a circle.
  * Wakes each agent where its log then `wakes` it. `Ok(false)` when the poll was looked at from
@@ -380,7 +389,7 @@ export async function recordLook(
 ): Promise<Result<boolean, ApiError>> {
 	return wrapDb(() =>
 		db.$transaction(async (tx) => {
-			// The chats first, then the poll, as a watch set takes its thread's chat, then its polls.
+			// The chats first, then the poll, as a watch set takes its chat, then its polls.
 			const chats = [...new Set(matched.map(({alert}) => alert.chatId))].toSorted();
 			const present = new Set<string>();
 			for (const chatId of chats) {
@@ -399,7 +408,7 @@ export async function recordLook(
 			if (count === 0) {
 				return false;
 			}
-			for (const {alert, text} of matched) {
+			for (const {alert, text, work} of matched) {
 				if (!present.has(alert.chatId)) {
 					continue;
 				}
@@ -410,7 +419,7 @@ export async function recordLook(
 				if (marked.count === 0) {
 					continue;
 				}
-				await land(tx, alert, text, wakes);
+				await land(tx, alert, text, work, wakes);
 			}
 			return true;
 		}),

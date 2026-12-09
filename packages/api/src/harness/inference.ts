@@ -18,10 +18,10 @@ import type {HarnessStore} from './store';
 import {type Delivered, type ToolSurfaceStore, toolSurfaceFor} from './tool-surface';
 
 /**
- * An inference job: the model, run once on a thread's log, which is ready for it, every call
- * answered, and changes under it only by what the job itself writes (db/harness). The model's
- * turn is the harness's (@proxy/backends/harness), chosen for the thread among those the server
- * has (backends/harness.ts): this builds the system prompt and the tools, gives the harness the
+ * An inference job: the model, run once on a chat's log, or a sub-agent's, which is ready for it,
+ * every call answered, and changes under it only by what the job itself writes (db/harness). The
+ * model's turn is the harness's (@proxy/backends/harness), chosen for the chat among those the
+ * server has (backends/harness.ts): this builds the system prompt and the tools, gives the harness the
  * log, and takes back what the model did as events, writing the log as they come. A summary is
  * written as the harness compacts the log. A harness that runs its tools itself answers each call
  * with a `tool_result`: what the model said at the step, with its calls, goes in the log as an
@@ -30,11 +30,11 @@ import {type Delivered, type ToolSurfaceStore, toolSurfaceFor} from './tool-surf
  * the turn is done, the model's last words and the calls it left open, goes in with the job's
  * end, each open call planned (thread-rules.ts planCall): a tool job, due now or, for a sleep,
  * when the sleep ends; or an answer at once, which is what a message to the person gets, and a
- * call with arguments that are no good. An answer with no calls ends the thread's turn, its task
- * finished, and tells nobody else: the member reads it in the thread. A harness that keeps a
- * session between turns leaves it on the thread then, with its id, and is given it back only while
- * the thread's turns are its: a thread that moved to another harness, switched to it in the thread,
- * starts there without one, on the log. A turn that failed and is worth trying again, the model
+ * call with arguments that are no good. An answer with no calls ends the chat's turn, its task
+ * finished, and tells nobody else: the member reads it in the chat. A harness that keeps a
+ * session between turns leaves it on the chat then, with its id, and is given it back only while
+ * the chat's turns are its: a chat whose persona moved to another harness starts there without
+ * one, on the log. A turn that failed and is worth trying again, the model
  * out of reach, is tried again a few times, then the person is told; a credential the model turned
  * down is noted on the member's account, for the Account page to say so, and the person is told to
  * connect again; a member's account at its plan's limit is told them, with when it resets, and
@@ -45,28 +45,29 @@ import {type Delivered, type ToolSurfaceStore, toolSurfaceFor} from './tool-surf
  * kept on their account too, for the card, as best it can be: a failure to keep it is logged, and
  * the turn goes on. An answer of nothing, no words and no calls, is written as that said: the
  * person would otherwise see nothing, and the model refuses a log with an empty turn in it; but
- * one to an alert that came, rather than to the person, may pass in silence. The
- * harness and the model are the thread's own, picked in it or its persona's as it was opened, read at each turn, and each answer is written
+ * one to an alert that came, rather than to the person, may pass in silence. The harness and the
+ * model are the persona's, as they are at each turn, a sub-agent's model the one it was started on
+ * where it was given one, and each answer is written
  * with the two it ran on, and with the files it shows the person, pictures among its words that
  * link to files the agent may read, each at the version it holds then (native/files/chat.ts), as
  * best they can be read: one that can't is left a link, and the answer is written all the same.
  * The answer is written with the system prompt the model was sent, which is built from the login's
- * grants as they are then and the alerts set in the thread, by id, so it can cancel one, so that
+ * grants as they are then and the alerts set in the chat, by id, so it can cancel one, so that
  * what the model read can be told later; the rest of the request is rebuilt from the log. A wake
  * job, the wake-up after a sleep the harness answered itself, is run the same way, the harness
- * told it was woken. Without a harness for the thread, as a server without an OpenRouter key has
+ * told it was woken. Without a harness for the chat, as a server without an OpenRouter key has
  * none, the person is told so.
  *
  * A turn tried again, the worker that ran it before having died, may find the log's last answer
  * with calls still open: a harness that runs its tools itself wrote the step and died before the
  * result. Each is closed first, with a result saying so, a script's that its outcome is unknown,
- * and the harness runs on the log so closed. A thread on a harness that leaves its calls open
+ * and the harness runs on the log so closed. A chat on a harness that leaves its calls open
  * never has any here: its inference job is queued only once every call is answered, and it
  * writes its answer only as the job ends, so a job of its that is tried again finds the log as
  * the first attempt did.
  */
 
-/** What an inference job needs of the store: the thread and its log, the writes of a turn, and what running a call inline needs. */
+/** What an inference job needs of the store: the chat and its log, the writes of a turn, and what running a call inline needs. */
 export type InferenceStore = Pick<
 	HarnessStore,
 	| 'getJobThread'
@@ -75,7 +76,7 @@ export type InferenceStore = Pick<
 	| 'getPersonaName'
 	| 'listEntries'
 	| 'listAttachments'
-	| 'listMemberAlerts'
+	| 'listChatAlerts'
 	| 'listSubAgents'
 	| 'finishJob'
 	| 'requeueJob'
@@ -85,19 +86,19 @@ export type InferenceStore = Pick<
 > &
 	ToolSurfaceStore;
 
-// How a thread's agent is to go about it: the member's message opened the thread and their replies
-// come into it, and it works on that piece of work itself, answering them there.
-const THREAD_FLOW =
-	'You are talking with the person in a thread on Personal Agent Proxy’s Chat page. Their message opened this thread, and their replies come into it. Each new request of theirs gets a thread of its own, so this one is about one piece of work. Answer in short Markdown: sentences, a list or table where clearer, no headings. To show the person a picture, such as a chart or a screenshot, have it put in a drive and write it as a Markdown image of its Link: ![what it shows](Link); a picture anywhere else is shown as a link only. Work in scripts; check pap.tools before using a tool you haven’t used. Your task is kept for you. For something at a time, or something new in their accounts, set an alert. To ask something you can’t go on without, answer with the question and no tool call. An answer without a tool call ends your turn: say what you did and found, with the names, ids, dates and numbers that matter, and what you couldn’t do. Don’t mention summaries of the conversation.';
+// How a chat's agent is to go about it: one ongoing conversation with the person, whose messages
+// come into it, each request worked on and answered there.
+const CHAT_FLOW =
+	'You are talking with the person in their chat with you on Personal Agent Proxy’s Chat page: one ongoing conversation, where their messages, and the alerts you set, come in. Work on each request as it comes, with what was said before in mind. Answer in short Markdown: sentences, a list or table where clearer, no headings. To show the person a picture, such as a chart or a screenshot, have it put in a drive and write it as a Markdown image of its Link: ![what it shows](Link); a picture anywhere else is shown as a link only. Work in scripts; check pap.tools before using a tool you haven’t used. Your task is kept for you. For something at a time, or something new in their accounts, set an alert: it comes back to this chat. To ask something you can’t go on without, answer with the question and no tool call. An answer without a tool call ends your turn: say what you did and found, with the names, ids, dates and numbers that matter, and what you couldn’t do. When an alert comes and there is nothing worth telling the person, you may answer with nothing. Don’t mention summaries of the conversation.';
 
-// What a thread's agent is told of sub-agents: what they are for, and how to wait for them.
+// What a chat's agent is told of sub-agents: what they are for, and how to wait for them.
 const SUB_AGENTS =
 	'For sizeable parts of this work that can run side by side, start sub-agents rather than doing each in turn: each works on its brief with your access and answers you with a message, which wakes you. While they work, tell the person in a few words what you are looking into and end your turn, or sleep; never have one ask the person anything. Message a sub-agent only about its own work, and start a new one for anything else. Where create_subagent offers a model, give each the weakest that does its part well. Its messages show to the person as quiet lines: pass on what matters in your own answer.';
 
-// How a sub-agent is to go about it: a brief, its tools, and messages to and from the thread's agent
+// How a sub-agent is to go about it: a brief, its tools, and messages to and from the chat's agent
 // it works for, which alone reads what it says.
 const SUB_AGENT_FLOW =
-	'You are a sub-agent of the agent of a thread on Personal Agent Proxy’s Chat page, working on one part of its work. Your brief and later messages come from that agent; the person doesn’t see what you say. Work in scripts; check pap.tools before using a tool you haven’t used. Your task is kept for you. To ask something you can’t go on without, answer with the question and no tool call. An answer without a tool call goes to the agent and stops you: say what you did and found, with the names, ids, dates and numbers that matter, and what you couldn’t do. A later message takes you up again with this log.';
+	'You are a sub-agent of the agent of a chat on Personal Agent Proxy’s Chat page, working on one part of its work. Your brief and later messages come from that agent; the person doesn’t see what you say. Work in scripts; check pap.tools before using a tool you haven’t used. Your task is kept for you. To ask something you can’t go on without, answer with the question and no tool call. An answer without a tool call goes to the agent and stops you: say what you did and found, with the names, ids, dates and numbers that matter, and what you couldn’t do. A later message takes you up again with this log.';
 
 // A sub-agent as the roster has it: its id, its title, and what it is up to.
 function rosterLine(subAgent: SubAgentRow): string {
@@ -105,11 +106,11 @@ function rosterLine(subAgent: SubAgentRow): string {
 	return `- ${subAgent.id}: “${subAgent.title ?? ''}”, ${doing}`;
 }
 
-// How many of the sub-agents that have stopped the roster lists, the latest: a long thread starts
+// How many of the sub-agents that have stopped the roster lists, the latest: a long chat starts
 // more than its prompt should carry, and those at work or asleep are listed whatever their number.
 const MAX_STOPPED_LISTED = 10;
 
-// The thread's sub-agents, for its system prompt: what it has started, by id, and what each is
+// The chat's sub-agents, for its system prompt: what it has started, by id, and what each is
 // doing now, which a summary of the log might have lost; of those that have stopped, the latest,
 // with how many older ones there are. Nothing where it has started none.
 function roster(subAgents: SubAgentRow[]): string[] {
@@ -178,7 +179,7 @@ function said(entries: EntryRow[], turn: {text: string; toolCalls: ToolCall[]}):
 }
 
 // Answers the person with `text` alone, as the model would, when the model can't be run: no
-// prompt was built, and the thread's turn ends with it. A job no longer the worker's is a
+// prompt was built, and the chat's turn ends with it. A job no longer the worker's is a
 // conflict.
 function answerWith(store: InferenceStore, job: JobRow, workerId: string, text: string): Promise<Result<void, ApiError>> {
 	return Do(async ($) => {
@@ -196,9 +197,9 @@ function unreachable(failure: ApiError): string {
 }
 
 // The system prompt: the instructions any agent with the login gets, for the agent as it acts in
-// the thread, as the member whose chat it is of, how to go about it on a thread, and the member's
-// alerts, whichever of their threads each was set in. What the agent makes goes beside what the person attached, in the persona's
-// folder.
+// the chat, as the member whose chat it is, how to go about it there, its sub-agents, and the
+// alerts set in the chat. What the agent makes goes beside what the person attached, in the
+// persona's folder.
 function systemPrompt(store: InferenceStore, thread: ThreadRow, signedIn: SignedInAgent, now: Date): Promise<Result<string, ApiError>> {
 	return Do(async ($) => {
 		const persona = $(await store.getPersonaName(thread));
@@ -207,9 +208,9 @@ function systemPrompt(store: InferenceStore, thread: ThreadRow, signedIn: Signed
 			const instructions = $(await agentInstructions(signedIn, SUB_AGENT_FLOW, folder));
 			return [instructions, `The time now is ${now.toISOString()}.`].join('\n\n');
 		}
-		const instructions = $(await agentInstructions(signedIn, `${THREAD_FLOW} ${SUB_AGENTS}`, folder));
+		const instructions = $(await agentInstructions(signedIn, `${CHAT_FLOW} ${SUB_AGENTS}`, folder));
 		const subAgents = roster($(await store.listSubAgents(thread.id, now)));
-		const alerts = alertsParagraph($(await store.listMemberAlerts(thread.orgId, thread.userId)), thread.id);
+		const alerts = alertsParagraph($(await store.listChatAlerts(thread.id)));
 		const timeZone = $(await store.getUserTimeZone(thread.userId));
 		return [instructions, ...subAgents, alerts, `The time now is ${now.toISOString()}. ${timeZoneLine(timeZone)}`].join('\n\n');
 	});
@@ -223,7 +224,7 @@ type Pin = (text: string) => Promise<EntryAttachment[]>;
 
 const PINS_NOTHING: Pin = async () => [];
 
-// The files the thread's answers show the person, read as the agent acts for them. What can't be
+// The files the chat's answers show the person, read as the agent acts for them. What can't be
 // read is logged, and the answer goes without them: the model has answered, and a turn run again
 // for a picture would answer anew.
 function pinFor(harnesses: Harnesses, thread: ThreadRow, signedIn: SignedInAgent): Pin {
@@ -247,7 +248,7 @@ function pinFor(harnesses: Harnesses, thread: ThreadRow, signedIn: SignedInAgent
 // assistant entry, with the harness and the model it ran on and the files its words show (`pin`),
 // and the result after it, the first step with the system prompt; what is left when `done` comes
 // is the turn's last step, given back with what the turn cost, the session kept and the calls
-// still open. What the provider said of the plan goes to `onUsage`. What came into the thread that
+// still open. What the provider said of the plan goes to `onUsage`. What came into the chat that
 // the model was given beside a call's answer, by id in `delivered`, goes in the log after that
 // result. A result for a call the turn didn't make, or
 // answered already, and a turn that ends without `done` or `failed`, are failures of the harness.
@@ -363,7 +364,7 @@ function usageSink(credentials: ClaudeCredentials, choice: HarnessChoice, thread
 
 // The harness's turn on the log, with the system prompt built for it as the turn starts, within
 // the harness's cap, and the credential the harness was chosen with, if any. The session is the
-// thread's where the harness is the one that kept it, and none where the thread's last turn was
+// chat's where the harness is the one that kept it, and none where the chat's last turn was
 // another's. The signal is never aborted: stopping the worker lets the turns under way finish, as
 // it always has.
 function askOnLog(
@@ -388,7 +389,7 @@ function askOnLog(
 			// A model that sees pictures is given those of the person's last turns beside their words.
 			const sees = choice.harness.models.some((model) => model.id === choice.model && model.images === true);
 			const pictures = picture !== undefined && sees && attached.length > 0 ? $(await picturesOf(entries, attached, picture)) : [];
-			// What came into the thread that a call's answer carried, for its result to place in the log.
+			// What came into the chat that a call's answer carried, for its result to place in the log.
 			const delivered: Delivered = new Map();
 			return $(
 				await consume(
@@ -418,11 +419,11 @@ function askOnLog(
 }
 
 // Writes what the turn ended with: its last step, said, and what follows it, each open call as
-// planned; a last step without calls ends the thread's turn. A turn that wrote to the log as it
+// planned; a last step without calls ends the chat's turn. A turn that wrote to the log as it
 // went and has nothing left, as one ends that answered a sleep, writes no entry more. The session
-// goes on the thread where the harness kept one, or the thread records a harness already, whose
-// session is then no longer the thread's, so a harness that keeps nothing writes nothing on a
-// thread that has nothing there.
+// goes on the chat where the harness kept one, or the chat records a harness already, whose
+// session is then no longer the chat's, so a harness that keeps nothing writes nothing on a chat
+// that has nothing there.
 function writeBack(
 	store: InferenceStore,
 	job: JobRow,
@@ -482,12 +483,12 @@ function readyLog(store: InferenceStore, job: JobRow, workerId: string, thread: 
 	});
 }
 
-// What a thread runs on where it or its persona is gone, the thread about to go with it: the
+// What a chat runs on where it or its persona is gone, the chat about to go with it: the
 // database's defaults for a persona.
 const NO_PERSONA = {harness: 'claude-agent-sdk', chatModel: 'sonnet'};
 
-// The harness for a turn on the thread, and the model: the thread's choice as the server offers
-// the thread's organization, as its login says what that has on, with the member's credential
+// The harness for a turn on the chat, and the model: its persona's as the server offers the
+// organization, as its login says what that has on, with the member's credential
 // where the harness runs on it (backends/harness.ts). A credential that ran out or was refused is
 // what the person is told, with where to connect it again; one that couldn't be read for another
 // reason fails the turn with it.
@@ -513,7 +514,7 @@ function credentialRefused(outcome: TurnOutcome, choice: HarnessChoice): boolean
 	return outcome.kind === 'failed' && outcome.error.kind === 'credentials_rejected' && choice.auth !== null;
 }
 
-/** Runs the job: one turn of the harness chosen for its thread on the thread's log, written as it goes, the harness told where the job is a wake-up after a sleep (`woken`); nothing when the thread is gone. `clock` tells the time as the turn goes. */
+/** Runs the job: one turn of the harness chosen for its chat, or sub-agent, on its log, written as it goes, the harness told where the job is a wake-up after a sleep (`woken`); nothing when the chat is gone. `clock` tells the time as the turn goes. */
 export function runInference(store: InferenceStore, harnesses: Harnesses, job: JobRow, workerId: string, woken = false, clock: () => Date = () => new Date()): Promise<Result<void, ApiError>> {
 	return Do(async ($) => {
 		const thread = $(await store.getJobThread(job.threadId));

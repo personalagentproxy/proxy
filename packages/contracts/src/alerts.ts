@@ -3,10 +3,10 @@ import {z} from 'zod';
 
 /**
  * The Alerts page (`/api/orgs/:org/alerts`): the person's alerts, those the agents they talk with
- * on the Chat page set in their chats' threads, to be woken outside them: at a time, again and
- * again where it repeats, or a watch on a collection of some connections, which fires for each new
- * record there that carries any of its words. Each comes to the thread it was set in. An alert is
- * gone once it fires, unless it repeats or is a watch, or when the agent or the person cancels it.
+ * on the Chat page set in their chats, to be woken outside them: at a time, again and again where
+ * it repeats, or a watch on a collection of some connections, which fires for each new record
+ * there that carries any of its words. Each comes to the chat it was set in. An alert is gone once
+ * it fires, unless it repeats or is a watch, or when the agent or the person cancels it.
  */
 
 export const alertSchema = z.object({
@@ -14,15 +14,13 @@ export const alertSchema = z.object({
 	title: z.string(),
 	/** What the agent noted for it: what to tell the person at the time, or what the watch is for. */
 	brief: z.string(),
-	/** The agent it was set with, in whose chat it is told. */
+	/** The agent it was set with, whose chat with the person it comes to. */
 	persona: z.object({
 		id: z.string(),
 		name: z.string(),
 		look: lookSchema,
 		color: z.enum(AVATAR_COLORS),
 	}),
-	/** The thread it comes to, the one it was set in. */
-	thread: z.object({id: z.string(), title: z.string()}),
 	/** A timed alert's time, its next where it repeats; null for a watch. */
 	at: z.string().nullable(),
 	/** How a timed alert repeats, in words ("every week on Monday at 9:00 (Europe/Berlin)"); null for one that comes once, and for a watch. */

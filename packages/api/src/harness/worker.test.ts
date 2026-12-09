@@ -113,7 +113,7 @@ describe('the worker', () => {
 		await settle();
 		await worker.stop();
 
-		// With what the failure leaves in the thread (thread-rules.test.ts).
+		// With what the failure leaves in the chat (thread-rules.test.ts).
 		expect(store.failJob).toHaveBeenCalledWith('j1', expect.any(String), 'no longer mine', expect.any(Function));
 		expect(store.failJob).toHaveBeenCalledWith('j2', expect.any(String), 'boom', expect.any(Function));
 		expect(store.failJob).toHaveBeenCalledWith('j3', expect.any(String), 'Given up after 4 attempts', expect.any(Function));

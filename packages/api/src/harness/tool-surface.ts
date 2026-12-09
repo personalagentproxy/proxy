@@ -41,10 +41,10 @@ import type {HarnessStore} from './store';
 import {alertCall, BAD_SLEEP_ARGS, error, NOT_JSON, noSuchTool, runGateTool, setText, type ToolAnswerStore} from './tool-answers';
 
 /**
- * The tools a thread's agent has: the MCP server's script, as any agent gets it, less starting and
- * finishing tasks, since every call it makes is for the thread's own task and the loop fills it in
+ * The tools a chat's agent has: the MCP server's script, as any agent gets it, less starting and
+ * finishing tasks, since every call it makes is for the chat's own task and the loop fills it in
  * (tool-answers.ts); a message to the person while it goes on, which is answered at once, the call
- * being what the person reads; a sleep; and an alert, a wake-up of the thread at a time or when
+ * being what the person reads; a sleep; and an alert, a wake-up of the chat at a time or when
  * something new in the person's accounts carries certain words, set or cancelled. Nothing else:
  * everything done to the person's accounts goes through the same gate as Claude's calls.
  *
@@ -54,7 +54,7 @@ import {alertCall, BAD_SLEEP_ARGS, error, NOT_JSON, noSuchTool, runGateTool, set
  * the api runs each as a job (tool-job.ts). `execute` does what the job and the answer's plans
  * (thread-rules.ts planCall) do for the call, at once and in a transaction of its own, fenced by
  * the turn's job: a script, its calls through the gate; an alert set or cancelled; a sleep as a
- * wake job for the thread, the answer ending the turn. It never writes to the log: what the call
+ * wake job for the chat, the answer ending the turn. It never writes to the log: what the call
  * answered is the worker's to write, from the `tool_result` event the harness yields for it
  * (inference.ts), after what the model said at the step, so the log reads in order. An alert is
  * therefore set in its own transaction, no longer the one that answers the call: a turn that is
@@ -62,7 +62,7 @@ import {alertCall, BAD_SLEEP_ARGS, error, NOT_JSON, noSuchTool, runGateTool, set
  * its answer among it, or its closing as interrupted (inference.ts), so the call is not run again
  * unless the model calls again, and nothing is set twice.
  *
- * What came into the thread while the turn runs, the person's messages and alerts' events, waits
+ * What came into the chat while the turn runs, the person's messages and alerts' events, waits
  * pending for the turn's end (db/harness). A call run inline is answered with it besides
  * (`ToolAnswer.meanwhile`), each once in the turn, so the person can steer a turn under way: the
  * ids of what each call's answer carried are kept in `delivered`, by the call's id, for the worker
@@ -101,13 +101,13 @@ const SLEEP: ModelTool = {
 const SET_ALERT: ModelTool = {
 	name: SET_ALERT_TOOL,
 	description:
-		'Sets an alert, which wakes this thread with a message and is on the person’s Alerts page: at `at`, again and again where it repeats (`every`: every Monday, each weekday at 9); or, for a watch, for each new record in `collection` containing any of `terms`. Terms match as written, not by meaning: give the ways it may be written, concrete ones such as a sender’s address. To change an alert, cancel it and set a new one.',
+		'Sets an alert, which wakes you in this chat with a message and is on the person’s Alerts page: at `at`, again and again where it repeats (`every`: every Monday, each weekday at 9); or, for a watch, for each new record in `collection` containing any of `terms`. Terms match as written, not by meaning: give the ways it may be written, concrete ones such as a sender’s address. To change an alert, cancel it and set a new one.',
 	parameters: SET_ALERT_PARAMETERS,
 };
 
 const CANCEL_ALERT: ModelTool = {
 	name: CANCEL_ALERT_TOOL,
-	description: 'Cancels one of the person’s alerts by its id, whichever thread it was set in.',
+	description: 'Cancels one of the person’s alerts by its id, whichever chat it was set in.',
 	parameters: {
 		type: 'object',
 		properties: {id: {type: 'string', description: 'The alert’s id'}},
@@ -144,7 +144,7 @@ const CREATE_SUBAGENT: ModelTool = {
 	},
 };
 
-// create_subagent where the thread may start a sub-agent on more than one model: with the model to
+// create_subagent where the chat's agent may start a sub-agent on more than one model: with the model to
 // run it on, its own or a weaker one, strongest first; left out, its own.
 function createSubAgentTool(models: string[]): ModelTool {
 	if (models.length < 2) {
@@ -195,13 +195,13 @@ const SEND_TO_PARENT: ModelTool = {
 	},
 };
 
-/** The tools a thread's agent is given: the MCP server's script, a message to the person, a sleep, setting an alert and cancelling one, and starting a sub-agent and messaging one. */
+/** The tools a chat's agent is given: the MCP server's script, a message to the person, a sleep, setting an alert and cancelling one, and starting a sub-agent and messaging one. */
 export const THREAD_TOOLS: ModelTool[] = [SCRIPT, SEND_TO_PERSON, SLEEP, SET_ALERT, CANCEL_ALERT, CREATE_SUBAGENT, SEND_TO_SUBAGENT];
 
-/** The tools a sub-agent is given: the MCP server's script, a message to the thread's agent it works for, and a sleep. It reaches neither the person nor their alerts, and starts no sub-agents of its own. */
+/** The tools a sub-agent is given: the MCP server's script, a message to the chat's agent it works for, and a sleep. It reaches neither the person nor their alerts, and starts no sub-agents of its own. */
 export const SUB_AGENT_TOOLS: ModelTool[] = [SCRIPT, SEND_TO_PARENT, SLEEP];
 
-/** The tools of the thread's agent: a sub-agent's, or a thread's, starting a sub-agent on one of `models` where there are several. */
+/** The tools of the agent: a sub-agent's, or a chat's, starting a sub-agent on one of `models` where there are several. */
 export function threadTools(thread: ThreadRow, models: string[] = []): ModelTool[] {
 	if (isSubAgent(thread)) {
 		return SUB_AGENT_TOOLS;
@@ -215,13 +215,13 @@ function toHarnessTool(tool: ModelTool): HarnessTool {
 	return {name: tool.name, description: tool.description, inputSchema: tool.parameters, readOnly: false};
 }
 
-/** What running a call inline needs of the store: what answering one needs, the fenced writes beside the log, and what came into the thread meanwhile. */
+/** What running a call inline needs of the store: what answering one needs, the fenced writes beside the log, and what came into the chat meanwhile. */
 export type ToolSurfaceStore = ToolAnswerStore & Pick<HarnessStore, 'setAlertInline' | 'scheduleWake' | 'listPendingMessages' | 'startSubAgentInline' | 'messageSubAgentInline' | 'tellParentInline'>;
 
-/** What each call run inline was answered with besides, by the call's id: the ids of what came into the thread meanwhile, in order. */
+/** What each call run inline was answered with besides, by the call's id: the ids of what came into the chat meanwhile, in order. */
 export type Delivered = Map<string, string[]>;
 
-// What came into the thread as the model reads it: what the person said, or an event with its
+// What came into the chat as the model reads it: what the person said, or an event with its
 // lead-in, an alert's or a sub-agent's (@proxy/utils/harness-context eventLead).
 function asRead(entry: EntryRow): string {
 	return entry.kind === 'event' ? `${eventLead(entry)}\n\n${entry.text}` : entry.text;
@@ -253,7 +253,7 @@ function sleepInline(store: ToolSurfaceStore, job: InlineJob, args: Record<strin
 	});
 }
 
-// What a call does, at once: the person told, which is the call itself, read where the thread is
+// What a call does, at once: the person told, which is the call itself, read where the chat is
 // shown, so nothing is written for it; a sleep as a wake job, the answer ending the turn; an alert
 // set or cancelled; or a script run.
 function execute(store: ToolSurfaceStore, thread: ThreadRow, job: InlineJob, call: ToolCall, args: Record<string, unknown>, now: Date, models: string[]): Promise<Result<ToolAnswer, ApiError>> {
@@ -306,7 +306,7 @@ function execute(store: ToolSurfaceStore, thread: ThreadRow, job: InlineJob, cal
 	});
 }
 
-// The answer with what came into the thread meanwhile that no answer of the turn carried yet,
+// The answer with what came into the chat meanwhile that no answer of the turn carried yet,
 // those ids kept for the call; the answer as it is where nothing came, the call ends the turn, or
 // what came can't be read.
 async function withMeanwhile(store: ToolSurfaceStore, thread: ThreadRow, callId: string, answer: ToolAnswer, delivered: Delivered): Promise<ToolAnswer> {
@@ -330,11 +330,11 @@ async function withMeanwhile(store: ToolSurfaceStore, thread: ThreadRow, callId:
 }
 
 /**
- * The thread's tools as a surface for the harness running `job`, the thread's inference job
+ * The tools of the chat, or the sub-agent, as a surface for the harness running `job`, its inference job
  * leased to `workerId`: the model's tools, and `execute`, which runs one inline as the module
  * comment says, at the time `clock` tells as the call is made: a turn goes on for minutes, and a
  * sleep or an alert counted from when it began would be due before it was asked for. What came
- * into the thread meanwhile goes with an answer, its ids kept in `delivered`.
+ * into the chat meanwhile goes with an answer, its ids kept in `delivered`.
  */
 export function toolSurfaceFor(
 	store: ToolSurfaceStore,

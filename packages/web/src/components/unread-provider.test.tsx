@@ -15,19 +15,15 @@ const fetchMock = mock<(input: string, init?: RequestInit) => Promise<Response>>
 const LIST = '/api/orgs/acme/chat/answers';
 const READ_GENERAL = '/api/orgs/acme/chat/personas/general/read';
 
-// A chat whose last answer is the one given, or its own, which its one thread's turn ended with,
-// unread or read.
+// A chat whose last answer is the one given, or its own, unread or read, its turn ended with it or
+// its agent at work still.
 function persona(
 	id: string,
 	unread: boolean,
 	answer = {id: `${id}-answer`, text: 'Done.'},
+	ended = true,
 ): ChatAnswer {
-	return {
-		personaId: id,
-		name: id,
-		answer,
-		unread: unread ? [{threadId: `${id}-thread`, answer, ended: true}] : [],
-	};
+	return {personaId: id, name: id, answer, unread, ended};
 }
 
 // The api: the last answers as `listed` has them, and a read that lands, or fails where `read`
@@ -50,7 +46,7 @@ function readCalls() {
 	return fetchMock.mock.calls.filter(([url]) => url === READ_GENERAL);
 }
 
-// A page that shows what the provider has, and shows a conversation, or none, on request.
+// A page that shows what the provider has, and shows a chat, or none, on request.
 function Consumer() {
 	const unread = useUnread();
 	return (
@@ -62,13 +58,7 @@ function Consumer() {
 			</span>
 			<button
 				type="button"
-				onClick={() =>
-					unread.setViewing({
-						personaId: 'general',
-						threadId: 'general-thread',
-						answerId: 'general-answer',
-					})
-				}
+				onClick={() => unread.setViewing({personaId: 'general', answerId: 'general-answer'})}
 			>
 				View General
 			</button>
@@ -151,19 +141,14 @@ afterEach(() => {
 });
 
 describe('UnreadProvider', () => {
-	test('asks for the conversations, counts their threads ended unread, in the title and on the badge, the one looked at too, and reads the thread open in it up to the answer shown', async () => {
+	test('asks for the chats, counts those whose turn ended unread, in the title and on the badge, the one looked at too, and reads the one looked at up to the answer shown', async () => {
 		let generalRead = false;
 		const bodies: string[] = [];
-		const paid = {threadId: 'finance-2', answer: {id: 'paid', text: 'Paid.'}, ended: true};
-		const looking = {
-			threadId: 'finance-3',
-			answer: {id: 'looking', text: 'Looking.'},
-			ended: false,
-		};
 		serve(
 			() => [
 				persona('general', !generalRead),
-				{...persona('finance', true), unread: [...persona('finance', true).unread, paid, looking]},
+				persona('finance', true),
+				persona('travel', true, {id: 'looking', text: 'Looking.'}, false),
 			],
 			(body) => {
 				bodies.push(body);
@@ -172,32 +157,32 @@ describe('UnreadProvider', () => {
 		);
 		renderProvider();
 
-		// General's one thread and Finance's two that ended; not Finance's at work.
+		// General's and Finance's, which ended; not Travel's, at work, though it is marked.
 		await waitFor(() => {
-			expect(screen.getByTestId('count').textContent).toBe('3');
+			expect(screen.getByTestId('count').textContent).toBe('2');
 		});
 		expect(fetchMock).toHaveBeenCalledWith(LIST, expect.anything());
-		expect(screen.getByTestId('ids').textContent).toBe('general,finance');
-		expect(document.title).toBe('(3) Personal Agent Proxy');
-		expect(setBadge).toHaveBeenLastCalledWith(3);
+		expect(screen.getByTestId('ids').textContent).toBe('general,finance,travel');
+		expect(document.title).toBe('(2) Personal Agent Proxy');
+		expect(setBadge).toHaveBeenLastCalledWith(2);
 
-		// Looked at, General is counted still, until its thread is read.
+		// Looked at, General is counted still, until it is read.
 		act(() => {
 			screen.getByRole('button', {name: 'View General'}).click();
 		});
-		expect(screen.getByTestId('count').textContent).toBe('3');
+		expect(screen.getByTestId('count').textContent).toBe('2');
 		await waitFor(() => {
 			expect(bodies).toEqual([JSON.stringify({entryId: 'general-answer'})]);
 		});
 
-		// Once the read lands the conversations are asked about again.
+		// Once the read lands the chats are asked about again.
 		await waitFor(() => {
-			expect(screen.getByTestId('count').textContent).toBe('2');
+			expect(screen.getByTestId('count').textContent).toBe('1');
 		});
-		expect(screen.getByTestId('ids').textContent).toBe('finance');
-		expect(document.title).toBe('(2) Personal Agent Proxy');
+		expect(screen.getByTestId('ids').textContent).toBe('finance,travel');
+		expect(document.title).toBe('(1) Personal Agent Proxy');
 		// The badge goes from one count to the next, never to none between.
-		expect(setBadge.mock.calls.map(([count]) => count)).toEqual([0, 3, 2]);
+		expect(setBadge.mock.calls.map(([count]) => count)).toEqual([0, 2, 1]);
 		expect(readCalls()).toHaveLength(1);
 	});
 
@@ -366,7 +351,7 @@ describe('UnreadProvider', () => {
 			title: 'general',
 			body: 'Filed.',
 			path: '/acme/chat/general',
-			tag: 'general-thread',
+			tag: 'general',
 		});
 
 		comeBack();
@@ -376,30 +361,41 @@ describe('UnreadProvider', () => {
 		expect(notifyDesktop).toHaveBeenCalledTimes(1);
 	});
 
-	test('tells of each thread once its turn ends, by what it said last, however much newer another thread at work says', async () => {
+	test('tells of a chat once its turn ends, by what it said last, and of nothing it said while at work', async () => {
 		localStorage.setItem('proxy-notifications', 'on');
-		// The chat's last answer, and its threads unread.
-		let latest = {id: 'b-0', text: 'Earlier.'};
-		let unread: ChatAnswer['unread'] = [];
-		serve(() => [{...persona('general', false, latest), unread}]);
+		// The chat's last answer, whether it is unread and whether its turn ended.
+		let latest = {id: 'a-0', text: 'Earlier.'};
+		let unread = false;
+		let ended = true;
+		serve(() => [persona('general', unread, latest, ended)]);
 		renderProvider();
 		await waitFor(() => {
 			expect(listCalls()).toHaveLength(1);
 		});
 
-		// One thread ends its turn as the other, at work, says something newer.
-		const paid = {threadId: 'thread-a', answer: {id: 'a-1', text: 'Both are paid.'}, ended: true};
-		latest = {id: 'b-1', text: 'Looking.'};
-		unread = [paid, {threadId: 'thread-b', answer: latest, ended: false}];
+		// Its agent at work says something: it is marked, and not told of.
+		latest = {id: 'a-1', text: 'Looking.'};
+		unread = true;
+		ended = false;
 		comeBack();
 		await waitFor(() => {
-			expect(screen.getByTestId('answers').textContent).toBe('b-1');
+			expect(screen.getByTestId('answers').textContent).toBe('a-1');
+		});
+		comeBack();
+		await waitFor(() => {
+			expect(listCalls()).toHaveLength(3);
 		});
 		expect(notifyDesktop).not.toHaveBeenCalled();
+		expect(screen.getByTestId('ids').textContent).toBe('general');
+		expect(screen.getByTestId('count').textContent).toBe('0');
 
-		// It is told of once it has stayed unread a moment, while the other says more.
-		latest = {id: 'b-2', text: 'Checking the second.'};
-		unread = [paid, {threadId: 'thread-b', answer: latest, ended: false}];
+		// Its turn ends: what it said last is told of, once it has stayed unread a moment.
+		latest = {id: 'a-2', text: 'Both are paid.'};
+		ended = true;
+		comeBack();
+		await waitFor(() => {
+			expect(listCalls()).toHaveLength(4);
+		});
 		comeBack();
 		await waitFor(() => {
 			expect(notifyDesktop).toHaveBeenCalledTimes(1);
@@ -408,37 +404,20 @@ describe('UnreadProvider', () => {
 			title: 'general',
 			body: 'Both are paid.',
 			path: '/acme/chat/general',
-			tag: 'thread-a',
-		});
-
-		// The other ends its turn: what it said last is told of, apart, and nothing it said before.
-		latest = {id: 'b-3', text: 'Filed the receipt.'};
-		unread = [paid, {threadId: 'thread-b', answer: latest, ended: true}];
-		comeBack();
-		await waitFor(() => {
-			expect(listCalls()).toHaveLength(4);
-		});
-		comeBack();
-		await waitFor(() => {
-			expect(notifyDesktop).toHaveBeenCalledTimes(2);
-		});
-		expect(notifyDesktop).toHaveBeenLastCalledWith({
-			title: 'general',
-			body: 'Filed the receipt.',
-			path: '/acme/chat/general',
-			tag: 'thread-b',
+			tag: 'general',
 		});
 		comeBack();
 		await waitFor(() => {
 			expect(listCalls()).toHaveLength(6);
 		});
-		expect(notifyDesktop).toHaveBeenCalledTimes(2);
+		expect(notifyDesktop).toHaveBeenCalledTimes(1);
 	});
 
-	test('tells of no thread that ends while the person looks at its conversation, where they see it end, not once they look away', async () => {
+	test('tells of no chat whose turn ends while the person looks at it, where they see it end, not once they look away', async () => {
 		localStorage.setItem('proxy-notifications', 'on');
-		let unread: ChatAnswer['unread'] = [];
-		serve(() => [{...persona('general', false), unread}]);
+		let unread = false;
+		let latest = {id: 'general-answer', text: 'Done.'};
+		serve(() => [persona('general', unread, latest)]);
 		renderProvider();
 		await waitFor(() => {
 			expect(listCalls()).toHaveLength(1);
@@ -447,8 +426,9 @@ describe('UnreadProvider', () => {
 			screen.getByRole('button', {name: 'View General'}).click();
 		});
 
-		// Another thread than the one open ends while the person looks: it stays unread, untold.
-		unread = [{threadId: 'thread-a', answer: {id: 'a-1', text: 'Filed.'}, ended: true}];
+		// An answer the page doesn't show yet comes while the person looks: unread, untold.
+		unread = true;
+		latest = {id: 'a-1', text: 'Filed.'};
 		comeBack();
 		await waitFor(() => {
 			expect(listCalls()).toHaveLength(2);
@@ -470,6 +450,7 @@ describe('UnreadProvider', () => {
 			expect(listCalls()).toHaveLength(5);
 		});
 		expect(notifyDesktop).not.toHaveBeenCalled();
+		expect(readCalls()).toHaveLength(0);
 		expect(screen.getByTestId('ids').textContent).toBe('general');
 	});
 

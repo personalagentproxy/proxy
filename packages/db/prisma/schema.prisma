@@ -487,7 +487,7 @@ model AgentTask {
   // The member whose own the agent is, who alone sees the task; null for a shared agent's, which
   // everyone in the organization sees.
   ownerUserId String?
-  // The persona a thread of the Chat page ran the task as (Persona), for the activity log to say
+  // The persona a chat of the Chat page ran the task as (Persona), for the activity log to say
   // whose it was; null for every other task. As a column, as the agent is.
   personaId String?
   // When it, or the last of its sub-tasks at any depth, was started or had a request made for it:
@@ -775,7 +775,7 @@ model Persona {
   // Its head: the look as JSON (`@proxy/utils/harness` Look), in one of the colors.
   look  String
   color String
-  // The harness that runs its threads' turns, by the harness's id (@proxy/backends/harness), and
+  // The harness that runs the turns of every chat with it, by the harness's id (@proxy/backends/harness), and
   // the model it answers with, by the id the harness lists it under: chosen
   // where it is made or changed. One the server doesn't offer the organization is read as one it
   // does (the api's backends/harness.ts).
@@ -840,13 +840,14 @@ model Sandbox {
   @@index([state, lastUsedAt])
 }
 
-// A member's chat with a persona, or a thread of it. The chat, of which there is one per member and
-// persona, runs no agent of its own: it keeps what the member typed and hasn't sent, the files in
-// its input and how far they have read it, and every message they post in it opens a thread. A
-// thread holds a log of entries and its agent: everything that happens to the agent is an entry
-// (AgentEntry), and everything that makes it do something is a job (AgentJob). Every call a
-// thread's agent makes is for the thread's task, as any agent's calls are, taken up again by the
-// next where it was left open, as when it slept long.
+// A member's chat with a persona, of which there is one per member and persona, or a hidden
+// sub-agent of one. A chat is the conversation: it holds a log of entries and its agent; everything
+// that happens to the agent is an entry (AgentEntry), and everything that makes it do something is
+// a job (AgentJob). It keeps what the member typed and hasn't sent, the files in its input and how
+// far they have read it. Every call its agent makes is for the chat's task, as any agent's calls
+// are: one for each stretch of work, finished as a turn ends, taken up again by the next where it
+// was left open, and made anew where it ended long before. A sub-agent's row is a helper of the
+// chat's agent (`subAgentOfId`), with a log of its own, which the chat doesn't show.
 model AgentThread {
   id      String @id @default(cuid())
   orgId   String
@@ -855,41 +856,41 @@ model AgentThread {
   agentId String
   // The persona the chat is with.
   personaId String
-  // The member whose chat it is, or whose chat the thread is of: the agent acts as them in it,
-  // reaching what they see, and nobody else sees it.
+  // The member whose chat it is, or whose chat the sub-agent works in: the agent acts as them in
+  // it, reaching what they see, and nobody else sees it.
   userId  String
-  // A thread's chat (AgentThread; as a column, as a task's parent is, since its agent, member and
-  // organization are the same, and go with them). Null for a chat.
+  // No longer read or written: a thread's chat, from when every message opened a thread of the
+  // chat. Dropped once no instance running reads it.
   parentThreadId String?
-  // A thread's title: a line of the message that opened it, or, a sub-agent's, what its agent
-  // called it; null for a chat.
+  // A sub-agent's title, what its agent called it; null for a chat.
   title   String?
   // No longer read or written: what said a thread's title was a small model's or the member's.
   // Dropped once no instance running reads it.
   titleWritten Boolean @default(false)
-  // The task a thread's calls are made for, its own, finished each time its turn ends and made
-  // anew when it is taken up long after; a chat has none: it runs no turns.
+  // The task its calls are made for: made as the first message or alert sets the chat's agent
+  // working, finished each time its turn ends, taken up again by the next within 20 minutes and
+  // made anew after that (@proxy/utils/tasks); a sub-agent's is a sub-task of its chat's. Null
+  // for a chat nothing was said in yet.
   taskId  String?
-  // How far the member has read a thread: the `seq` of its last answer the Chat page showed them
-  // with the thread open while they looked at it, or of their last reply in it, never back. What the persona said in it past
-  // that is unread. A chat keeps 0: each of its threads is read on its own.
+  // How far the member has read the chat: the `seq` of its last answer the Chat page showed them
+  // while they looked at it, or of their last message in it, never back. What the persona said in
+  // it past that is unread. A sub-agent keeps 0: the member doesn't read it.
   readSeq Int     @default(0)
-  // Which harness last ran a turn on the thread, by the harness's id (@proxy/backends/harness),
-  // kept with the session so one harness is never given another's; null for a thread no harness
-  // left anything on.
+  // Which harness last ran a turn on it, by the harness's id (@proxy/backends/harness), kept with
+  // the session so one harness is never given another's; null where no harness left anything.
   harness        String?
-  // What runs a thread's turns, the harness by its id and the model by the id the harness lists it
-  // under, as for a persona: its persona's as the thread was opened, and whatever the member picked
-  // in it since. A persona changed afterwards leaves its open threads as they are. Null for a chat,
-  // which runs no turns; a thread with none runs on its persona's.
+  // No longer read or written: what ran a thread, picked in it. A chat runs on its persona's
+  // harness and model, whatever they are at each turn. Dropped once no instance running reads it.
   chosenHarness  String?
+  // A sub-agent's model, by the id its persona's harness lists it under, where its agent started it
+  // on one weaker than its own; null runs it on its persona's, as a chat always runs.
   chosenModel    String?
-  // What the harness kept from the thread's last turn, as JSON, opaque to the api
+  // What the harness kept from the last turn, as JSON, opaque to the api
   // (@proxy/utils/harness HarnessSession); null before the first turn, or for a harness that
   // keeps nothing between turns.
   harnessSession String?
-  // What the member has typed in the chat, or in the thread, and not sent, kept so it is there
-  // when they come back, on any device; the message they send empties it. Null when there is none.
+  // What the member has typed in the chat and not sent, kept so it is there when they come back,
+  // on any device; the message they send empties it. Null when there is none.
   draft   String?
   // No longer read or written: where a thread stood (whether it waited for the member, and the
   // sentence a small model wrote of it, with the entry it was written up to), whether the member
@@ -899,11 +900,10 @@ model AgentThread {
   summarySeq       Int?
   archived         Boolean @default(false)
   openedByAlert    Boolean @default(false)
-  // A sub-agent's thread: the thread whose agent started it (AgentThread; as a column, as the
-  // chat is, since both live and die with the persona and the member), and the call that started
-  // it; null for every other thread and for a chat. It is a thread of the same chat
-  // (parentThreadId), so the chat's lock covers it with the thread it works for, but the chat
-  // doesn't list it: what it says goes to that thread's agent, as an event, and it is read there.
+  // A sub-agent: the chat whose agent started it (AgentThread; as a column, as a task's parent is,
+  // since both live and die with the persona and the member), and the call that started it; null
+  // for a chat. The chat's lock covers it, but the chat doesn't show it: what it says goes to the
+  // chat's agent, as an event, and it is read there.
   subAgentOfId String?
   parentCallId String?
 
@@ -929,9 +929,9 @@ model AgentThread {
   @@index([orgId, createdAt])
 }
 
-// What an entry of a thread's log is: what the person said, what the model answered, with the
-// tool calls it made, what one of those calls answered, an event that came since (an alert set in
-// the thread that came), or a summary of the log up to a point, which the model reads in place of
+// What an entry of a chat's log is, or a sub-agent's: what the person said, what the model
+// answered, with the tool calls it made, what one of those calls answered, an event that came since
+// (an alert set in the chat that came, or what a sub-agent said), or a summary of the log up to a point, which the model reads in place of
 // what it covers once the log has grown long.
 enum AgentEntryKind {
   person
@@ -941,7 +941,7 @@ enum AgentEntryKind {
   summary
 }
 
-// One entry of a thread's log, in the order of `seq`. The log is the transcript the model reads:
+// One entry of a chat's log, or a sub-agent's, in the order of `seq`. The log is the transcript the model reads:
 // an assistant entry carries its tool calls, and each gets a tool_result entry once run. An entry
 // that lands while the model is answering on the log is pending: it is not in the log yet, and
 // gets its place, a new `seq` after the answer, once the answer is written.
@@ -972,7 +972,7 @@ model AgentEntry {
   // where the model wasn't run for it, and for what was written before they were kept.
   harness  String?
   model    String?
-  // The job that wrote the entry (AgentJob; as a column: the two live and die with the thread),
+  // The job that wrote the entry (AgentJob; as a column: the two live and die with the chat),
   // with its attempts and its error; null for what the person wrote.
   jobId    String?
 
@@ -984,15 +984,15 @@ model AgentEntry {
   @@index([threadId, seq])
 }
 
-// A file the person attached to what they said in a thread, or one the agent showed them in an
+// A file the person attached to what they said in a chat, or one the agent showed them in an
 // answer, as a picture in its words: one of a drive's (FileNode, by plain ids, so it stays as it was
-// said when the file or the drive is gone), at the version it held then, which the thread keeps
+// said when the file or the drive is gone), at the version it held then, which the chat keeps
 // meaning whatever the file holds later, with its name, kind and size as they were. Without an
 // entry, a file the member put in the chat's input and hasn't sent, kept there as the draft is, on
 // any device, until the message they send takes its place. `text` is what the model is given of it
 // with the message: the first of the file's text, `cut` where there was more; null for a file that
 // isn't text, for one the agent showed, and for one not sent yet. A file the person attached lets
-// the thread's agent read that version, whatever it may do in its drive otherwise (api
+// the chat's agent read that version, whatever it may do in its drive otherwise (api
 // native/files/attached.ts). In the order they were attached, or sit in the input, by `position`.
 model AgentEntryAttachment {
   id           String  @id @default(cuid())
@@ -1032,7 +1032,7 @@ enum AgentJobStatus {
 }
 
 // A unit of the built-in agent's work, claimed by one api instance at a time: run the model on a
-// thread's log (inference), run one tool call of an assistant entry (tool), or wake the thread's
+// chat's log, or a sub-agent's (inference), run one tool call of an assistant entry (tool), or wake its
 // agent after a sleep (wake), run as an inference job is but telling the harness it was woken.
 // `runAt` is when it may run, which is how a sleep is kept: as a tool job due later, where the
 // harness leaves the sleep call to the api, or as a wake job due then, where the harness answers
@@ -1066,12 +1066,12 @@ model AgentJob {
 }
 
 // The Claude Agent SDK's session transcripts, mirrored here through its SessionStore adapter (api
-// harness/session-store.ts) so that any api instance can resume a thread's session. The key is the
+// harness/session-store.ts) so that any api instance can resume a chat's session. The key is the
 // SDK's: `projectKey` from the working directory it was given, `sessionId`, and a `subpath` for a
 // sub-agent's or a sidecar file, empty for the session's own transcript. Each row is one line of
 // a transcript, as JSON, in `seq` order; `entryUuid` is the line's own id where it has one, so a
 // batch delivered twice is kept once. The transcript is the model's memory, not what the api
-// reads: the thread's log (AgentEntry) is the record.
+// reads: the chat's log (AgentEntry) is the record.
 model AgentHarnessTranscript {
   id         String  @id @default(cuid())
   projectKey String
@@ -1100,7 +1100,7 @@ enum AgentJobEventKind {
 model AgentJobEvent {
   id       String            @id @default(cuid())
   jobId    String
-  // The job's thread, so a thread's history is one query.
+  // The job's chat, or sub-agent, so its history is one query.
   threadId String
   kind     AgentJobEventKind
   // The worker, on claimed, done and failed.
@@ -1122,8 +1122,8 @@ enum AlertSplit {
   per_record
 }
 
-// An alert the built-in agent set in a thread of a member's chat, to wake it from outside: it comes
-// back to that thread (`threadId`), and goes with it. Both kinds are taken by the alerts' sweep
+// An alert the built-in agent set in a member's chat, to wake it from outside: it comes back to that
+// chat (`chatId`), and goes with it. Both kinds are taken by the alerts' sweep
 // (api harness/alert-sweep.ts), which moves what it takes on as it takes it, so one api instance
 // takes each. A timed alert (`at`) is due at `nextAt`, its time at first, and lands what the agent noted
 // as an event in the transaction that deletes it, or, one that repeats, moves it on to its next
@@ -1135,11 +1135,12 @@ enum AlertSplit {
 model AgentAlert {
   id       String @id @default(cuid())
   orgId    String
-  // The member whose chat's thread it was set in: the alert is theirs alone to see.
+  // The member whose chat it was set in: the alert is theirs alone to see.
   userId   String
-  // The member's chat (AgentThread) it was set in a thread of; it goes with the chat.
+  // The member's chat (AgentThread) it was set in, and comes to; it goes with the chat.
   chatId   String
-  // The thread it comes to, the one it was set in.
+  // No longer read: the chat again, written as `chatId` is. Dropped once no instance running
+  // reads it.
   threadId String
   // No longer read or written: the thread it was set in, for one that opened new threads. Dropped
   // once no instance running reads it.

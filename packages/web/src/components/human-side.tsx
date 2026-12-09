@@ -24,7 +24,7 @@ function sidebarWidth(width: number): string {
 // The human side, behind its sign-in (the route's loader). The navigation is the same one on every
 // page, out on desktop until the person folds it away from the title bar's start, and kept so.
 // Keyed by the organization, so a page switched to another's starts over, rather than keeping what
-// was typed, picked or open in the one before; what is unread in the conversations of the
+// was typed, picked or open in the one before; what is unread in the chats of the
 // sidebar's organization, the one the account page was opened from there, is kept around every
 // page, and so is the command bar that Cmd+K opens over any of them. The navigation is as wide as
 // the person dragged its edge, on this device.
@@ -87,7 +87,6 @@ function SidebarResizeHandle({
 	return (
 		<ResizeHandle
 			label="Resize sidebar"
-			grows="right"
 			measure={measure}
 			bounds={() => ({
 				min: SIDEBAR_MIN,

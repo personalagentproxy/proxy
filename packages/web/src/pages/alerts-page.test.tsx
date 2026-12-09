@@ -21,6 +21,7 @@ afterEach(() => {
 });
 
 const persona = {id: 'persona-1', name: 'General', look: DEFAULT_LOOK, color: 'blue' as const};
+const finance = {id: 'finance', name: 'Finance', look: DEFAULT_LOOK, color: 'green' as const};
 
 const alerts: Alert[] = [
 	{
@@ -28,7 +29,6 @@ const alerts: Alert[] = [
 		title: 'Mail from the bank',
 		brief: 'Tell me what it says.',
 		persona,
-		thread: {id: 't-9', title: 'Bank follow-up'},
 		at: null,
 		every: null,
 		collection: 'emails',
@@ -41,8 +41,7 @@ const alerts: Alert[] = [
 		id: 'alert-2',
 		title: 'Call Dana',
 		brief: 'Remind them of the call.',
-		persona,
-		thread: {id: 't-1', title: 'Pricing review with Dana'},
+		persona: finance,
 		at: '2026-11-05T09:00:00.000Z',
 		every: null,
 		collection: null,
@@ -56,7 +55,6 @@ const alerts: Alert[] = [
 		title: 'Weekly review',
 		brief: 'Sum up the week.',
 		persona,
-		thread: {id: 't-2', title: 'Weekly numbers'},
 		at: '2026-11-09T08:00:00.000Z',
 		every: 'every week on Monday at 9:00 (Europe/Berlin)',
 		collection: null,
@@ -85,13 +83,14 @@ function renderPage(listed: Alert[], at = '/acme/alerts') {
 		],
 		{initialEntries: [at]},
 	);
-	return render(
+	render(
 		<ThemeProvider>
 			<TooltipProvider>
 				<RouterProvider router={router} />
 			</TooltipProvider>
 		</ThemeProvider>,
 	);
+	return router;
 }
 
 describe('AlertsPage', () => {
@@ -105,39 +104,37 @@ describe('AlertsPage', () => {
 		expect(screen.getByText('Call Dana').closest('li')?.textContent).toContain('Due Nov 5');
 	});
 
-	test('says which thread each comes to, and that a timed one repeats', async () => {
+	test('says which chat each comes to, and that a timed one repeats', async () => {
 		renderPage(alerts);
 		expect((await screen.findByText('Call Dana')).closest('li')?.textContent).toContain(
-			'Pricing review with Dana',
+			'In your chat with Finance',
 		);
 		expect(screen.getByText('Mail from the bank').closest('li')?.textContent).toContain(
-			'Bank follow-up',
+			'In your chat with General',
 		);
 		expect(screen.getByText('Weekly review').closest('li')?.textContent).toContain('repeats');
 	});
 
-	test('shows the alerts of the thread the address names alone, with a way back to them all', async () => {
-		renderPage(alerts, '/acme/alerts?thread=t-1');
+	test('shows the alerts of the chat the address names alone, with a way back to them all', async () => {
+		renderPage(alerts, '/acme/alerts?agent=finance');
 		expect(await screen.findByText('Call Dana')).toBeTruthy();
 		expect(screen.queryByText('Mail from the bank')).toBeNull();
 		expect(screen.queryByText('Weekly review')).toBeNull();
-		expect(screen.getByText(/Alerts of the thread/).textContent).toContain(
-			'Pricing review with Dana',
+		expect(screen.getByText(/Alerts of your chat with/).textContent).toContain('Finance');
+		expect(screen.getByRole('link', {name: 'Finance'}).getAttribute('href')).toBe(
+			'/acme/chat/finance',
 		);
-		expect(
-			screen.getByRole('link', {name: '“Pricing review with Dana”'}).getAttribute('href'),
-		).toBe(`/acme/chat/${persona.id}/threads/t-1`);
 		fireEvent.click(screen.getByRole('button', {name: 'Show all'}));
 		expect(await screen.findByText('Mail from the bank')).toBeTruthy();
 		expect(screen.getByText('Weekly review')).toBeTruthy();
 	});
 
-	test('says none comes to the thread the address names once none does', async () => {
-		renderPage(alerts, '/acme/alerts?thread=t-gone');
-		expect(await screen.findByText('No alerts come to this thread.')).toBeTruthy();
+	test('says none comes to the chat the address names once none does', async () => {
+		renderPage(alerts, '/acme/alerts?agent=gone');
+		expect(await screen.findByText('No alerts come to this chat.')).toBeTruthy();
 	});
 
-	test('a row opens the alert in full: what it watches, its words, the note and a link to the conversation', async () => {
+	test('a row opens the alert in full: what it watches, its words, the note and a link to its chat', async () => {
 		renderPage(alerts);
 		const row = (await screen.findByText('Mail from the bank')).closest('button');
 		expect(row).not.toBeNull();
@@ -147,26 +144,31 @@ describe('AlertsPage', () => {
 		expect(dialog.textContent).toContain('loan');
 		expect(dialog.textContent).toContain('mortgage');
 		expect(dialog.textContent).toContain('Tell me what it says.');
-		const link = (name: string) =>
-			[...dialog.querySelectorAll('a')].find((a) => a.textContent === name)?.getAttribute('href');
-		expect(link('General')).toBe('/acme/chat/persona-1');
-		expect(link('Bank follow-up')).toBe('/acme/chat/persona-1/threads/t-9');
+		const links = [...dialog.querySelectorAll('a')].map((a) => [
+			a.textContent,
+			a.getAttribute('href'),
+		]);
+		expect(links).toEqual([['General', '/acme/chat/persona-1']]);
 	});
 
-	test('a timed alert in full links to the thread it comes to, and one that repeats says how', async () => {
+	test('a timed alert in full links to the chat it comes to, and one that repeats says how', async () => {
 		renderPage(alerts);
 		fireEvent.click((await screen.findByText('Call Dana')).closest('button') as HTMLElement);
 		const dialog = await screen.findByRole('dialog');
-		const comes = [...dialog.querySelectorAll('a')].find(
-			(a) => a.textContent === 'Pricing review with Dana',
-		);
-		expect(comes?.getAttribute('href')).toBe('/acme/chat/persona-1/threads/t-1');
+		const comes = [...dialog.querySelectorAll('a')].find((a) => a.textContent === 'Finance');
+		expect(comes?.getAttribute('href')).toBe('/acme/chat/finance');
 		fireEvent.keyDown(dialog, {key: 'Escape'});
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 		fireEvent.click(screen.getByText('Weekly review').closest('button') as HTMLElement);
 		const weekly = await screen.findByRole('dialog');
 		expect(weekly.textContent).toContain('every week on Monday at 9:00 (Europe/Berlin)');
-		expect(weekly.textContent).toContain('Weekly numbers');
+	});
+
+	test('a row’s menu opens the chat it comes to', async () => {
+		const router = renderPage(alerts);
+		fireEvent.contextMenu((await screen.findByText('Call Dana')).closest('button') as HTMLElement);
+		fireEvent.click(await screen.findByRole('menuitem', {name: 'Open chat'}));
+		await waitFor(() => expect(router.state.location.pathname).toBe('/acme/chat/finance'));
 	});
 
 	test('deleting one asks first, then deletes it', async () => {

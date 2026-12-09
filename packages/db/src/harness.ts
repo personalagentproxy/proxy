@@ -29,16 +29,15 @@ import type {NewAgentTask} from './task';
 
 /**
  * The Chat page: the organization's personas, each its maker's but General, which is every
- * member's, with a chat per member who sees it, and the chat's threads, each with its log and its
- * jobs. A chat runs no agent of its own: it keeps what the member typed and hasn't sent, the files
- * in its input and how far they have read, and every message they post in it opens a thread, whose
- * agent answers them there. The member's reply, or an alert set in the thread, takes the thread up
- * again; its answer with no calls ends its turn. Every persona acts through the organization's one
- * built-in agent login, whose grants and activity log are every persona's. Every change to a
- * thread's log or its jobs is made with its chat's row locked, so whatever a transaction writes in
- * a chat or any of its threads, it locks that one row first, and no two transactions wait on each
+ * member's, with a chat per member who sees it, which is the conversation: its log and its jobs.
+ * The member's message, or an alert set in the chat, takes its agent up; its answer with no calls
+ * ends its turn. The chat's agent may start sub-agents, each a row of its own, with a log and jobs,
+ * which the chat doesn't show. Every persona acts through the organization's one built-in agent
+ * login, whose grants and activity log are every persona's. Every change to a chat's log or its
+ * jobs, or a sub-agent's, is made with the chat's row locked, so whatever a transaction writes in a
+ * chat or any of its sub-agents, it locks that one row first, and no two transactions wait on each
  * other. The model is run on a log only once it is ready, and nothing lands in the log while it
- * runs, or while a call it made is still open: what comes meanwhile, the member's reply or an
+ * runs, or while a call it made is still open: what comes meanwhile, the member's message or an
  * alert, is pending until the job ends and every call has its result, then takes its place after
  * them, and wakes the agent again. A worker's write is fenced by its lease: it goes through only
  * while the job is still its. What is written, and when the agent is woken, is the api's to say
@@ -46,12 +45,16 @@ import type {NewAgentTask} from './task';
  * A turn's own output, what the model said and what the calls it ran itself answered, is the
  * running job's to write as it goes (appendTurnEntries), never pending: nothing else lands in the
  * log while the job runs, so the log stays what the model read plus what it did. A harness that
- * keeps a session between turns leaves it on the thread as the job ends (completeInference), and
- * one that answers a sleep itself has the thread woken at the time by a job of its own
+ * keeps a session between turns leaves it on the chat as the job ends (completeInference), and
+ * one that answers a sleep itself has the agent woken at the time by a job of its own
  * (scheduleWake), which runs like a turn, telling the harness it was woken, and is not claimed
  * while the turn that asked for it still runs (claimJob).
  */
 
+/**
+ * A member's chat with a persona, or a sub-agent of one: what holds a log and runs turns on it.
+ * Named a thread, as the table is, for what either is.
+ */
 export type ThreadRow = {
 	id: string;
 	orgId: string;
@@ -59,23 +62,20 @@ export type ThreadRow = {
 	agentId: string;
 	// The persona the chat is with.
 	personaId: string;
-	// The member whose chat it is, or whose chat the thread is of.
+	// The member whose chat it is, or whose chat the sub-agent works in.
 	userId: string;
-	// A thread's chat; null for a chat.
-	parentThreadId: string | null;
-	// A sub-agent's thread: the thread whose agent started it, and the call that started it; null
-	// for every other thread, and for a chat.
+	// A sub-agent's: the chat whose agent started it, and the call that started it; null for a chat.
 	subAgentOfId: string | null;
 	parentCallId: string | null;
-	// A thread's title; null for a chat.
+	// A sub-agent's title; null for a chat.
 	title: string | null;
-	// The task a thread's calls are made for; null for a chat, which runs no turns.
+	// The task its calls are made for; null for a chat nothing was said in yet.
 	taskId: string | null;
-	// Which harness last ran a turn on the thread and left `harnessSession`, by its id; null for a
-	// thread no harness left anything on.
+	// Which harness last ran a turn on it and left `harnessSession`, by its id; null where no
+	// harness left anything.
 	harness: string | null;
-	// What that harness kept from the thread's last turn, opaque here; null before the first, for a
-	// harness that keeps nothing, and where what the column holds isn't a session.
+	// What that harness kept from the last turn, opaque here; null before the first, for a harness
+	// that keeps nothing, and where what the column holds isn't a session.
 	harnessSession: HarnessSession;
 	createdAt: Date;
 };
@@ -166,20 +166,20 @@ export type CallPlan =
 	  }
 	| {kind: 'send_to_parent'; message: SaidToParent; sent: string};
 
-/** What a sub-agent says to the thread's agent it works for, as it lands there. */
+/** What a sub-agent says to the chat's agent it works for, as it lands there. */
 export type SaidToParent = {text: string; isError: boolean};
 
-/** A sub-agent as a call starts it: the call it answers, its thread's title, its task and the first entries of its log. */
+/** A sub-agent as a call starts it: the call it answers, its title, its task and the first entries of its log. */
 export type SubAgentStart = {
 	callId: string;
 	title: string;
-	// The model it runs on, by the id the thread's harness lists it under; the thread's where none.
+	// The model it runs on, by the id its persona's harness lists it under; the persona's where none.
 	model?: string;
 	task: NewAgentTask & {parentId: null};
 	entries: NewEntry[];
 };
 
-/** A sub-agent as the thread's agent that started it is told of it: its thread, and what it is up to. */
+/** A sub-agent as the chat's agent that started it is told of it: its row, and what it is up to. */
 export type SubAgentRow = ThreadRow & {state: ThreadState};
 
 /**
@@ -219,14 +219,14 @@ export type NewTurnEntry =
 export type ThreadSession = {harness: string; session: HarnessSession};
 
 /**
- * A thread's answer without calls, which ends its turn: where nothing came meanwhile, its task is
- * finished with `outcome`. Nobody else is told: the member reads the answer in the thread.
+ * An answer without calls, which ends the turn: where nothing came meanwhile, the task is finished
+ * with `outcome`. Nobody else is told: the member reads the answer in the chat.
  */
 export type ThreadEnd = {
 	outcome: string;
-	// What a sub-agent's thread tells the thread it works for as its turn ends: `stopped` where its
-	// work stops for now, `goingOn` where a message came meanwhile, which it goes on to read.
-	// Nothing for any other thread, nor where it isn't given.
+	// What a sub-agent tells the chat it works for as its turn ends: `stopped` where its work stops
+	// for now, `goingOn` where a message came meanwhile, which it goes on to read. Nothing for a
+	// chat, nor where it isn't given.
 	toParent?: {stopped: SaidToParent; goingOn: SaidToParent};
 };
 
@@ -246,7 +246,6 @@ const threadSelect = {
 	agentId: true,
 	personaId: true,
 	userId: true,
-	parentThreadId: true,
 	subAgentOfId: true,
 	parentCallId: true,
 	title: true,
@@ -261,11 +260,6 @@ type ThreadRecord = Prisma.AgentThreadGetPayload<{select: typeof threadSelect}>;
 // A thread as read, its harness's session parsed from the JSON it is kept as.
 function toThread(thread: ThreadRecord): ThreadRow {
 	return {...thread, harnessSession: parseHarnessSession(thread.harnessSession)};
-}
-
-// The chat `chat` and its threads, as a condition on the thread `t` in SQL.
-function inChatSql(chat: Prisma.Sql, t: Prisma.Sql): Prisma.Sql {
-	return Prisma.sql`(${t}."id" = ${chat} OR (${t}."parentThreadId" = ${chat} AND ${t}."subAgentOfId" IS NULL))`;
 }
 
 // A thread's jobs still to run or running, as much of them as says what its agent is up to.
@@ -367,9 +361,9 @@ function toToolCalls(kept: string | null): ToolCall[] | null {
 
 /**
  * The organization's personas the member sees, their own and those every member does, with the
- * last thing said in the member's chat with each, across the chat and its threads, what they typed
- * in it and the files they put in its input and haven't sent, the one last active first: the last
- * thing said in it, or, before anything was, its making.
+ * last thing said in the member's chat with each, what they typed in it and the files they put in
+ * its input and haven't sent, the one last active first: the last thing said in it, or, before
+ * anything was, its making.
  */
 export async function listPersonas(
 	orgId: string,
@@ -391,53 +385,39 @@ export async function listPersonas(
 			where: seenBy(orgId, userId),
 			select: {
 				...personaSelect,
-				// The member's chat and its threads.
+				// The member's chat, its sub-agents left out (memberChatOf).
 				threads: {
-					where: {userId},
+					where: {userId, subAgentOfId: null},
+					orderBy: {createdAt: 'asc'},
+					take: 1,
 					select: {
-						parentThreadId: true,
 						draft: true,
 						attachments: {
 							where: {entryId: null},
 							select: draftSelect,
 							orderBy: {position: 'asc'},
 						},
-						// The agent's turns that only made calls say nothing, so the last with words: which
-						// it is, not what it says, since one of a chat's many threads has the chat's last.
+						// The agent's turns that only made calls say nothing, so the last with words.
 						entries: {
 							where: {kind: {in: ['person', 'assistant']}, text: {not: ''}},
 							orderBy: {seq: 'desc'},
 							take: 1,
-							select: {id: true, kind: true, seq: true, createdAt: true},
+							select: {kind: true, text: true, createdAt: true},
 						},
 					},
 				},
 			},
 			orderBy: {createdAt: 'desc'},
 		});
-		const listed = personas.map(({threads, ...persona}) => ({
-			persona,
-			chat: threads.find((thread) => thread.parentThreadId === null),
-			last: threads.flatMap((thread) => thread.entries).toSorted((a, b) => b.seq - a.seq)[0],
-		}));
-		// What each chat's last says, read for those alone.
-		const lastIds = listed.flatMap(({last}) => (last ? [last.id] : []));
-		const said =
-			lastIds.length === 0
-				? []
-				: await db.agentEntry.findMany({
-						where: {id: {in: lastIds}},
-						select: {id: true, text: true},
-					});
-		const textOf = new Map(said.map((entry) => [entry.id, entry.text]));
-		return listed
-			.map(({persona, chat, last}) => {
-				const text = last ? textOf.get(last.id) : undefined;
+		return personas
+			.map(({threads, ...persona}) => {
+				const chat = threads[0];
+				const last = chat?.entries[0];
 				return {
 					...toPersona(persona),
 					lastMessage:
-						last && text !== undefined && (last.kind === 'person' || last.kind === 'assistant')
-							? {kind: last.kind, text, createdAt: last.createdAt}
+						last && (last.kind === 'person' || last.kind === 'assistant')
+							? {kind: last.kind, text: last.text, createdAt: last.createdAt}
 							: null,
 					draft: chat?.draft ?? null,
 					draftAttachments: chat?.attachments ?? [],
@@ -454,30 +434,25 @@ function lastActive(persona: PersonaRow & {lastMessage: LastMessage | null}): Da
 }
 
 /**
- * The last answer of one of a chat's threads the member hasn't seen, by the thread, and whether the
- * thread's turn has ended, as against one at work still.
- */
-export type UnreadThread = {threadId: string; answer: LastAnswer; ended: boolean};
-
-/**
- * The persona's last answer in a member's chat with it, across its threads, and each of the
- * chat's threads whose last answer they haven't seen, the oldest first.
+ * The persona's last answer in words in a member's chat with it, whether the member hasn't seen
+ * it, and whether the chat's turn has ended, as against one at work still. An answer of no words,
+ * as when the agent let an alert pass in silence, is no answer here: the one before it stays the
+ * last, read as it was.
  */
 export type ChatAnswerRow = {
 	personaId: string;
 	personaName: string;
 	answer: LastAnswer;
-	unread: UnreadThread[];
+	unread: boolean;
+	ended: boolean;
 };
 
 /**
- * The persona's last answer in each of the member's chats that has one, across the chat and its
- * threads, with each thread whose last answer is past its read marker, and whether its turn is
- * over, a thread at work being one with a turn to run or any job due, as `threadState` reads its
- * jobs. One query, and nothing made, for what is asked every so often. Each thread's last answer
- * is found on its own, from the newest entry back by the `(threadId, seq)` index, so a long one is
- * not read whole for it, and the chat's is the latest of those: the entries' `seq` runs across
- * every thread.
+ * The persona's last answer in words in each of the member's chats that has one, whether it is
+ * past the chat's read marker, and whether its turn is over, a chat at work being one with a turn
+ * to run or any job due, as `threadState` reads its jobs. One query, and nothing made, for what is
+ * asked every so often. Each chat's last answer is found from the newest entry back by the
+ * `(threadId, seq)` index, so a long one is not read whole for it.
  */
 export async function listAnswers(
 	orgId: string,
@@ -489,62 +464,41 @@ export async function listAnswers(
 				Array<{
 					personaId: string;
 					personaName: string;
-					threadId: string;
 					id: string;
 					text: string;
 					unread: boolean;
 					working: boolean;
-					latest: boolean;
 				}>
 			>`
-				SELECT "personaId", "personaName", "threadId", "id", "text", "unread", "working",
-					"rank" = 1 AS "latest"
-				FROM (
-					SELECT t."personaId", p."name" AS "personaName", c."id" AS "threadId", last."id",
-						last."seq", last."text", last."seq" > c."readSeq" AS "unread",
-						EXISTS (
-							SELECT 1 FROM "AgentJob" AS job
-							WHERE job."threadId" = c."id" AND job."status" IN ('queued', 'running')
-								AND (job."kind" = 'inference' OR job."runAt" <= now() AT TIME ZONE 'UTC')
-						) AS "working",
-						row_number() OVER (PARTITION BY t."id" ORDER BY last."seq" DESC) AS "rank"
-					FROM "AgentThread" AS t
-					JOIN "Persona" AS p ON p."id" = t."personaId"
-					JOIN "AgentThread" AS c ON ${inChatSql(Prisma.sql`t."id"`, Prisma.raw('c'))}
-					CROSS JOIN LATERAL (
-						SELECT "id", "seq", "text"
-						FROM "AgentEntry"
-						WHERE "threadId" = c."id" AND "kind" = 'assistant' AND "text" <> ''
-						ORDER BY "seq" DESC
-						LIMIT 1
-					) AS last
-					WHERE t."orgId" = ${orgId} AND t."userId" = ${userId} AND t."parentThreadId" IS NULL
-				) AS answered
-				WHERE "rank" = 1 OR "unread"
-				ORDER BY "seq" ASC
+				SELECT c."personaId", p."name" AS "personaName", last."id", last."text",
+					last."seq" > c."readSeq" AS "unread",
+					EXISTS (
+						SELECT 1 FROM "AgentJob" AS job
+						WHERE job."threadId" = c."id" AND job."status" IN ('queued', 'running')
+							AND (job."kind" = 'inference' OR job."runAt" <= now() AT TIME ZONE 'UTC')
+					) AS "working"
+				FROM "AgentThread" AS c
+				JOIN "Persona" AS p ON p."id" = c."personaId"
+				CROSS JOIN LATERAL (
+					SELECT "id", "seq", "text"
+					FROM "AgentEntry"
+					WHERE "threadId" = c."id" AND "kind" = 'assistant' AND "text" <> ''
+					ORDER BY "seq" DESC
+					LIMIT 1
+				) AS last
+				WHERE c."orgId" = ${orgId} AND c."userId" = ${userId} AND c."subAgentOfId" IS NULL
+				ORDER BY last."seq" ASC
 			`,
 		)
-	).map((rows) => {
-		const chats = new Map<string, ChatAnswerRow>();
-		const unread = new Map<string, UnreadThread[]>();
-		for (const row of rows) {
-			const answer = {id: row.id, text: row.text};
-			if (row.unread) {
-				unread.set(row.personaId, [
-					...(unread.get(row.personaId) ?? []),
-					{threadId: row.threadId, answer, ended: !row.working},
-				]);
-			}
-			if (row.latest) {
-				const {personaId, personaName} = row;
-				chats.set(personaId, {personaId, personaName, answer, unread: []});
-			}
-		}
-		return [...chats.values()].map((chat) => ({
-			...chat,
-			unread: unread.get(chat.personaId) ?? [],
-		}));
-	});
+	).map((rows) =>
+		rows.map(({personaId, personaName, id, text, unread, working}) => ({
+			personaId,
+			personaName,
+			answer: {id, text},
+			unread,
+			ended: !working,
+		})),
+	);
 }
 
 /**
@@ -656,6 +610,22 @@ export async function updatePersona(
 	).map(({count}) => count > 0);
 }
 
+/** Switches the harness that runs a persona's turns, and the model it answers with, from its next turn on, in every chat with it; `Ok(false)` means no such persona in the organization. */
+export async function setPersonaModel(
+	orgId: string,
+	personaId: string,
+	model: PersonaModel,
+): Promise<Result<boolean, ApiError>> {
+	return (
+		await wrapDb(() =>
+			db.persona.updateMany({
+				where: {id: personaId, orgId},
+				data: {harness: model.harness, chatModel: model.chatModel},
+			}),
+		)
+	).map(({count}) => count > 0);
+}
+
 /** Deletes a persona with every chat with it; `Ok(false)` means no such persona in the organization. */
 export async function deletePersona(
 	orgId: string,
@@ -666,6 +636,16 @@ export async function deletePersona(
 	);
 }
 
+// Where a member's chat with a persona is found: the oldest row of theirs with it that is no
+// sub-agent. A thread an instance of the version before wrote as this one started, a row of the
+// same shape, is never taken for it, as it is younger than the chat it was opened in.
+function memberChatOf(personaId: string, userId: string) {
+	return {
+		where: {personaId, userId, subAgentOfId: null},
+		orderBy: {createdAt: 'asc'},
+	} satisfies Prisma.AgentThreadFindFirstArgs;
+}
+
 /** The member's chat with the persona; `Ok(null)` before they have one. */
 export async function getMemberChat(
 	personaId: string,
@@ -673,10 +653,7 @@ export async function getMemberChat(
 ): Promise<Result<ThreadRow | null, ApiError>> {
 	return (
 		await wrapDb(() =>
-			db.agentThread.findFirst({
-				where: {personaId, userId, parentThreadId: null},
-				select: threadSelect,
-			}),
+			db.agentThread.findFirst({...memberChatOf(personaId, userId), select: threadSelect}),
 		)
 	).map((thread) => (thread ? toThread(thread) : null));
 }
@@ -698,7 +675,7 @@ export async function ensureMemberChat(data: {
 			db.$transaction(async (tx) => {
 				await tx.$queryRaw`SELECT "id" FROM "Persona" WHERE "id" = ${personaId} FOR UPDATE`;
 				const existing = await tx.agentThread.findFirst({
-					where: {personaId, userId, parentThreadId: null},
+					...memberChatOf(personaId, userId),
 					select: threadSelect,
 				});
 				if (existing) {
@@ -710,25 +687,24 @@ export async function ensureMemberChat(data: {
 	).map(toThread);
 }
 
-/** The last thing said in a thread, by the person or the agent. */
+/** The last thing said in a chat, by the person or the agent. */
 export type LastMessage = {kind: 'person' | 'assistant'; text: string; createdAt: Date};
 
 /** The persona's last answer in a chat, which the member may not have seen. */
 export type LastAnswer = {id: string; text: string};
 
 /**
- * Marks the thread of the chat the entry is in read up to it, as far as the member was shown it,
- * never back: what the persona said in it after stays unread, and the chat's other threads are
- * read on their own. `Ok(false)` means no such entry in a thread of the chat.
+ * Marks the chat read up to the entry, as far as the member was shown it, never back: what the
+ * persona said in it after stays unread. `Ok(false)` means no such entry in the chat.
  */
-export async function markThreadRead(
+export async function markChatRead(
 	chatId: string,
 	entryId: string,
 ): Promise<Result<boolean, ApiError>> {
 	return (
 		await wrapDb(
 			() =>
-				db.$executeRaw`UPDATE "AgentThread" AS c SET "readSeq" = GREATEST(c."readSeq", e."seq") FROM "AgentEntry" AS e WHERE e."id" = ${entryId} AND c."id" = e."threadId" AND c."parentThreadId" = ${chatId}`,
+				db.$executeRaw`UPDATE "AgentThread" AS c SET "readSeq" = GREATEST(c."readSeq", e."seq") FROM "AgentEntry" AS e WHERE e."id" = ${entryId} AND c."id" = e."threadId" AND c."id" = ${chatId} AND c."subAgentOfId" IS NULL`,
 		)
 	).map((count) => count > 0);
 }
@@ -772,11 +748,11 @@ export function listDraftAttachments(chatId: string): Promise<Result<DraftAttach
 	);
 }
 
-// The member's chat, locked for a change to its input or its threads; null for none, and for a
-// thread, which keeps no input.
+// The member's chat, locked for a change to it; null for none, and for a sub-agent, which keeps no
+// input.
 export async function lockChat(tx: Tx, chatId: string): Promise<ThreadRow | null> {
 	const chat = await lockThread(tx, chatId);
-	return chat && chat.parentThreadId === null ? chat : null;
+	return chat && chat.subAgentOfId === null ? chat : null;
 }
 
 /**
@@ -845,7 +821,7 @@ function sameFile(
  * Keeps what the member typed in their chat and hasn't sent, in place of what was kept; null
  * forgets it. With `order`, the files in the input are kept in that order, as they sit among what
  * was typed, any it doesn't name after them; none are put there or taken out by it. `Ok(false)`
- * means no such chat: a thread keeps none.
+ * means no such chat: a sub-agent keeps none.
  */
 export async function saveChatDraft(
 	chatId: string,
@@ -855,7 +831,7 @@ export async function saveChatDraft(
 	if (order === undefined) {
 		return (
 			await wrapDb(() =>
-				db.agentThread.updateMany({where: {id: chatId, parentThreadId: null}, data: {draft}}),
+				db.agentThread.updateMany({where: {id: chatId, subAgentOfId: null}, data: {draft}}),
 			)
 		).map(({count}) => count > 0);
 	}
@@ -881,9 +857,9 @@ export async function saveChatDraft(
 }
 
 /**
- * The thread's agent as it acts in the thread: signed in as the member whose chat it is of,
- * so it reaches what they see, their own connections and vault beside the shared ones. `Ok(null)`
- * when the agent is gone or revoked.
+ * The agent as it acts in the chat, or in a sub-agent of it: signed in as the member whose chat it
+ * is, so it reaches what they see, their own connections and vault beside the shared ones.
+ * `Ok(null)` when the agent is gone or revoked.
  */
 export async function getThreadAgent(
 	thread: ThreadRow,
@@ -899,8 +875,9 @@ export async function getThreadAgent(
 }
 
 /**
- * The harness and the model chosen for the thread, as kept: its own, picked as it was opened or in
- * it since, or, for one with none, its persona's. `Ok(null)` where the thread or its persona is gone.
+ * The harness and the model that run a chat's turns, as kept: its persona's, whatever they are
+ * now; a sub-agent's, its persona's harness with the model its agent started it on, where it gave
+ * one. `Ok(null)` where the chat or its persona is gone.
  */
 export async function getThreadModel(
 	thread: ThreadRow,
@@ -908,69 +885,21 @@ export async function getThreadModel(
 	const found = await wrapDb(() =>
 		db.agentThread.findUnique({
 			where: {id: thread.id},
-			select: {
-				chosenHarness: true,
-				chosenModel: true,
-				persona: {select: {harness: true, chatModel: true}},
-			},
+			select: {chosenModel: true, persona: {select: {harness: true, chatModel: true}}},
 		}),
 	);
 	return found.map((row) => {
 		if (!row) {
 			return null;
 		}
-		if (row.chosenHarness === null || row.chosenModel === null) {
+		if (thread.subAgentOfId === null || row.chosenModel === null) {
 			return row.persona;
 		}
-		return {harness: row.chosenHarness, chatModel: row.chosenModel};
+		return {harness: row.persona.harness, chatModel: row.chosenModel};
 	});
 }
 
-/** Switches what runs one of the chat's threads from its next turn on, leaving its persona as it is; `Ok(false)` means no such thread of the chat. */
-export async function setThreadModel(
-	chatId: string,
-	threadId: string,
-	model: PersonaModel,
-): Promise<Result<boolean, ApiError>> {
-	return (
-		await wrapDb(() =>
-			db.agentThread.updateMany({
-				where: {id: threadId, parentThreadId: chatId},
-				data: {chosenHarness: model.harness, chosenModel: model.chatModel},
-			}),
-		)
-	).map(({count}) => count > 0);
-}
-
-/** What the member has typed in a thread of their chat and not sent; null with nothing, and for no such thread. */
-export async function getThreadDraft(
-	chatId: string,
-	threadId: string,
-): Promise<Result<string | null, ApiError>> {
-	return (
-		await wrapDb(() =>
-			db.agentThread.findFirst({
-				where: {id: threadId, parentThreadId: chatId},
-				select: {draft: true},
-			}),
-		)
-	).map((thread) => thread?.draft ?? null);
-}
-
-/** What the member has typed in a thread of their chat and not sent, kept in place of what was; null forgets it. False for no such thread. */
-export async function saveThreadDraft(
-	chatId: string,
-	threadId: string,
-	draft: string | null,
-): Promise<Result<boolean, ApiError>> {
-	return (
-		await wrapDb(() =>
-			db.agentThread.updateMany({where: {id: threadId, parentThreadId: chatId}, data: {draft}}),
-		)
-	).map(({count}) => count > 0);
-}
-
-/** The name of the thread's persona; `Ok(null)` where the persona is gone. */
+/** The name of the chat's persona; `Ok(null)` where the persona is gone. */
 export async function getThreadPersonaName(
 	thread: ThreadRow,
 ): Promise<Result<string | null, ApiError>> {
@@ -1028,7 +957,7 @@ export async function listJobEvents(threadId: string): Promise<Result<JobEventRo
 	);
 }
 
-/** A new task for a thread's calls, once the one before was finished while it was at work. */
+/** A new task for the calls of a chat, or a sub-agent, once the one before was finished while it was at work. */
 export async function setThreadTask(
 	threadId: string,
 	taskId: string,
@@ -1038,12 +967,12 @@ export async function setThreadTask(
 	);
 }
 
-// Locks the chat the thread is part of, its own row or, a thread's, its chat's, for the rest of the
-// transaction, and gives the thread as it is; null when there is no such thread.
+// Locks the chat, its own row or, a sub-agent's, its chat's, for the rest of the transaction, and
+// gives the chat or the sub-agent as it is; null when there is no such row.
 export async function lockThread(tx: Tx, threadId: string): Promise<ThreadRow | null> {
 	const rows = await tx.$queryRaw<Array<{id: string}>>`
 		SELECT "id" FROM "AgentThread"
-		WHERE "id" = (SELECT COALESCE("parentThreadId", "id") FROM "AgentThread" WHERE "id" = ${threadId})
+		WHERE "id" = (SELECT COALESCE("subAgentOfId", "id") FROM "AgentThread" WHERE "id" = ${threadId})
 		FOR UPDATE`;
 	if (rows.length === 0) {
 		return null;
@@ -1057,12 +986,8 @@ const TURN_KINDS: AgentJobKind[] = ['inference', 'wake'];
 
 // Queues an inference job for the thread unless a turn, an inference or a wake job, is queued or
 // running already: a wake-up due later runs the model on the log as it is then, what lands
-// meanwhile included, so it is turn enough. Never for a chat, which runs no turns. With the thread
-// locked.
+// meanwhile included, so it is turn enough. With the thread locked.
 async function queueInference(tx: Tx, thread: ThreadRow): Promise<void> {
-	if (thread.parentThreadId === null) {
-		return;
-	}
 	const active = await tx.agentJob.count({
 		where: {threadId: thread.id, kind: {in: TURN_KINDS}, status: {in: ['queued', 'running']}},
 	});
@@ -1188,7 +1113,7 @@ async function finishTask(tx: Tx, thread: ThreadRow, outcome: string): Promise<v
 	});
 }
 
-// A thread's answer without calls, which ends its turn: where a message came while it answered,
+// An answer without calls, which ends the turn: where a message came while it answered,
 // it goes on to read it, its task still under way; otherwise its task is finished with the
 // outcome, until a reply or an alert takes it up again (wakeWith). Nobody else is told. With the
 // thread locked; what is pending is released after, as a job ends (endJob).
@@ -1205,11 +1130,12 @@ async function endTurn(tx: Tx, thread: ThreadRow, end: ThreadEnd, wakes: Wakes):
 	}
 }
 
-// Lands what a sub-agent said in the thread whose agent it works for, as an event carrying the call
-// that started it, which the model reads as the sub-agent's (@proxy/utils/harness-context), and wakes that
-// agent as an alert does (wakeWith): one that stopped takes it up, one asleep is woken, one at work
-// reads it once its current call is answered. Nothing for a thread that is no sub-agent's. With the
-// chat locked, which both threads are of.
+// Lands what a sub-agent said in the chat whose agent it works for, as an event carrying the call
+// that started it, which the model reads as the sub-agent's (@proxy/utils/harness-context), and
+// wakes that agent as an alert does (wakeWith): one that stopped takes it up, one asleep is woken,
+// one at work reads it once its current call is answered. It goes on with the work the sub-agent
+// was started for, so a task of the chat's ended long before is made anew as that work. Nothing
+// for a chat. With the chat locked.
 async function tellParent(
 	tx: Tx,
 	thread: ThreadRow,
@@ -1232,12 +1158,14 @@ async function tellParent(
 		toThread(parent),
 		{kind: 'event', text: `${from}\n\n${said.text}`, callId: thread.parentCallId ?? undefined},
 		wakes,
+		{work: null},
 	);
 }
 
-// Makes a sub-agent of the thread's agent, as a call of its starts one: its task, its thread, in
-// the same chat but not listed there, on the harness and the model the thread is on, its title
-// written as given, and the first entries of its log, which wake it. Its id. With the chat locked.
+// Makes a sub-agent of the chat's agent, as a call of its starts one: its task, its row, which the
+// chat doesn't show, on the persona's harness with the model the call gave or the persona's, its
+// title written as given, and the first entries of its log, which wake it. Its id. With the chat
+// locked.
 async function createSubAgent(
 	tx: Tx,
 	parent: ThreadRow,
@@ -1245,8 +1173,8 @@ async function createSubAgent(
 	wakes: Wakes,
 ): Promise<string> {
 	const now = new Date();
-	// A sub-task of the thread's, which its turn has under way, so the activity log draws the
-	// sub-agent's work under the thread's.
+	// A sub-task of the chat's, which its turn has under way, so the activity log draws the
+	// sub-agent's work under the chat's.
 	const task = await tx.agentTask.create({
 		data: {...start.task, parentId: parent.taskId, createdAt: now, lastActiveAt: now},
 		select: {id: true},
@@ -1254,10 +1182,6 @@ async function createSubAgent(
 	if (parent.taskId !== null) {
 		await tx.agentTask.updateMany({where: {id: parent.taskId}, data: {lastActiveAt: now}});
 	}
-	const chosen = await tx.agentThread.findUnique({
-		where: {id: parent.id},
-		select: {chosenHarness: true, chosenModel: true},
-	});
 	const thread = toThread(
 		await tx.agentThread.create({
 			data: {
@@ -1265,13 +1189,11 @@ async function createSubAgent(
 				agentId: parent.agentId,
 				personaId: parent.personaId,
 				userId: parent.userId,
-				parentThreadId: parent.parentThreadId,
 				subAgentOfId: parent.id,
 				parentCallId: start.callId,
 				title: start.title,
 				taskId: task.id,
-				chosenHarness: chosen?.chosenHarness,
-				chosenModel: start.model ?? chosen?.chosenModel,
+				chosenModel: start.model ?? null,
 			},
 			select: threadSelect,
 		}),
@@ -1282,9 +1204,9 @@ async function createSubAgent(
 	return thread.id;
 }
 
-// Lands a message from the thread's agent in the log of one of its sub-agents, and wakes it as a
-// reply wakes a thread (wakeWith). The sub-agent as it was before the message; null where the
-// thread has no such sub-agent. With the chat locked.
+// Lands a message from the chat's agent in the log of one of its sub-agents, and wakes it as a
+// message wakes a chat (wakeWith), going on with the work it was started for. The sub-agent as it
+// was before the message; null where the chat has no such sub-agent. With the chat locked.
 async function messageSubAgent(
 	tx: Tx,
 	parent: ThreadRow,
@@ -1302,12 +1224,12 @@ async function messageSubAgent(
 	}
 	const {jobs, ...row} = found;
 	const subAgent = {...toThread(row), state: threadState(jobs, now)};
-	await wakeWith(tx, subAgent, entry, wakes, [], now);
+	await wakeWith(tx, subAgent, entry, wakes, {work: null, now});
 	return subAgent;
 }
 
 // What a call planned to be answered at once is answered with, doing what it says first: a
-// sub-agent started or messaged, or the thread a sub-agent works for told. With the chat locked.
+// sub-agent started or messaged, or the chat a sub-agent works for told. With the chat locked.
 async function answerPlanned(
 	tx: Tx,
 	thread: ThreadRow,
@@ -1330,7 +1252,7 @@ async function answerPlanned(
 	return {text: plan.sent, isError: false};
 }
 
-/** The sub-agents the thread's agent started, oldest first, each with what it is up to now. */
+/** The sub-agents the chat's agent started, oldest first, each with what it is up to now. */
 export async function listSubAgents(
 	threadId: string,
 	now = new Date(),
@@ -1349,7 +1271,7 @@ export async function listSubAgents(
 }
 
 /**
- * Starts a sub-agent of the thread's agent from the inference job that runs its turn, where the
+ * Starts a sub-agent of the chat's agent from the inference job that runs its turn, where the
  * harness runs the create_subagent call itself, as completeInference starts one for a planned
  * call. Its id; `Ok(null)` when the job was no longer the worker's, and nothing is written.
  */
@@ -1362,9 +1284,9 @@ export function startSubAgentInline(
 }
 
 /**
- * Sends a message to one of the thread's sub-agents from the inference job that runs its turn,
+ * Sends a message to one of the chat's sub-agents from the inference job that runs its turn,
  * where the harness runs the send_to_subagent call itself. What it got: the sub-agent as it was
- * before the message, or `subAgent` null where the thread has no such sub-agent; `Ok(null)` when
+ * before the message, or `subAgent` null where the chat has no such sub-agent; `Ok(null)` when
  * the job was no longer the worker's, and nothing is sent.
  */
 export function messageSubAgentInline(
@@ -1379,7 +1301,7 @@ export function messageSubAgentInline(
 }
 
 /**
- * Lands what a sub-agent says in the thread it works for, from the inference job that runs the
+ * Lands what a sub-agent says in the chat it works for, from the inference job that runs the
  * sub-agent's turn, where the harness runs the send_to_parent call itself. `Ok(false)` when the
  * job was no longer the worker's, and nothing is sent.
  */
@@ -1394,81 +1316,23 @@ export function tellParentInline(
 	});
 }
 
-// Makes a thread in the chat, with its task, as the member's message opens one; the message is the
-// caller's to land. With the chat locked. It runs on what its persona does now, and goes on with
-// that until the member picks another in it.
-async function openThreadIn(tx: Tx, chat: ThreadRow, opening: ThreadOpening): Promise<ThreadRow> {
-	const persona = await tx.persona.findUnique({
-		where: {id: chat.personaId},
-		select: {harness: true, chatModel: true},
-	});
-	const now = new Date();
-	const task = await tx.agentTask.create({
-		data: {...opening.task, createdAt: now, lastActiveAt: now},
-		select: {id: true},
-	});
-	return toThread(
-		await tx.agentThread.create({
-			data: {
-				orgId: chat.orgId,
-				agentId: chat.agentId,
-				personaId: chat.personaId,
-				userId: chat.userId,
-				parentThreadId: chat.id,
-				title: opening.title,
-				taskId: task.id,
-				chosenHarness: persona?.harness,
-				chosenModel: persona?.chatModel,
-			},
-			select: threadSelect,
-		}),
-	);
-}
-
-/** A thread of a chat as the member's message opens it: its title and its task, as the api composes them from what they said. */
-export type ThreadOpening = {title: string; task: NewAgentTask & {parentId: null}};
-
 /**
- * Opens a thread in the member's chat with what they said, in one transaction: the thread, under
- * the chat, with its task, and their message as its first entry, with the files they attached,
- * which wakes its agent; what they had typed in the chat and not sent goes with it, since this is
- * it sent. `Ok(null)` means no such chat.
+ * Lands what the member says in their chat, with the files they attached, and wakes its agent as
+ * wakeWith does, its task taken up again or, ended long before, made anew as `work`: the piece of
+ * work the message is, as the api composes it from what they said. Sent `fromInput`, from the
+ * chat's own input, what they had typed there and not sent, and the files in it, go with it, since
+ * this is it sent; a message sent from elsewhere, as the command bar sends one, leaves them as they
+ * are. Sending, the member has read the chat: it is read up to their message, so it isn't unread
+ * while the agent works on it; what the agent says after is unread again. `Ok(null)` means no such
+ * chat.
  */
-export async function openThread(
+export async function postMessage(
 	chatId: string,
 	text: string,
-	opening: ThreadOpening,
+	work: TaskWork,
 	wakes: Wakes,
 	attachments: EntryAttachment[] = [],
-): Promise<Result<{thread: ThreadRow; entry: EntryRow} | null, ApiError>> {
-	return wrapDb(() =>
-		db.$transaction(async (tx) => {
-			const chat = await lockChat(tx, chatId);
-			if (!chat) {
-				return null;
-			}
-			await tx.agentThread.update({where: {id: chatId}, data: {draft: null}});
-			await tx.agentEntryAttachment.deleteMany({where: inInput(chatId)});
-			const thread = await openThreadIn(tx, chat, opening);
-			const entry = await appendEntry(tx, thread, {kind: 'person', text}, wakes);
-			await attach(tx, thread.id, entry.id, attachments);
-			return {thread, entry};
-		}),
-	);
-}
-
-/**
- * Lands what the member replied in one of their chat's threads, with the files they attached, and
- * wakes the thread's agent as wakeWith does, its task under way again. Replying, the member has
- * read the thread: it is read up to their reply, so it isn't unread while it works on it; what its
- * agent says after is unread again. `Ok(null)` means no such thread of the chat.
- */
-export async function replyInThread(
-	chatId: string,
-	threadId: string,
-	text: string,
-	wakes: Wakes,
-	attachments: EntryAttachment[] = [],
+	fromInput = false,
 ): Promise<Result<EntryRow | null, ApiError>> {
 	return wrapDb(() =>
 		db.$transaction(async (tx) => {
@@ -1476,31 +1340,26 @@ export async function replyInThread(
 			if (!chat) {
 				return null;
 			}
-			const found = await tx.agentThread.findFirst({
-				where: {id: threadId, parentThreadId: chat.id},
-				select: threadSelect,
-			});
-			if (!found) {
-				return null;
+			if (fromInput) {
+				await tx.agentThread.update({where: {id: chatId}, data: {draft: null}});
+				await tx.agentEntryAttachment.deleteMany({where: inInput(chatId)});
 			}
-			// What was typed for the reply is sent with it.
-			await tx.agentThread.update({where: {id: threadId}, data: {draft: null}});
-			const entry = await wakeWith(tx, toThread(found), {kind: 'person', text}, wakes, attachments);
-			// Every answer in the thread came before the reply, whose seq is past theirs even where
+			const entry = await wakeWith(tx, chat, {kind: 'person', text}, wakes, {work, attachments});
+			// Every answer in the chat came before the message, whose seq is past theirs even where
 			// it waits pending, to be numbered again as it is released after them.
-			await tx.$executeRaw`UPDATE "AgentThread" SET "readSeq" = GREATEST("readSeq", ${entry.seq}) WHERE "id" = ${threadId}`;
+			await tx.$executeRaw`UPDATE "AgentThread" SET "readSeq" = GREATEST("readSeq", ${entry.seq}) WHERE "id" = ${chatId}`;
 			return entry;
 		}),
 	);
 }
 
-/** An entry as a thread shows it: what was said, by whom and when, without what the model was sent or how it ran. */
+/** An entry as the chat shows it: what was said, by whom and when, without what the model was sent or how it ran. */
 export type ShownEntryRow = Pick<
 	EntryRow,
 	'id' | 'seq' | 'kind' | 'pending' | 'text' | 'toolCalls' | 'callId' | 'isError' | 'createdAt'
 >;
 
-// The columns of an entry a thread shows it by, as `ShownEntryRow` has them: not the system prompt
+// The columns of an entry the chat shows it by, as `ShownEntryRow` has them: not the system prompt
 // each answer keeps, which is long, nor the rest of how it was run.
 const shownEntrySelect = {
 	id: true,
@@ -1514,21 +1373,18 @@ const shownEntrySelect = {
 	createdAt: true,
 } as const;
 
-/**
- * One of a chat's threads, with what it is up to, the entries of it the member sees, and the files
- * attached to them; as the chat lists it (listChatThreads), the files of what opened it alone.
- */
-export type ChatThreadRow = ThreadRow & {
+/** The member's chat as it is shown, with what its agent is up to, the entries of it they see, and the files attached to them. */
+export type ChatRow = ThreadRow & {
 	state: ThreadState;
-	// How many of the member's alerts come to the thread.
+	// How many of the member's alerts come to the chat.
 	alerts: number;
 	entries: ShownEntryRow[];
 	attachments: AttachmentRow[];
-	// The sub-agents its agent started, each by its thread, its title and the call that started it.
+	// The sub-agents its agent started, each by its row, its title and the call that started it.
 	subAgents: ShownSubAgentRow[];
 };
 
-/** A sub-agent as the thread that started it shows it: its thread, its title, and the call that started it. */
+/** A sub-agent as the chat shows it: its row, its title, the call that started it, and what it is up to. */
 export type ShownSubAgentRow = {
 	id: string;
 	title: string | null;
@@ -1542,10 +1398,10 @@ function withCall(tool: string): Prisma.AgentEntryWhereInput {
 	return {kind: 'assistant', toolCalls: {contains: `"name":${JSON.stringify(tool)}`}};
 }
 
-// What of a thread the member sees in it: what they said, the events that came into it, what its
+// What of a chat the member sees in it: what they said, the events that came into it, what its
 // agent answered in words, and its answers that made a call of one of `calls`, which the member
 // sees as what the call said. Not the other calls, their results or the summaries.
-function shownInThread(calls: string[]): Prisma.AgentEntryWhereInput {
+function shownInChat(calls: string[]): Prisma.AgentEntryWhereInput {
 	return {
 		OR: [
 			{kind: 'person'},
@@ -1556,103 +1412,55 @@ function shownInThread(calls: string[]): Prisma.AgentEntryWhereInput {
 	};
 }
 
-// The threads `where` picks, oldest first, as ChatThreadRow has them, with the
-// files of every entry shown, or of the first alone, what opened the thread.
-async function readChatThreads(
-	where: Prisma.AgentThreadWhereInput,
+/**
+ * The member's chat, as ChatRow has it: what its agent is up to, the entries of it the member
+ * sees, in order, what is pending last, the answers that made a call of one of `calls` among them,
+ * the files attached to every one of them, and the sub-agents its agent started. `Ok(null)` for no
+ * such chat.
+ */
+export async function getChat(
+	chatId: string,
 	calls: string[],
-	now: Date,
-	files: 'all' | 'opener',
-): Promise<Result<ChatThreadRow[], ApiError>> {
+	now = new Date(),
+): Promise<Result<ChatRow | null, ApiError>> {
 	return wrapDb(async () => {
-		const threads = await db.agentThread.findMany({
-			where,
+		const chat = await db.agentThread.findFirst({
+			where: {id: chatId, subAgentOfId: null},
 			select: {
 				...threadSelect,
 				jobs: openJobsSelect,
-				_count: {select: {alerts: true}},
+				_count: {select: {chatAlerts: true}},
 				entries: {
-					where: shownInThread(calls),
+					where: shownInChat(calls),
 					select: shownEntrySelect,
 					orderBy: [{pending: 'asc'}, {seq: 'asc'}],
 				},
 			},
-			orderBy: {createdAt: 'asc'},
 		});
-		const attachments = await attachmentsOf(
-			threads.flatMap(({entries}) =>
-				(files === 'opener' ? entries.slice(0, 1) : entries).map((entry) => entry.id),
-			),
-		);
-		const subAgents = await db.agentThread.findMany({
-			where: {subAgentOfId: {in: threads.map((thread) => thread.id)}},
-			select: {id: true, title: true, parentCallId: true, subAgentOfId: true, jobs: openJobsSelect},
-			orderBy: {createdAt: 'asc'},
-		});
-		return threads.map(({jobs, entries, _count, ...thread}) => {
-			const shown = new Set(entries.map((entry) => entry.id));
-			return {
-				subAgents: subAgents.flatMap(({subAgentOfId, jobs: subJobs, ...subAgent}) =>
-					subAgentOfId === thread.id ? [{...subAgent, state: threadState(subJobs, now)}] : [],
-				),
-				...toThread(thread),
-				state: threadState(jobs, now),
-				alerts: _count.alerts,
-				entries: entries.map((entry) => ({...entry, toolCalls: toToolCalls(entry.toolCalls)})),
-				attachments: attachments.filter((attachment) => shown.has(attachment.entryId)),
-			};
-		});
+		if (!chat) {
+			return null;
+		}
+		const {jobs, entries, _count, ...row} = chat;
+		const [attachments, subAgents] = await Promise.all([
+			attachmentsOf(entries.map((entry) => entry.id)),
+			db.agentThread.findMany({
+				where: {subAgentOfId: chat.id},
+				select: {id: true, title: true, parentCallId: true, jobs: openJobsSelect},
+				orderBy: {createdAt: 'asc'},
+			}),
+		]);
+		return {
+			...toThread(row),
+			state: threadState(jobs, now),
+			alerts: _count.chatAlerts,
+			entries: entries.map((entry) => ({...entry, toolCalls: toToolCalls(entry.toolCalls)})),
+			attachments,
+			subAgents: subAgents.map(({jobs: subJobs, ...subAgent}) => ({
+				...subAgent,
+				state: threadState(subJobs, now),
+			})),
+		};
 	});
-}
-
-/**
- * The chat's threads, oldest first, each with what it is up to, the entries of it the member sees,
- * in order, what is pending last, the answers that made a call of one of `calls` among them, and
- * the files attached to what opened it, which is all of them a list shows.
- */
-export function listChatThreads(
-	chatId: string,
-	calls: string[],
-	now = new Date(),
-): Promise<Result<ChatThreadRow[], ApiError>> {
-	return readChatThreads({parentThreadId: chatId, subAgentOfId: null}, calls, now, 'opener');
-}
-
-/** One of the chat's threads, as listChatThreads has it, with the files attached to every entry of it; `Ok(null)` for no such thread of the chat. */
-export async function getChatThread(
-	chatId: string,
-	threadId: string,
-	calls: string[],
-	now = new Date(),
-): Promise<Result<ChatThreadRow | null, ApiError>> {
-	return (await readChatThreads({id: threadId, parentThreadId: chatId}, calls, now, 'all')).map(
-		(threads) => threads[0] ?? null,
-	);
-}
-
-/**
- * One of the member's threads in the organization, whichever persona's chat it is of, as
- * getChatThread has it: what their Chat connection reads one by (chat.ts). `Ok(null)` for no such
- * thread of theirs.
- */
-export async function getMemberThread(
-	member: {orgId: string; userId: string},
-	threadId: string,
-	calls: string[],
-	now = new Date(),
-): Promise<Result<ChatThreadRow | null, ApiError>> {
-	const where = {...member, id: threadId, parentThreadId: {not: null}};
-	return (await readChatThreads(where, calls, now, 'all')).map((threads) => threads[0] ?? null);
-}
-
-/** Whether the chat has the thread: what a write into one asks first, without reading it. */
-export async function hasChatThread(
-	chatId: string,
-	threadId: string,
-): Promise<Result<boolean, ApiError>> {
-	return (
-		await wrapDb(() => db.agentThread.count({where: {id: threadId, parentThreadId: chatId}}))
-	).map((count) => count > 0);
 }
 
 // Keeps the files an entry goes with, in the order given.
@@ -1683,15 +1491,16 @@ const attachmentSelect = {
 } as const;
 
 /**
- * A file attached to an entry of a thread's log, with the entry it is attached to, and whether the
+ * A file attached to an entry of a chat's log, with the entry it is attached to, and whether the
  * version attached is gone from its drive since, deleted for good with the file out of the trash
  * or with the drive: only what the log kept of it is left then.
  */
 export type AttachmentRow = EntryAttachment & {entryId: string; gone: boolean};
 
 /**
- * The files of a thread's log, each with the entry it goes with, in the order attached: what the
- * person attached to what they said, and the files the agent showed them in its answers.
+ * The files of a chat's log, or a sub-agent's, each with the entry it goes with, in the order
+ * attached: what the person attached to what they said, and the files the agent showed them in its
+ * answers.
  */
 export function listAttachments(threadId: string): Promise<Result<AttachmentRow[], ApiError>> {
 	return wrapDb(() => attachmentsIn([threadId]));
@@ -1733,8 +1542,8 @@ async function attachmentsWhere(
 }
 
 /**
- * Whether the person attached the version of the file in the thread whose task it is. False for a
- * task that is no thread's. A file the agent showed them hands nothing over: the agent could read
+ * Whether the person attached the version of the file in the chat whose task it is now. False for
+ * a task that is no chat's. A file the agent showed them hands nothing over: the agent could read
  * it already.
  */
 export async function isAttachedForTask(
@@ -1758,7 +1567,7 @@ export async function isAttachedForTask(
 	});
 }
 
-/** A job as a worker claimed it, with whether it is a turn of a thread on the harness the claim was told is capped. */
+/** A job as a worker claimed it, with whether it is a turn of a chat, or a sub-agent, whose persona runs on the harness the claim was told is capped. */
 export type ClaimedJob = JobRow & {capped: boolean};
 
 /** The harness whose turns a worker runs only so many of at once, by its id, and whether the worker has no room for another. */
@@ -1815,7 +1624,7 @@ export async function claimJob(
 								SELECT 1 FROM "AgentThread" thread
 								JOIN "Persona" persona ON persona."id" = thread."personaId"
 								WHERE thread."id" = job."threadId"
-									AND COALESCE(thread."chosenHarness", persona."harness") = ${capped?.harness ?? ''}
+									AND persona."harness" = ${capped?.harness ?? ''}
 							)
 						)
 					ORDER BY job."runAt" ASC
@@ -1834,13 +1643,7 @@ export async function claimJob(
 				return {...job, capped: false};
 			}
 			const turns = await tx.agentThread.count({
-				where: {
-					id: job.threadId,
-					OR: [
-						{chosenHarness: capped.harness},
-						{chosenHarness: null, persona: {harness: capped.harness}},
-					],
-				},
+				where: {id: job.threadId, persona: {harness: capped.harness}},
 			});
 			return {...job, capped: turns > 0};
 		}),
@@ -2202,24 +2005,34 @@ export function writeInline<T, A>(
 	);
 }
 
+/** A piece of work as a task is made for it: a few words as its heading, and what was asked. */
+export type TaskWork = {title: string; goal: string};
+
 /**
- * Lands what wakes a thread's agent, the member's reply or an alert's event, with the files it
- * goes with, and wakes it: one that had stopped takes it up, its task under way again
- * (takeUpTask); one at work reads it once its current call is answered; and one asleep is woken
- * now, its sleep's job due now, which answers the sleep as any wake-up does, the message after it,
- * or its wake-up due now, which reads the message. With the thread locked.
+ * How what wakes an agent takes up its task (takeUpTask): as `work`, the message or the alert
+ * that wakes it, where a new one is made; null where it goes on with the work the task before was
+ * for, as a sub-agent does, and its chat where a sub-agent answers. With the files the entry goes
+ * with, and the time it lands.
+ */
+export type Waking = {work: TaskWork | null; attachments?: EntryAttachment[]; now?: Date};
+
+/**
+ * Lands what wakes an agent, the member's message, an alert's event, or a message between a chat's
+ * agent and a sub-agent, with the files it goes with, and wakes it: one that had stopped takes it
+ * up, its task under way again or made anew (takeUpTask); one at work reads it once its current
+ * call is answered; and one asleep is woken now, its sleep's job due now, which answers the sleep
+ * as any wake-up does, the message after it, or its wake-up due now, which reads the message. With
+ * the chat locked.
  */
 export async function wakeWith(
 	tx: Tx,
 	thread: ThreadRow,
 	entry: NewEntry & {callId?: string},
 	wakes: Wakes,
-	attachments: EntryAttachment[] = [],
-	now = new Date(),
+	waking: Waking,
 ): Promise<EntryRow> {
-	if (thread.taskId !== null) {
-		await takeUpTask(tx, {...thread, taskId: thread.taskId}, now);
-	}
+	const now = waking.now ?? new Date();
+	await takeUpTask(tx, thread, waking.work, now);
 	// Only a sleep's job, the sleep's own or the wake-up that answers it, is due later; one a worker
 	// has claimed is no longer queued, and answers as it would.
 	await tx.agentJob.updateMany({
@@ -2227,52 +2040,63 @@ export async function wakeWith(
 		data: {runAt: now},
 	});
 	const appended = await appendEntry(tx, thread, entry, wakes);
-	await attach(tx, thread.id, appended.id, attachments);
+	await attach(tx, thread.id, appended.id, waking.attachments);
 	return appended;
 }
 
-// Puts the thread's task under way again from `now`, as a reply or an alert wakes it. One that
-// ended, finished or left open, more than 20 minutes before stays as it was, and a new one for the
-// same work takes its place, so a task long over isn't drawn as under way again
-// (@proxy/utils/tasks). With the thread locked.
-async function takeUpTask(tx: Tx, thread: ThreadRow & {taskId: string}, now: Date): Promise<void> {
-	const task = await tx.agentTask.findUnique({
-		where: {id: thread.taskId},
-		select: {
-			orgId: true,
-			agentId: true,
-			ownerUserId: true,
-			personaId: true,
-			title: true,
-			goal: true,
-			via: true,
-			finishedAt: true,
-			lastActiveAt: true,
-		},
-	});
-	if (task === null) {
-		return;
-	}
-	if (!taskEndedLongAgo(task, now)) {
+// Puts the task of the chat, or the sub-agent, under way again from `now`, as what lands wakes it.
+// One that ended, finished or left open, more than 20 minutes before stays as it was, and a new one
+// takes its place, so a task long over isn't drawn as under way again (@proxy/utils/tasks): for
+// `work`, what woke it, or, with none, for the same work as the one before. A chat with none yet, as
+// before anything was said in it, gets one for `work`. A sub-agent's stays under its chat's, under
+// the task the chat has now. With the chat locked.
+async function takeUpTask(
+	tx: Tx,
+	thread: ThreadRow,
+	work: TaskWork | null,
+	now: Date,
+): Promise<void> {
+	const {taskId} = thread;
+	const task =
+		taskId === null
+			? null
+			: await tx.agentTask.findUnique({
+					where: {id: taskId},
+					select: {title: true, goal: true, finishedAt: true, lastActiveAt: true},
+				});
+	if (taskId !== null && task !== null && !taskEndedLongAgo(task, now)) {
 		await tx.agentTask.updateMany({
-			where: {id: thread.taskId},
+			where: {id: taskId},
 			data: {finishedAt: null, outcome: null, lastActiveAt: now},
 		});
 		return;
 	}
-	const {finishedAt: _finishedAt, lastActiveAt: _lastActiveAt, ...work} = task;
-	// A sub-agent's stays under the thread it works for, under the task that thread has now.
+	const fresh = work ?? (task === null ? null : {title: task.title, goal: task.goal});
+	if (fresh === null) {
+		return;
+	}
 	const parent =
 		thread.subAgentOfId === null
 			? null
 			: await tx.agentThread.findUnique({where: {id: thread.subAgentOfId}, select: {taskId: true}});
-	const fresh = await tx.agentTask.create({
-		data: {...work, parentId: parent?.taskId ?? null, createdAt: now, lastActiveAt: now},
+	const made = await tx.agentTask.create({
+		data: {
+			orgId: thread.orgId,
+			agentId: thread.agentId,
+			ownerUserId: thread.userId,
+			personaId: thread.personaId,
+			parentId: parent?.taskId ?? null,
+			title: fresh.title,
+			goal: fresh.goal,
+			via: 'harness',
+			createdAt: now,
+			lastActiveAt: now,
+		},
 		select: {id: true},
 	});
 	await tx.agentThread.update({
 		where: {id: thread.id},
-		data: {taskId: fresh.id},
+		data: {taskId: made.id},
 		select: {id: true},
 	});
 }

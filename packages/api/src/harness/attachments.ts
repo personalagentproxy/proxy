@@ -13,7 +13,7 @@ import type {OrgViewer} from '../utils/user-org';
 /**
  * Files in a chat: what the person attaches to what they say. A file attached is one of a drive's
  * (native/files), named by its connection, its id there and the version it held when it was
- * attached, which is what the thread goes on meaning; the log keeps its name, kind and size as
+ * attached, which is what the chat goes on meaning; the log keeps its name, kind and size as
  * they were, and the first of its text. A file put in a chat's input is uploaded
  * at once and kept there, as what is typed is kept as the draft, so it is there on any device
  * until the message it goes with is sent. The person sees it with what they said; the model
@@ -30,7 +30,7 @@ import type {OrgViewer} from '../utils/user-org';
 export type AttachmentRef = z.infer<typeof postMessageBodySchema>['attachments'][number];
 
 export type ChatFiles = {
-	/** A file uploaded from the chat's input, or a thread's, into the person's own drive, to be attached to what they say next: the request's body is the file. */
+	/** A file uploaded from the chat's input into the person's own drive, to be attached to what they say next: the request's body is the file. */
 	upload: (viewer: OrgViewer, persona: {name: string}, request: AuthenticatedRequest) => Promise<Result<ChatAttachment, ApiError>>;
 	/** A file `upload` put in the person's drive taken out again for good, as when the input it was for refused it. */
 	discard: (viewer: OrgViewer, attachment: Pick<ChatAttachment, 'connectionId' | 'fileId'>) => Promise<Result<void, ApiError>>;

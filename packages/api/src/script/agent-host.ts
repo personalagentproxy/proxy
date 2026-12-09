@@ -32,7 +32,7 @@ import type {PapAnswer, ScriptHost} from './run-script';
  * - `pap.upload()`: a URL to PUT files to, each made a blob of the agent's (blobs/).
  * - `pap.download(blob)`: a URL to GET one of the agent's blobs from.
  * The task is the run's: the one it was started for, or the one the script started, kept here,
- * so a script can only use its agent's own, as any call can. The built-in agent's threads
+ * so a script can only use its agent's own, as any call can. The built-in agent's chats
  * have a task the loop keeps for them, so theirs start and finish none. Code in a sandbox calling
  * these over HTTP (cli/route.ts) has its task fixed by its token too, and reaches no Sandboxes
  * connection: `connections` leaves them out, and their tools are refused.
