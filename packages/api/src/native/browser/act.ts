@@ -1,3 +1,5 @@
+import {setTimeout as sleep} from 'node:timers/promises';
+
 import type {CDPSession, Page} from 'playwright-core';
 import {Err, Ok, Result} from 'ts-results-es';
 import {z} from 'zod';
@@ -17,7 +19,9 @@ import {NAVIGATION_MS, readPage, SETTLE_MS} from './page';
 /** What an agent does on the page: a click, typing (pressing Enter after with `submit`), a choice. */
 export type Step = {kind: 'click'; ref: number} | {kind: 'type'; ref: number; text: string; submit: boolean} | {kind: 'select'; ref: number; option: string};
 
-// How long a step is watched for opening a page, also the moment a page is given to react to it.
+// How long a step is watched for opening a page once it is done, also the moment a page is given
+// to react to it. Counted from the end of the step, not its start: over a browser far off, a click
+// alone takes a few round trips, and Playwright hears of the tab it opened a few more after.
 const REACT_MS = 1_000;
 
 // The page's own script, run on an element: each a function of its own, named, `this` the element.
@@ -243,17 +247,18 @@ type Started = {kind: 'navigation'} | {kind: 'tab'; page: Page} | {kind: 'none'}
  * was watched in. The page the step left the agent on, the new tab where it opened one.
  */
 async function pressAndSettle(page: Page, press: () => Promise<Result<void, ApiError>>): Promise<Result<Page, ApiError>> {
-	// Watched from before the press, and handled at once, so that neither is left failing unheard.
+	// Watched from before the press, and handled at once, so that neither is left failing unheard;
+	// given up on a moment after the press is done (REACT_MS), or as the connection closes.
 	// A new tab is this page's own, never one another task's tab opened meanwhile.
-	const navigation = page.waitForEvent('request', {predicate: (request) => request.isNavigationRequest() && request.frame() === page.mainFrame(), timeout: REACT_MS});
-	const popup = page.waitForEvent('popup', {timeout: REACT_MS});
+	const navigation = page.waitForEvent('request', {predicate: (request) => request.isNavigationRequest() && request.frame() === page.mainFrame(), timeout: NAVIGATION_MS});
+	const popup = page.waitForEvent('popup', {timeout: NAVIGATION_MS});
 	const started = Promise.any<Started>([navigation.then(() => ({kind: 'navigation'})), popup.then((tab) => ({kind: 'tab', page: tab}))]).catch((): Started => ({kind: 'none'}));
 	const loaded = page.waitForEvent('domcontentloaded', {timeout: NAVIGATION_MS}).catch(() => undefined);
 	const pressed = await press();
 	if (pressed.isErr()) {
 		return pressed;
 	}
-	const what = await started;
+	const what = await Promise.race([started, sleep(REACT_MS, {kind: 'none'} satisfies Started)]);
 	if (what.kind === 'none') {
 		return Ok(page);
 	}

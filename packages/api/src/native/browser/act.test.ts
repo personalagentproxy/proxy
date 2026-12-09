@@ -1,3 +1,5 @@
+import {setTimeout as sleep} from 'node:timers/promises';
+
 import {beforeEach, describe, expect, mock, test} from 'bun:test';
 import type {Page} from 'playwright-core';
 import {Err, Ok, type Result} from 'ts-results-es';
@@ -32,8 +34,12 @@ type FakeElement = {
 };
 
 let elements = new Map<number, FakeElement>();
-// What a press starts: nothing, a page in the tab, or a new tab.
-let starts: 'none' | 'navigation' | 'tab' = 'none';
+// What a press starts: nothing, a page in the tab, or a new tab, at once or, as Playwright hears of
+// one over a browser far off, a while after the mouse is let go.
+let starts: 'none' | 'navigation' | 'tab' | 'late tab' = 'none';
+// How long the browser takes to answer the mouse being pressed, and the mouse let go.
+let pressMs = 0;
+let letGo = Promise.withResolvers<void>();
 const sent: Array<[string, Record<string, unknown>]> = [];
 const waited: string[] = [];
 
@@ -125,6 +131,12 @@ function answer(method: string, params: Record<string, unknown>): Record<string,
 const cdp = {
 	send: async (method: string, params: Record<string, unknown> = {}) => {
 		sent.push([method, params]);
+		if (params.type === 'mousePressed') {
+			await sleep(pressMs);
+		}
+		if (params.type === 'mouseReleased') {
+			letGo.resolve();
+		}
 		return answer(method, params);
 	},
 	detach: async () => undefined,
@@ -141,9 +153,13 @@ const page = {
 	url: () => 'https://shop.example.com/cart',
 	context: () => context,
 	waitForLoadState: async (state: string) => void waited.push(`page ${state}`),
-	waitForEvent: (event: string) => {
+	waitForEvent: (event: string, options?: {timeout?: number}) => {
 		if (event === 'request') {
 			return starts === 'navigation' ? Promise.resolve({}) : Promise.reject(new Error('Timeout'));
+		}
+		if (event === 'popup' && starts === 'late tab') {
+			const timedOut = sleep(options?.timeout ?? 30_000, undefined, {ref: false}).then(() => Promise.reject(new Error('Timeout')));
+			return Promise.race([letGo.promise.then(() => sleep(300, newTab)), timedOut]);
 		}
 		if (event === 'popup') {
 			return starts === 'tab' ? Promise.resolve(newTab) : Promise.reject(new Error('Timeout'));
@@ -174,6 +190,8 @@ function message(result: Result<string, ApiError>): string {
 beforeEach(() => {
 	mock.clearAllMocks();
 	starts = 'none';
+	pressMs = 0;
+	letGo = Promise.withResolvers<void>();
 	sent.length = 0;
 	waited.length = 0;
 	elements = new Map<number, FakeElement>([
@@ -223,6 +241,14 @@ describe('a click', () => {
 		starts = 'tab';
 		expect((await act(page, {kind: 'click', ref: 13}, keep)).isOk()).toBe(true);
 		expect(waited.slice(-2)).toEqual(['tab domcontentloaded', 'tab networkidle']);
+		expect(readPage).toHaveBeenLastCalledWith(newTab, 1);
+		expect(keep.mock.calls).toEqual([[newTab as never]]);
+	});
+
+	test('answers with the tab it opened where the click itself took most of the moment it is watched for', async () => {
+		starts = 'late tab';
+		pressMs = 900;
+		expect((await act(page, {kind: 'click', ref: 13}, keep)).isOk()).toBe(true);
 		expect(readPage).toHaveBeenLastCalledWith(newTab, 1);
 		expect(keep.mock.calls).toEqual([[newTab as never]]);
 	});
