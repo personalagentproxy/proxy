@@ -650,7 +650,7 @@ function addRow(drive: Drive, ref: {fileId: string; sheetId: number}, values: Re
 function folderOf(token: string, ref: FileRef, spreadsheet: string): Promise<Result<DriveFolder, ApiError>> {
 	if (ref.kind === 'place') {
 		if (ref.place.id !== MY_DRIVE.id) {
-			return refuse(`Nothing can be made in ${ref.place.name}: make it in a folder, My Drive or a shared drive`);
+			return refuse(`Nothing can go in ${ref.place.name}: put it in a folder, My Drive or a shared drive`);
 		}
 		return Promise.resolve(Ok({id: MY_DRIVE.id, driveId: null}));
 	}
@@ -670,7 +670,7 @@ function folderOf(token: string, ref: FileRef, spreadsheet: string): Promise<Res
 			return $(Err(ApiErr.validationError(spreadsheet)));
 		}
 		if (kind !== 'Folder') {
-			return $(Err(ApiErr.validationError(`A ${kind.toLowerCase()} holds nothing: make it in a folder`)));
+			return $(Err(ApiErr.validationError(`A ${kind.toLowerCase()} holds nothing: put it in a folder`)));
 		}
 		return {id: file.id, driveId: file.driveId ?? null};
 	});
