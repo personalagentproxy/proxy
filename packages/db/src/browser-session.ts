@@ -157,12 +157,14 @@ function takeLease(connectionId: string, holder: string): Promise<Result<boolean
 
 /**
  * What `use` came to holding the profile's lease, so changes to its browser are made one after the
- * other: waited for up to half a minute, then refused as busy; released however `use` ends. Nothing
- * of the database is held meanwhile, so `use` reaches the browser over the network (LEASE).
+ * other: waited for up to half a minute, then refused as busy; released however `use` ends, or
+ * sooner where `use` lets go of it with `release`, done changing the browser but not with what it
+ * does in it. Nothing of the database is held meanwhile, so `use` reaches the browser over the
+ * network (LEASE).
  */
 export function withProfileLock<T>(
 	connectionId: string,
-	use: (rows: ProfileRows) => Promise<Result<T, ApiError>>,
+	use: (rows: ProfileRows, release: () => Promise<void>) => Promise<Result<T, ApiError>>,
 ): Promise<Result<T, ApiError>> {
 	return Do(async ($) => {
 		const holder = randomUUID();
@@ -175,11 +177,13 @@ export function withProfileLock<T>(
 			await sleep(pause);
 			pause = Math.min(pause * 2, 1_000);
 		}
-		const release = () =>
-			wrapDb(() => db.browserProfileLock.deleteMany({where: {connectionId, holder}}));
+		// Only this holder's lease is let go, so letting go again after another took it changes nothing.
+		const release = async () => {
+			await wrapDb(() => db.browserProfileLock.deleteMany({where: {connectionId, holder}}));
+		};
 		return $(
 			await Promise.resolve()
-				.then(() => use(profileRows(connectionId)))
+				.then(() => use(profileRows(connectionId), release))
 				.finally(release),
 		);
 	});

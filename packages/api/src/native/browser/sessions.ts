@@ -23,10 +23,12 @@ import {closeTargets, listTargets, openedBy, openPage, pageOf, targetIdOf, type 
  * in its newest tab, or one a task above it still under way holds (../lease.ts), opened by its first
  * call, the browser started where none runs with the sign-ins kept restored; a tab its pages open
  * is the task's too. An agent hands its tab over for a step only a person can do, the task's tools
- * refused until the person whose profile it is gives it back; they open tabs of their own too. What the browser holds is saved as the connection's credential whenever a tab
- * closes or is given back, and the browser closes once it has no tabs left. Each change to the
- * browser holds the profile's lease (`withProfileLock`); using a tab doesn't, so tasks browse at
- * once. Every call reaches the browser anew, so either api instance serves it.
+ * refused until the person whose profile it is gives it back; they open tabs of their own too. What
+ * the browser holds is saved as the connection's credential whenever a tab closes or is given back,
+ * and the browser closes once it has no tabs left. Every call reaches the browser anew, so either
+ * api instance serves it. Each change to the browser takes the profile's lease once, first
+ * (`withProfileLock`), then reaches the browser and connects to it, so what it reads of the browser
+ * stays so until it lets go; using a tab doesn't take it, so tasks browse at once.
  */
 
 const NOT_SET_UP = 'Browser profiles are not set up on this server: there is no browser backend.';
@@ -99,14 +101,10 @@ function saveSignIns(rows: ProfileRows, session: BrowserSessionRow, context: Bro
 	});
 }
 
-// Under the lease: the profile's browser, the one running, or a new one with the sign-ins kept so
-// far restored into it; one not recorded or restored is not left behind.
-function runBrowser(rows: ProfileRows, orgId: string): Promise<Result<Reached, ApiError>> {
+// Under the lease, where no browser runs: a new one, with the sign-ins kept so far restored into it;
+// one not recorded or restored is not left behind.
+function startBrowser(rows: ProfileRows, orgId: string): Promise<Result<Reached, ApiError>> {
 	return Do(async ($) => {
-		const running = $(await reachBrowser(rows));
-		if (running !== null) {
-			return running;
-		}
 		const backend = $(await requireBackend());
 		const id = randomBytes(10).toString('hex');
 		const backendRef = $(await backend.create({tenant: orgId, sessionId: id}));
@@ -142,30 +140,20 @@ function readOpen(rows: ProfileRows, session: BrowserSessionRow, browser: Browse
 	});
 }
 
-// Under the lease, in the browser `reached`: a tab whose `whose` says, on a blank page: on a browser
-// just started, the one it opened with. For a task, the tab another call of it opened meanwhile,
-// where one did. Refused where the browser closed meanwhile.
-function openTab(rows: ProfileRows, reached: Reached, context: BrowserContext, browser: Browser, whose: Omit<NewBrowserTab, 'targetId'>): Promise<Result<BrowserTabRow, ApiError>> {
-	return Do(async ($) => {
-		const session = $(await rows.session());
-		if (session?.id !== reached.session.id) {
-			return $(Err(ApiErr.conflict(BROWSER_CLOSED)));
-		}
-		const open = $(await readOpen(rows, session, browser));
-		const tasks = whose.heldByTaskId === null ? undefined : open.tabs.findLast((each) => each.heldByTaskId === whose.heldByTaskId && each.controller === 'agent');
-		if (tasks !== undefined) {
-			return tasks;
-		}
-		const first = reached.started ? open.targets.find((target) => !open.tabs.some((tab) => tab.targetId === target.targetId)) : undefined;
-		const targetId = first?.targetId ?? $(await openPage(context));
-		const [recorded] = $(await rows.recordTabs(session.id, [{...whose, targetId}]));
-		return $(requirePresent(recorded, ApiErr.conflict(BROWSER_CLOSED)));
-	});
+// Under the lease: the profile's browser, the one running, or one started for it.
+function runningBrowser(rows: ProfileRows, orgId: string): Promise<Result<Reached, ApiError>> {
+	return Do(async ($) => $(await reachBrowser(rows)) ?? $(await startBrowser(rows, orgId)));
 }
 
-// The profile's browser reached, started holding the lease where none runs.
-function startedBrowser(connection: StoredConnectionRow, running: Reached | null): Promise<Result<Reached, ApiError>> {
-	return running === null ? withProfileLock(connection.id, (rows) => runBrowser(rows, connection.orgId)) : Promise.resolve(Ok(running));
+// Under the lease, in the browser `reached`, `open` as it is: a new tab whose `whose` says, on a
+// blank page: on a browser just started, the one it opened with.
+function newTab(rows: ProfileRows, reached: Reached, open: Open, context: BrowserContext, whose: Omit<NewBrowserTab, 'targetId'>): Promise<Result<BrowserTabRow, ApiError>> {
+	return Do(async ($) => {
+		const first = reached.started ? open.targets.find((target) => !open.tabs.some((tab) => tab.targetId === target.targetId)) : undefined;
+		const targetId = first?.targetId ?? $(await openPage(context));
+		const [recorded] = $(await rows.recordTabs(reached.session.id, [{...whose, targetId}]));
+		return $(requirePresent(recorded, ApiErr.conflict(BROWSER_CLOSED)));
+	});
 }
 
 // Under the lease: what the browser holds saved, then the tabs `pick` chooses closed, with the popups
@@ -250,12 +238,21 @@ export function browserView(connectionId: string): Promise<Result<BrowserView, A
 
 /** A tab of the person's own in the profile's browser, on a blank page, to sign in to sites in through its live view; the browser started where none runs. */
 export function openTabForPerson(connection: StoredConnectionRow): Promise<Result<{id: string}, ApiError>> {
-	return Do(async ($) => {
-		const reached = $(await startedBrowser(connection, $(await reachBrowser(profileRows(connection.id)))));
-		const whose = {heldByTaskId: null, controller: 'person' as const};
-		const tab = $(await inBrowser(reached.cdpUrl, (context, browser) => withProfileLock(connection.id, (rows) => openTab(rows, reached, context, browser, whose))));
-		return {id: tab.id};
-	});
+	return withProfileLock(connection.id, (rows) =>
+		Do(async ($) => {
+			const reached = $(await runningBrowser(rows, connection.orgId));
+			const whose = {heldByTaskId: null, controller: 'person' as const};
+			const tab = $(
+				await inBrowser(reached.cdpUrl, (context, browser) =>
+					Do(async ($$) => {
+						const open = $$(await readOpen(rows, reached.session, browser));
+						return $$(await newTab(rows, reached, open, context, whose));
+					}),
+				),
+			);
+			return {id: tab.id};
+		}),
+	);
 }
 
 /** The tab of the profile's browser the person drives, and where its browser is reached, for its live view; conflict where they don't, or it is closed. */
@@ -331,47 +328,45 @@ function handedOverError(connection: StoredConnectionRow, tab: BrowserTabRow): P
 	});
 }
 
-// Holding the lease, the tabs recorded in the session's browser, where it is still open.
-function recordTabs(connectionId: string, sessionId: string, tabs: NewBrowserTab[]): Promise<Result<BrowserTabRow[], ApiError>> {
-	return withProfileLock(connectionId, (rows) => rows.recordTabs(sessionId, tabs));
-}
-
-// The browser's tabs, and those of them that are the task's, the newest last: held by it, or by a
-// task above it still under way, each holder asked about once; refused while one is handed over.
-function tasksTabs(connection: StoredConnectionRow, session: BrowserSessionRow, browser: Browser, taskId: string): Promise<Result<{open: Open; held: BrowserTabRow[]}, ApiError>> {
+// The task's tabs among `tabs`, the newest last: held by it, or by a task above it still under way,
+// each holder asked about once.
+function heldFor(connection: StoredConnectionRow, tabs: BrowserTabRow[], taskId: string): Promise<Result<BrowserTabRow[], ApiError>> {
 	return Do(async ($) => {
-		const open = $(await readOpen(profileRows(connection.id), session, browser));
 		const ours = new Set<string>();
-		for (const holder of new Set(open.tabs.flatMap((tab) => tab.heldByTaskId ?? []))) {
+		for (const holder of new Set(tabs.flatMap((tab) => tab.heldByTaskId ?? []))) {
 			if ($(await worksFor(connection.orgId, holder, taskId))) {
 				ours.add(holder);
 			}
 		}
-		const held = open.tabs.filter((tab) => tab.heldByTaskId !== null && ours.has(tab.heldByTaskId));
+		return tabs.filter((tab) => tab.heldByTaskId !== null && ours.has(tab.heldByTaskId));
+	});
+}
+
+// The task's tabs among `tabs`, the newest last (`heldFor`); refused while one is handed over.
+function tasksTabs(connection: StoredConnectionRow, tabs: BrowserTabRow[], taskId: string): Promise<Result<BrowserTabRow[], ApiError>> {
+	return Do(async ($) => {
+		const held = $(await heldFor(connection, tabs, taskId));
 		const handed = held.find((tab) => tab.controller === 'person');
 		if (handed !== undefined) {
 			return $(Err($(await handedOverError(connection, handed))));
 		}
-		return {open, held};
+		return held;
 	});
 }
 
-// The task's newest tab, of those it holds and those their pages opened that no row has, as a
-// sign-in's popup a page opened on its own, each recorded the task's holding the tab that opened it.
-function newestOf(connectionId: string, session: BrowserSessionRow, {open, held}: {open: Open; held: BrowserTabRow[]}): Promise<Result<BrowserTabRow | undefined, ApiError>> {
-	return Do(async ($) => {
-		const holders = new Map(held.map((tab) => [tab.targetId, tab.heldByTaskId]));
-		const known = open.tabs.map((tab) => tab.targetId);
-		const opened = openedBy(open.targets, holders.keys(), known);
-		if (opened.length === 0) {
-			return held.at(-1);
-		}
-		const adopting = opened.map((target): NewBrowserTab => {
-			const holder = holders.get(target.openerId ?? '') ?? null;
-			holders.set(target.targetId, holder);
-			return {targetId: target.targetId, heldByTaskId: holder, controller: 'agent'};
-		});
-		return [...held, ...$(await recordTabs(connectionId, session.id, adopting))].at(-1);
+// The tabs the pages of the task's tabs opened that no row has, as a sign-in's popup a page opened on
+// its own, each the task's that holds the tab it came from.
+function popupsOf(open: Open, held: BrowserTabRow[]): NewBrowserTab[] {
+	const holders = new Map(held.map((tab) => [tab.targetId, tab.heldByTaskId]));
+	const opened = openedBy(
+		open.targets,
+		holders.keys(),
+		open.tabs.map((tab) => tab.targetId),
+	);
+	return opened.map((target) => {
+		const holder = holders.get(target.openerId ?? '') ?? null;
+		holders.set(target.targetId, holder);
+		return {targetId: target.targetId, heldByTaskId: holder, controller: 'agent'};
 	});
 }
 
@@ -390,32 +385,88 @@ function useTab<T>(context: BrowserContext, tab: BrowserTabRow, use: (tab: TaskT
 	});
 }
 
-/**
- * What `use` came to in the task's newest tab of the profile's browser: one opened for it where it
- * has none and `opening`, with the browser started where none runs; null where it has none
- * otherwise. Refused while one of the task's tabs is handed over.
- */
-export function inTasksTab<T>(connection: StoredConnectionRow, taskId: string, opening: boolean, use: (tab: TaskTab) => Promise<Result<T, ApiError>>): Promise<Result<T | null, ApiError>> {
+// Without the lease, in the browser running: what `use` came to in the task's newest tab, null where
+// it has none and isn't `opening`; `undefined` where a change is needed first, a tab to open or
+// popups to record, as on a task's first call. Every other call is this alone.
+function inTasksTabAsIs<T>(
+	connection: StoredConnectionRow,
+	running: Reached,
+	taskId: string,
+	opening: boolean,
+	use: (tab: TaskTab) => Promise<Result<T, ApiError>>,
+): Promise<Result<{done: T | null} | undefined, ApiError>> {
+	return inBrowser(running.cdpUrl, (context, browser) =>
+		Do(async ($) => {
+			const open = $(await readOpen(profileRows(connection.id), running.session, browser));
+			const held = $(await tasksTabs(connection, open.tabs, taskId));
+			const newest = held.at(-1);
+			if (popupsOf(open, held).length > 0 || (newest === undefined && opening)) {
+				return undefined;
+			}
+			return {done: newest === undefined ? null : $(await useTab(context, newest, use))};
+		}),
+	);
+}
+
+// Under the lease: what `use` came to in the task's newest tab, the popups its pages opened recorded
+// as its first, or a new one where it has none and `opening`, with the browser started where none
+// runs; null where it has none otherwise. The lease is let go once the tab is the task's, before
+// `use`, which may take a while.
+function inTasksTabChanged<T>(
+	rows: ProfileRows,
+	release: () => Promise<void>,
+	connection: StoredConnectionRow,
+	taskId: string,
+	opening: boolean,
+	use: (tab: TaskTab) => Promise<Result<T, ApiError>>,
+): Promise<Result<T | null, ApiError>> {
 	return Do(async ($) => {
-		const running = $(await reachBrowser(profileRows(connection.id)));
+		const running = $(await reachBrowser(rows));
 		if (running === null && !opening) {
 			return null;
 		}
-		const reached = $(await startedBrowser(connection, running));
-		const whose = {heldByTaskId: taskId, controller: 'agent' as const};
+		const reached = running ?? $(await startBrowser(rows, connection.orgId));
 		return $(
 			await inBrowser(reached.cdpUrl, (context, browser) =>
 				Do(async ($$) => {
-					const tabs = $$(await tasksTabs(connection, reached.session, browser, taskId));
-					const newest = $$(await newestOf(connection.id, reached.session, tabs));
+					const open = $$(await readOpen(rows, reached.session, browser));
+					const held = $$(await tasksTabs(connection, open.tabs, taskId));
+					const popups = popupsOf(open, held);
+					const adopted = popups.length === 0 ? [] : $$(await rows.recordTabs(reached.session.id, popups));
+					const newest = [...held, ...adopted].at(-1);
 					if (newest === undefined && !opening) {
 						return null;
 					}
-					const tab = newest ?? $$(await withProfileLock(connection.id, (rows) => openTab(rows, reached, context, browser, whose)));
+					const tab = newest ?? $$(await newTab(rows, reached, open, context, {heldByTaskId: taskId, controller: 'agent'}));
+					await release();
 					return $$(await useTab(context, tab, use));
 				}),
 			),
 		);
+	});
+}
+
+/**
+ * What `use` came to in the task's newest tab of the profile's browser: one opened for it where it
+ * has none and `opening`, with the browser started where none runs; null where it has none
+ * otherwise. Refused while one of the task's tabs is handed over. Only a call that changes the
+ * browser first takes the lease.
+ */
+export function inTasksTab<T>(connection: StoredConnectionRow, taskId: string, opening: boolean, use: (tab: TaskTab) => Promise<Result<T, ApiError>>): Promise<Result<T | null, ApiError>> {
+	return Do(async ($) => {
+		const rows = profileRows(connection.id);
+		const running = $(await reachBrowser(rows));
+		// The task's rows say whether it has a tab to go on in, without connecting: one with none
+		// opens one under the lease straight away.
+		const held = running === null ? [] : $(await heldFor(connection, $(await rows.tabs(running.session.id)), taskId));
+		if (held.length === 0 && !opening) {
+			return null;
+		}
+		const asIs = running === null || held.length === 0 ? undefined : $(await inTasksTabAsIs(connection, running, taskId, opening, use));
+		if (asIs !== undefined) {
+			return asIs.done;
+		}
+		return $(await withProfileLock(connection.id, (locked, release) => inTasksTabChanged(locked, release, connection, taskId, opening, use)));
 	});
 }
 
@@ -426,7 +477,7 @@ export function inTasksTab<T>(connection: StoredConnectionRow, taskId: string, o
 export function keepOpened(connectionId: string, tab: BrowserTabRow, page: Page): Promise<Result<void, ApiError>> {
 	return Do(async ($) => {
 		const targetId = $(await targetIdOf(page.context(), page));
-		$(await recordTabs(connectionId, tab.sessionId, [{targetId, heldByTaskId: tab.heldByTaskId, controller: 'agent'}]));
+		$(await withProfileLock(connectionId, (rows) => rows.recordTabs(tab.sessionId, [{targetId, heldByTaskId: tab.heldByTaskId, controller: 'agent'}])));
 	});
 }
 
@@ -447,15 +498,13 @@ export function handOverTab(connectionId: string, tab: BrowserTabRow, reason: st
  * works in that a task above it holds, left to that task.
  */
 export function closeForTask(connection: StoredConnectionRow, taskId: string): Promise<Result<{closed: number; ofTasksAbove: number}, ApiError>> {
-	return Do(async ($) => {
-		const reached = $(await reachBrowser(profileRows(connection.id)));
-		if (reached === null) {
-			return {closed: 0, ofTasksAbove: 0};
-		}
-		const {held} = $(await inBrowser(reached.cdpUrl, (_context, browser) => tasksTabs(connection, reached.session, browser, taskId)));
-		const own = new Set(held.filter((tab) => tab.heldByTaskId === taskId).map((tab) => tab.id));
-		const closing = (open: Open) => open.tabs.filter((tab) => own.has(tab.id) && tab.controller === 'agent');
-		const closed = own.size === 0 ? 0 : ($(await withProfileLock(connection.id, (rows) => closeTabs(rows, closing))) ?? 0);
-		return {closed, ofTasksAbove: held.length - own.size};
-	});
+	return withProfileLock(connection.id, (rows) =>
+		Do(async ($) => {
+			const session = $(await rows.session());
+			const held = session === null ? [] : $(await tasksTabs(connection, $(await rows.tabs(session.id)), taskId));
+			const own = new Set(held.filter((tab) => tab.heldByTaskId === taskId).map((tab) => tab.id));
+			const closed = own.size === 0 ? 0 : ($(await closeTabs(rows, (open) => open.tabs.filter((tab) => own.has(tab.id)))) ?? 0);
+			return {closed, ofTasksAbove: held.length - own.size};
+		}),
+	);
 }

@@ -87,15 +87,22 @@ export function fakeBrowserRows(finished: (taskId: string) => boolean = () => fa
 		},
 	});
 
-	// Each profile's changes one after the other, as its lease makes them, the next once one ends however it does.
-	const locks = new Map<string, Promise<unknown>>();
+	// Each profile's changes one after the other, as its lease makes them, the next once one ends
+	// however it does, or lets go of it sooner.
+	const locks = new Map<string, Promise<void>>();
 	const module = {
 		profileRows: rowsOf,
-		withProfileLock: <T>(connectionId: string, use: (rows: ProfileRows) => Promise<Result<T, ApiError>>) => {
-			const run = () => use(rowsOf(connectionId));
-			const done = (locks.get(connectionId) ?? Promise.resolve()).then(run, run);
-			locks.set(connectionId, done);
-			return done;
+		withProfileLock: <T>(connectionId: string, use: (rows: ProfileRows, release: () => Promise<void>) => Promise<Result<T, ApiError>>) => {
+			let release = () => {};
+			const released = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			const before = locks.get(connectionId) ?? Promise.resolve();
+			locks.set(
+				connectionId,
+				before.then(() => released),
+			);
+			return before.then(() => use(rowsOf(connectionId), async () => release())).finally(release);
 		},
 		touchBrowserTab: async (tabId: string) => {
 			const tab = tabs.get(tabId);

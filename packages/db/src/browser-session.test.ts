@@ -229,6 +229,40 @@ describe.skipIf(!databaseUrl)('browser sessions and their tabs, against the data
 		expect(await db.browserProfileLock.count({where: {connectionId}})).toBe(0);
 	});
 
+	test('a change that lets go of the lease sooner lets the next in while it goes on, and its own end then frees nothing of the next’s', async () => {
+		const done: string[] = [];
+		let letFirstEnd = () => {};
+		const ending = new Promise<void>((resolve) => {
+			letFirstEnd = resolve;
+		});
+		const first = withProfileLock(connectionId, async (_locked, release) => {
+			done.push('first changed');
+			await release();
+			await ending;
+			done.push('first done');
+			return Ok('first');
+		});
+		await Bun.sleep(50);
+		let letSecondEnd = () => {};
+		const secondHolds = new Promise<void>((resolve) => {
+			letSecondEnd = resolve;
+		});
+		const second = withProfileLock(connectionId, async () => {
+			done.push('second');
+			await secondHolds;
+			return Ok('second');
+		});
+		await Bun.sleep(300);
+		expect(done).toEqual(['first changed', 'second']);
+
+		letFirstEnd();
+		expect(unwrap(await first)).toBe('first');
+		expect(await db.browserProfileLock.count({where: {connectionId}})).toBe(1);
+		letSecondEnd();
+		expect(unwrap(await second)).toBe('second');
+		expect(await db.browserProfileLock.count({where: {connectionId}})).toBe(0);
+	});
+
 	test('a lease whose holder died is taken once it lapses, not before', async () => {
 		const lease = (heldUntil: Date) =>
 			db.browserProfileLock.upsert({
