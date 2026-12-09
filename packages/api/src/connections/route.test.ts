@@ -200,7 +200,7 @@ describe('handleListConnectionsRoute', () => {
 		const {handleListConnectionsRoute} = await import('./route');
 		const [connection] = (await handleListConnectionsRoute(makeRequest())).unwrap().connections;
 
-		expect(connection).toMatchObject({integrationId: 'linear', unavailable: ['read', 'create', 'edit'], signInNeeded: true});
+		expect(connection).toMatchObject({integrationId: 'linear', unavailable: ['read', 'create', 'comment', 'edit', 'delete', 'share', 'review'], signInNeeded: true});
 	});
 
 	test('an organization the person isn’t in is not found', async () => {

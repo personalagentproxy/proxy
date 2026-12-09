@@ -41,11 +41,11 @@ describe('integrationTools', () => {
 			'replies_send',
 			'replies_draft',
 		]);
-		expect(integrationTools(integration('granola')).map((tool) => tool.name)).toEqual([
-			'notes_list',
-			'notes_get',
-			'transcripts_list',
-			'transcripts_get',
+		expect(integrationTools(integration('plaid')).map((tool) => tool.name)).toEqual([
+			'accounts_list',
+			'accounts_get',
+			'transactions_list',
+			'transactions_get',
 		]);
 	});
 
@@ -72,7 +72,7 @@ describe('integrationTools', () => {
 			additionalProperties: false,
 		});
 		expect(
-			Object.keys(findTool(integration('granola'), 'notes_list')?.inputSchema.properties ?? {}),
+			Object.keys(findTool(integration('plaid'), 'accounts_list')?.inputSchema.properties ?? {}),
 		).toEqual(['page']);
 	});
 
@@ -200,51 +200,26 @@ test('toolName turns the operation into the suffix', () => {
 });
 
 describe('nested collections', () => {
-	const notion = integration('notion');
+	const google = integration('google');
 
 	test('a list takes the record to list inside, and a new record the one it goes in', () => {
-		const list = findTool(notion, 'pages_list');
-		const create = findTool(notion, 'pages_create');
+		const list = findTool(google, 'files_list');
+		const create = findTool(google, 'files_create');
 
 		expect(Object.keys(list?.inputSchema.properties ?? {})).toEqual(['parent', 'search', 'page']);
 		expect(list?.description).toContain('hasChildren');
 		expect(Object.keys(create?.inputSchema.properties ?? {})).toEqual([
 			'parent',
-			'title',
-			'properties',
+			'name',
+			'kind',
 			'content',
 		]);
-		expect(findTool(notion, 'pages_update')?.inputSchema.properties?.parent).toBeUndefined();
+		expect(findTool(google, 'files_update')?.inputSchema.properties?.parent).toBeUndefined();
 	});
 
 	test('a collection that is not nested takes no parent', () => {
 		expect(findTool(email, 'emails_list')?.inputSchema.properties?.parent).toBeUndefined();
 		expect(findTool(email, 'emails_create')?.inputSchema.properties?.parent).toBeUndefined();
-	});
-});
-
-describe('linear', () => {
-	const linear = integration('linear');
-
-	test('lists, opens, creates and edits issues, but never deletes them', () => {
-		expect(integrationTools(linear).map((tool) => tool.name)).toEqual([
-			'issues_list',
-			'issues_get',
-			'issues_create',
-			'issues_update',
-		]);
-	});
-
-	test('a list is searched and narrowed by the type of status', () => {
-		const list = findTool(linear, 'issues_list');
-
-		expect(Object.keys(list?.inputSchema.properties ?? {})).toEqual([
-			'search',
-			'statusType',
-			'page',
-		]);
-		expect(list?.inputSchema.properties?.statusType?.enum).toContain('Started');
-		expect(findTool(linear, 'issues_create')?.inputSchema.properties?.statusType).toBeUndefined();
 	});
 });
 

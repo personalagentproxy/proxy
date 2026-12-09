@@ -71,32 +71,16 @@ const COMMENTS = {
 	hasNextPage: false,
 };
 
-// The values the agent side hands an edit: the issue as it is, then what the agent wrote.
-const CURRENT = {
-	title: 'Fix the login page',
-	team: 'Engineering',
-	status: 'In Progress',
-	priority: 'High',
-	assignee: 'Sam Lee',
-	project: '',
-	labels: 'Bug, Frontend',
-	dueDate: '',
-	description: 'The **button** is gone',
-};
-
-// A workspace of one issue, ENG-5, which a save moves to ENG-6 when it changes the team.
+// A workspace of one issue, ENG-5.
 function answer({name, args}: Call): Result<string, ApiError> {
-	if (name === 'get_issue' && (args.id === 'ENG-5' || args.id === 'ENG-6')) {
-		return Ok(JSON.stringify({...ISSUE, id: args.id}));
+	if (name === 'get_issue' && args.id === 'ENG-5') {
+		return Ok(JSON.stringify(ISSUE));
 	}
 	if (name === 'get_issue') {
 		return Err(ApiErr.notFound('issue'));
 	}
 	if (name === 'list_comments') {
 		return Ok(JSON.stringify(COMMENTS));
-	}
-	if (name === 'save_issue') {
-		return Ok(JSON.stringify({...ISSUE, id: args.team === 'Design' ? 'ENG-6' : 'ENG-5'}));
 	}
 	return Ok(JSON.stringify({issues: [ISSUE], hasNextPage: true, cursor: CURSOR}));
 }
@@ -174,55 +158,5 @@ describe('linearConnector.get', () => {
 		expect((await linearConnector.get(target, 'ENG-999')).unwrapErr()).toEqual(ApiErr.notFound('record', 'ENG-999'));
 		expect((await linearConnector.get(target, 'me')).unwrapErr()).toEqual(ApiErr.notFound('record', 'me'));
 		expect(tools.calls.map((call) => call.args.id)).toEqual(['ENG-999']);
-	});
-});
-
-describe('linearConnector.create', () => {
-	test('sends the fields written, by name, and leaves the empty ones to the team', async () => {
-		const {linearConnector} = await import('./linear-connector');
-		const values = {title: 'New issue', team: 'ENG', status: '', priority: 'Urgent', assignee: 'me', project: '', labels: 'Bug, , Frontend', dueDate: '2026-10-20', description: ''};
-		const record = (await linearConnector.create(target, values)).unwrap();
-
-		expect(tools.calls[0]).toEqual({name: 'save_issue', args: {title: 'New issue', team: 'ENG', priority: 1, assignee: 'me', labels: ['Bug', 'Frontend'], dueDate: '2026-10-20'}});
-		expect(record.id).toBe('ENG-5');
-	});
-
-	test('an issue needs a team, before asking Linear', async () => {
-		const {linearConnector} = await import('./linear-connector');
-		const created = await linearConnector.create(target, {title: 'New issue', team: ''});
-
-		expect(created.unwrapErr()).toEqual(ApiErr.validationError('An issue needs a team'));
-		expect(tools.calls).toEqual([]);
-	});
-});
-
-describe('linearConnector.update', () => {
-	test('sends only the fields written differently, an empty one clearing it', async () => {
-		const {linearConnector} = await import('./linear-connector');
-		await linearConnector.update(target, 'ENG-5', {...CURRENT, labels: 'Frontend,Bug', assignee: '', priority: 'No priority', status: 'Done'});
-
-		const save = tools.calls.find((call) => call.name === 'save_issue');
-		expect(save?.args).toEqual({id: 'ENG-5', assignee: null, priority: 0, state: 'Done'});
-	});
-
-	test('nothing written differently saves nothing', async () => {
-		const {linearConnector} = await import('./linear-connector');
-		await linearConnector.update(target, 'ENG-5', CURRENT);
-
-		expect(tools.calls.map((call) => call.name)).toEqual(['get_issue', 'get_issue', 'list_comments']);
-	});
-
-	test('moved to another team, the issue is opened by its new identifier', async () => {
-		const {linearConnector} = await import('./linear-connector');
-		const record = (await linearConnector.update(target, 'ENG-5', {...CURRENT, team: 'Design'})).unwrap();
-
-		expect(record.id).toBe('ENG-6');
-	});
-
-	test('a title, a team or a status cannot be emptied', async () => {
-		const {linearConnector} = await import('./linear-connector');
-
-		expect((await linearConnector.update(target, 'ENG-5', {...CURRENT, status: ''})).unwrapErr()).toEqual(ApiErr.validationError('An issue needs a status'));
-		expect(tools.calls.some((call) => call.name === 'save_issue')).toBe(false);
 	});
 });

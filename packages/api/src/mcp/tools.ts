@@ -58,7 +58,7 @@ export function scriptToolDescription(via: 'mcp' | 'web' | 'harness'): string {
 			: []),
 		'pap.connections() → [{connection, integration, name?, account, shared, can, off?}]: off, what you can’t do with it yet',
 		'pap.tools(connection) → [{name, description, params} | {name, description, off}], params as JSON Schema; a tool with off is there but not allowed, off saying why. Ask the person to allow it rather than work around it.',
-		'pap.refreshTools(connection) → the tools, as pap.tools: asks a custom MCP server for its tools again, when they seem out of date.',
+		'pap.refreshTools(connection) → the tools, as pap.tools: asks the MCP server of a connection whose tools are the server’s own, as a custom server’s or Notion’s are, for them again, when they seem out of date.',
 		'pap.call(connection, tool, params?) → what the tool answers',
 		...(withTasks ? ['pap.finishTask({outcome?}): ends the task, saying what was done.'] : []),
 		'pap.feedback({message, connection?, tool?}): tells the makers of Personal Agent Proxy what didn’t work as expected.',

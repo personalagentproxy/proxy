@@ -61,7 +61,15 @@ export type BuiltInMcp = {
 	defaults: string[];
 	// The server's tools a custom connection was allowed, by name; any other's settings are dropped.
 	tools: Record<string, MovedTool>;
+	// For an integration that passes its server's tools on to agents (`@proxy/integrations`
+	// PassedTools): the actions a run of one of them needs beyond the tool's own, by the tool's
+	// name, where its params do more than that action says, as trashing a whole database through
+	// the tool that edits its columns needs Delete.
+	guards?: Partial<Record<string, ToolGuard>>;
 };
+
+/** The actions a run of a server's tool needs beyond the tool's own, by its params. */
+export type ToolGuard = (params: Record<string, unknown>) => string[];
 
 /** The hosts whose custom MCP servers the integration takes over. */
 export function builtInHosts(builtIn: BuiltInMcp): string[] {

@@ -1,6 +1,6 @@
 ---
 title: Notion
-description: Connect a Notion workspace for agents to read, create and edit pages.
+description: Connect a Notion workspace for agents to read, create, edit and comment on pages and databases.
 ---
 
 Agents work with the pages and databases the person who connects Notion can reach in the workspace
@@ -17,23 +17,37 @@ approve access. Connecting another workspace makes another connection.
 
 ### Review the defaults
 
-A new Notion connection gives every agent Read pages. Create pages and Edit pages are off by
-default. Turn them on for every agent on the connection's page, or only for one agent on the
-agent's page.
+A new Notion connection gives every agent Read. Everything else is off by default. Turn it on for
+every agent on the connection's page, or only for one agent on the agent's page.
 
 </Steps>
 
 ## What agents can do
 
-Notion appears as a tree of pages, databases, saved database views and rows. Agents can:
+Agents use Notion's own tools, as Notion's MCP server describes them, so they can do what Notion
+lets any AI assistant do. Each tool needs one of these permissions:
 
-- **Read pages** lists, searches and opens pages and databases, including database rows.
-- **Create pages** adds a private page at the top of the workspace, a page inside another page or a
-  row inside a database.
-- **Edit pages** changes a page's title, properties and content. It requires Read pages.
+- **Read** searches and opens pages and databases, queries their rows, and reads comments, page
+  history, backlinks, meeting notes, files, people and teamspaces.
+- **Create** makes pages, databases and their views, duplicates pages, adds folders and uploads
+  files. A page made without a place is private to you until you move it.
+- **Comment** comments on pages, replies in discussions, reacts, resolves discussions and suggests
+  edits. People mentioned are notified. It requires Read.
+- **Read calendar** lists the events of the calendars connected to Notion Calendar, your coworkers'
+  events, rooms and contacts.
+- **Edit** changes pages' content and properties, databases' columns and views, moves pages,
+  restores past versions and pages from Trash, and accepts suggested edits. It requires Read.
+- **Delete** moves pages and databases to Trash. It also covers what the editing tools can delete:
+  removing a database column, with what every row holds in it, or moving a whole database to Trash
+  while changing it, and replacing a page's content where that deletes the pages and databases in
+  it. It requires Read.
+- **Create and edit events** creates, changes and cancels events in Notion Calendar, which reaches
+  their guests. It requires Read calendar.
+- **Run Custom Agents** starts and messages the Custom Agents shared with you in Notion. They act
+  with their own access in Notion, beyond what you allow here. It requires Read.
 
-Databases and saved views themselves cannot be edited. Personal Agent Proxy never deletes Notion
-pages because Notion's MCP server does not provide a tool for it.
+Some tools depend on your Notion plan. Notion's tools for setting up its own AI assistant are left
+out, and a tool Notion adds later stays out until Personal Agent Proxy gives it a permission.
 
 <Callout>
 

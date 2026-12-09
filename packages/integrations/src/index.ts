@@ -39,6 +39,7 @@ export {
 	mcpToolRisk,
 	mcpToolSchema,
 	mcpToolTitle,
+	passedServerTools,
 	TOOLS_COLLECTION_ID,
 } from './mcp-tools';
 export type {McpInputSchema, McpSchemaProperty, McpTool} from './mcp-tools';
@@ -53,4 +54,6 @@ export type {
 	Integration,
 	IntegrationId,
 	NativeTool,
+	PassedTool,
+	PassedTools,
 } from './types';

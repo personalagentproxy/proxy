@@ -14,6 +14,7 @@ mock.module('@proxy/db/connection', () => ({
 	setConnectionSharing: mock(),
 	updateConnectionName: mock(),
 	updateConnectionTools: mock(),
+	updateListedTools: mock(async () => Ok(undefined)),
 }));
 
 mock.module('@proxy/db/organization', () => ({getMembership: mock(async () => Ok({role: 'owner'})), listMemberNames: mock(async () => Ok([]))}));

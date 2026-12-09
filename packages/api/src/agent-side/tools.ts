@@ -27,9 +27,9 @@ import {
 	TOOLS_COLLECTION_ID,
 } from '@proxy/integrations';
 
-import {callCustomTool} from '../connections/custom/custom-mcp';
-import {listsOwnTools, refreshCustomTools, unlessToolGone, withFreshTools, withToolListed} from '../connections/custom/refresh-tools';
+import {refreshServerTools, unlessToolGone, withFreshTools, withToolListed} from '../connections/custom/refresh-tools';
 import {apiIntegration} from '../connections/integrations';
+import {callServerTool, guardedActions, listsServerTools} from '../connections/mcp/server-tools';
 import {toolMetrics} from '../observability/metrics';
 import {noteRejectedSignIn} from '../connections/rejected-sign-in';
 import {needsSignIn, signInNeededError, unavailableActions, unavailableError} from '../connections/unavailable';
@@ -152,11 +152,12 @@ function agentTools(agent: AgentRow, connection: ConnectionRow & {credential: st
 }
 
 /**
- * Asks a custom MCP server for its tools again and keeps the new list, as the person can from the
- * connection's page, for an agent that can use the connection, or could once it is signed in to
- * again; any other is not found, as it isn't among the agent's connections. Answers with every
- * tool, as listAgentTools does. Any other integration's tools are built in, so there is nothing to
- * ask for.
+ * Asks a connection's server for its tools again and keeps the new list, as the person can a custom
+ * server's from the connection's page, for an agent that can use the connection, or could once it
+ * is signed in to again; any other is not found, as it isn't among the agent's connections. Answers
+ * with every tool, as listAgentTools does. Only a custom server's tools, and those an integration
+ * passes on as its server lists them, are asked for: any other integration's are built in, so there
+ * is nothing to ask for.
  */
 export function refreshAgentTools(signedIn: SignedInAgent, connectionId: string): Promise<Result<AgentTool[], ApiError>> {
 	return Do(async ($) => {
@@ -165,13 +166,13 @@ export function refreshAgentTools(signedIn: SignedInAgent, connectionId: string)
 		if (actionsOf(agent, connection, integration, []).length === 0) {
 			return $(Err(ApiErr.notFound('connection', connectionId)));
 		}
-		if (!listsOwnTools(connection)) {
-			return $(Err(ApiErr.validationError(`${integration.name}’s tools are built in: only a custom MCP server’s can be asked for again.`)));
+		if (!listsServerTools(connection)) {
+			return $(Err(ApiErr.validationError(`${integration.name}’s tools are built in: only those a server lists, as a custom MCP server’s, can be asked for again.`)));
 		}
 		if (needsSignIn(connection)) {
 			return $(Err(signInNeededError(integration, connection.account)));
 		}
-		const refreshed = $(await refreshCustomTools(connection));
+		const refreshed = $(await refreshServerTools(connection));
 		return agentTools(agent, refreshed.connection, refreshed.integration);
 	});
 }
@@ -296,7 +297,7 @@ export function runAgentTool(caller: TaskCaller, connectionId: string, toolName:
 		]);
 		const agent = $(agentRead);
 		$(taskRead);
-		// A custom server's tool the kept list lacks may be one the server added since.
+		// A server's tool the kept list lacks may be one the server added since.
 		const loaded = await withToolListed($(connectionRead), toolName);
 		const {connection, integration} = loaded;
 		const tool = $(requirePresent(findTool(integration, toolName), ApiErr.notFound('tool', toolName)));
@@ -431,8 +432,13 @@ function allowedAnyway(integration: Integration, tool: Tool, run: NativeToolRun)
 }
 
 // The action a run needs: the one the integration's module says for its params, for one of its
-// own tools that has one (native/tool.ts NativeToolAction); else the tool's own.
+// own tools that has one (native/tool.ts NativeToolAction); for a server's tool that both makes
+// and changes records, the one changing needs where its `id` names a record (`PassedTool`); else
+// the tool's own.
 function actionOfRun(integration: Integration, tool: Tool, run: NativeToolRun): Promise<Result<string, ApiError>> {
+	if (tool.kind === 'call' && tool.updating !== undefined && typeof run.params.id === 'string' && run.params.id !== '') {
+		return Promise.resolve(Ok(tool.updating));
+	}
 	const action = tool.kind === 'native' ? apiIntegration(integration.id)?.actions?.[tool.name] : undefined;
 	if (!action) {
 		return Promise.resolve(Ok(tool.action));
@@ -512,7 +518,9 @@ function gate<T>(
 		const actions = actionsOf(agent, connection, integration, unavailable);
 		const run: NativeToolRun = {caller, connection, params, entryId};
 		const action = $(await actionOfRun(integration, tool, run));
-		const missing = [action, tool.requires].find((actionId) => actionId !== undefined && !actions.includes(actionId));
+		// A server's tool whose params do more than its action says needs more (`BuiltInMcp.guards`).
+		const guarded = tool.kind === 'call' ? guardedActions(connection, tool.name, params) : [];
+		const missing = [action, tool.requires, ...guarded].find((actionId) => actionId !== undefined && !actions.includes(actionId));
 		if (missing !== undefined && !$(await allowedAnyway(integration, tool, run))) {
 			$(await logRun('denied'));
 			return $(Err(actionRefusal(caller.agent, integration, agent, connection, unavailable, missing)));
@@ -529,8 +537,8 @@ function gate<T>(
 	});
 }
 
-// A tool with params of its own shape: a custom server's, called as it is, its params going to
-// the server as given, which checks them against its own schema; or one of the integration's own,
+// A tool with params of its own shape: a server's, called as it is, its params going to the server
+// as given, which checks them against its own schema; or one of the integration's own,
 // run by the api. Its answer comes back as text. Logged by the tool's name, with its params.
 function runParamsTool(target: RunTarget, tool: ServerTool | ApiTool, params: unknown): Promise<Result<ToolResult, ApiError>> {
 	return Do(async ($) => {
@@ -542,7 +550,7 @@ function runParamsTool(target: RunTarget, tool: ServerTool | ApiTool, params: un
 		const entry = {collection: TOOLS_COLLECTION_ID, action: tool.name, title: null, query: loggedParams(args)};
 		const text = $(
 			await gateRun(target, tool, args, entry, (entryId) =>
-				tool.kind === 'call' ? callCustomTool(connection, tool.name, args) : runNativeTool(integration, tool, {caller, connection, params: args, entryId}),
+				tool.kind === 'call' ? callServerTool(connection, tool.name, args) : runNativeTool(integration, tool, {caller, connection, params: args, entryId}),
 			),
 		);
 		return {text};

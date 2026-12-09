@@ -1,10 +1,10 @@
 ---
 title: Linear
-description: Connect a Linear workspace for agents to read, create and edit issues.
+description: Connect a Linear workspace for agents to work with its issues, projects and documents.
 ---
 
-Agents work with issues as the person who connects Linear. Their changes appear in Linear as that
-person, and issues stay in Linear; nothing is copied.
+Agents work in Linear as the person who connects it. Their changes appear in Linear as that person,
+and everything stays in Linear; nothing is copied.
 
 ## Connect Linear
 
@@ -23,20 +23,31 @@ replaces that connection's sign-in.
 
 ### Review the defaults
 
-A new Linear connection gives every agent Read issues. Create issues and Edit issues are off by
-default. Turn them on for every agent on the connection's page, or only for one agent on the
+A new Linear connection gives every agent Read. The other permissions are off by default. Turn them on for every agent on the connection's page, or only for one agent on the
 agent's page.
 
 </Steps>
 
 ## What agents can do
 
-- **Read issues** lists, searches and opens issues with their comments. Lists can be narrowed by
-  status type, such as Started or Completed.
-- **Create issues** adds an issue to a team and can assign it to someone in the workspace.
-- **Edit issues** changes its title, description, team, status, priority, assignee, project, labels
-  and due date. It requires Read issues.
+Agents use Linear's own tools, as Linear's MCP server describes them, so they can do what Linear
+lets any AI assistant do. Each tool needs one of these permissions:
 
-Teams, statuses, people, projects and labels are written by name, as Linear shows them. Personal
-Agent Proxy never archives or deletes Linear issues because Linear's MCP server does not provide a
-tool for either action.
+- **Read** searches and opens issues, projects, milestones, documents, cycles and releases with
+  their comments, and reads teams, people, pull requests and your Linear inbox.
+- **Create** makes issues, projects, milestones, documents, labels, releases and status updates, and
+  attaches files. An issue can be assigned to anyone in the workspace.
+- **Comment** comments on issues, projects, documents and pull requests, and resolves threads.
+  People following them are notified. It requires Read.
+- **Edit** changes issues, projects, documents and the rest: their status, assignee and other
+  fields. It also retires labels, marks your inbox and updates pull requests. It requires Read.
+- **Delete** deletes comments, attachments and status updates, and takes what is pinned off a team's
+  or the workspace's home. It requires Read.
+- **Share** shares issues and documents with people in the workspace who can't see them, or stops
+  sharing them. It requires Read.
+- **Review and merge** approves pull requests or asks for changes on them, and merges them. It
+  requires Read.
+
+The tools that save an issue, a project or another record make one when given no id, which needs
+Create, and change the one they name otherwise, which needs Edit. A tool Linear adds later stays out
+until Personal Agent Proxy gives it a permission.
