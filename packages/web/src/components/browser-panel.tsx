@@ -12,7 +12,7 @@ import {useReload} from '@/hooks/use-reload';
 import {describeApiError} from '@/lib/loader-utils';
 
 type Props = {
-	// A browser profile the person uses, their own or one shared with them.
+	// The person's own browser profile, the only one they use.
 	connection: Connection;
 	// The tabs open in its browser, or what kept them from being asked for.
 	browser: BrowserView | {error: string};
@@ -34,17 +34,14 @@ function tabName(tab: BrowserTabView): string {
 	return 'New tab';
 }
 
-// Who a tab the person doesn't drive is in use by: a task, by its title, or another member, by name.
+// Which task an agent's tab is in use by, by its title.
 function inUseBy(tab: BrowserTabView): string {
-	if (tab.openedBy !== null) {
-		return `In use by ${tab.openedBy.name ?? 'another member'}`;
-	}
 	return tab.task === null ? 'An agent' : `The task “${tab.task}”`;
 }
 
-// The browser part of a browser profile's page, for everyone it is shared with. Its browser has a
-// tab for each task browsing in it, listed as in use with other members' own, and tabs the person
-// drives, one shown at a time: their own, to sign in to sites, and ones an agent handed over for a
+// The browser part of a browser profile's page, for the person whose own it is. Its browser has a
+// tab for each task browsing in it, listed as in use, and tabs the person drives, one shown at a
+// time: their own, to sign in to sites, and ones an agent handed over for a
 // step only a person can do. Every close saves the browser's sign-ins as the profile's. The page
 // doesn't poll: it loads again after each step, back in view, and with Refresh.
 export function BrowserPanel({connection, browser}: Props) {
@@ -105,10 +102,8 @@ export function BrowserPanel({connection, browser}: Props) {
 		return <p className="text-sm text-destructive">{browser.error}</p>;
 	}
 
-	const shared = connection.shared;
-	const yours = browser.tabs.filter((tab) => tab.drivable);
-	const inUse = browser.tabs.filter((tab) => !tab.drivable);
-	const agents = inUse.some((tab) => tab.controller === 'agent');
+	const yours = browser.tabs.filter((tab) => tab.controller === 'person');
+	const inUse = browser.tabs.filter((tab) => tab.controller === 'agent');
 	// The tab shown: the one chosen, else one an agent handed over, which waits, else the newest.
 	const shown =
 		yours.find((tab) => tab.id === chosen) ??
@@ -128,13 +123,10 @@ export function BrowserPanel({connection, browser}: Props) {
 			{outcome && <SuccessLine>{OUTCOMES[outcome]}</SuccessLine>}
 			{shown === null && (
 				<p className="text-sm text-muted-foreground">
-					Agents browse in this profile signed in wherever{' '}
-					{shared ? 'anyone it is shared with' : 'you'} signed in in it, each task in a tab of its
-					own. Open a tab to sign in to a site, or again where one signed you out: you go to each
-					with its address bar, and what the browser keeps of each sign-in is saved, encrypted, as
-					you finish
-					{shared && ', for everyone the profile is shared with. Your tabs are yours alone to see'}.
-					Your passwords are never saved.
+					Agents browse in this profile signed in wherever you signed in in it, each task in a tab
+					of its own. Open a tab to sign in to a site, or again where one signed you out: you go to
+					each with its address bar, and what the browser keeps of each sign-in is saved, encrypted,
+					as you finish. Your passwords are never saved.
 				</p>
 			)}
 			<div className="flex flex-wrap items-center justify-between gap-2">
@@ -191,8 +183,6 @@ export function BrowserPanel({connection, browser}: Props) {
 									<p className="text-sm text-muted-foreground">
 										Do it below, then give the tab back: the agent goes on from the page as you
 										leave it. Your sign-ins are saved either way.
-										{shared &&
-											' It is handed to everyone the profile is shared with: another of them may have it open too, and give it back first.'}
 									</p>
 								</div>
 								<div className="flex gap-2">
@@ -226,9 +216,8 @@ export function BrowserPanel({connection, browser}: Props) {
 				<div className="flex flex-col gap-2">
 					<div className="flex flex-wrap items-center justify-between gap-2">
 						<p className="text-sm text-muted-foreground">
-							{agents
-								? `In use by agents, each task in its own tab. Should one need ${shared ? 'someone' : 'you'}, for signing in or a code, it hands ${shared ? 'its tab here to everyone the profile is shared with' : 'you its tab here'}.`
-								: 'In use by others the profile is shared with, each in a tab of their own.'}
+							In use by agents, each task in its own tab. Should one need you, for signing in or a
+							code, it hands you its tab here.
 						</p>
 						<PillButton variant="ghost" disabled={pending !== null} onClick={() => void refresh()}>
 							{pending === 'refreshing' ? 'Refreshing…' : 'Refresh'}
@@ -238,9 +227,7 @@ export function BrowserPanel({connection, browser}: Props) {
 						{inUse.map((tab) => (
 							<li key={tab.id}>
 								{inUseBy(tab)}
-								{tab.openedBy === null && (
-									<span className="text-muted-foreground"> · {tabName(tab)}</span>
-								)}
+								<span className="text-muted-foreground"> · {tabName(tab)}</span>
 							</li>
 						))}
 					</ul>

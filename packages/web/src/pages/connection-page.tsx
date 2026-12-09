@@ -106,8 +106,8 @@ function ConnectionDetail() {
 	const actingAs = integration.native ? null : actsAs(connection, human);
 	// A vault a member made is deleted, with its entries, where another connection is disconnected.
 	// The page's parts, one shown at a time: what a vault, the Sandboxes or a drive hold, or a
-	// profile's browser, which everyone it is shared with, its owner among them, signs in to sites
-	// in and is handed tabs in by agents, comes first, being what it is opened for; the repositories
+	// profile's browser, which the person signs in to sites in and is handed tabs in by agents,
+	// comes first, being what it is opened for; the repositories
 	// a GitHub connection reaches, and the history a Google connection keeps of its files in Drive,
 	// follow its Permissions; and a built-in connection, which is never shared, has no Sharing.
 	const tabs: Array<

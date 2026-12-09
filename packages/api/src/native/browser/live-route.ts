@@ -21,9 +21,9 @@ import {noLongerPersons, reachPersonsTab} from './sessions';
  * The live view's socket (`@proxy/contracts/live-view`): an upgrade of
  * `GET /api/orgs/:org/connections/:connectionId/browser/tabs/:tabId/live`, taken on the server
  * itself, since express sees no upgrades, behind the browser routes' guards: the web app's own
- * origin (a page elsewhere can open a socket with the person's cookie), signed in, and a profile
- * they use. A refused upgrade is answered with the error's status; once open, what keeps the view
- * from starting is said in an `ended` event. Several members may watch and drive a tab at once.
+ * origin (a page elsewhere can open a socket with the person's cookie), signed in, and their own
+ * profile. A refused upgrade is answered with the error's status; once open, what keeps the view
+ * from starting is said in an `ended` event. The person may watch a tab in several windows at once.
  */
 
 const PATH = /^\/api\/orgs\/([^/]+)\/connections\/([^/]+)\/browser\/tabs\/([^/]+)\/live$/;
@@ -35,7 +35,7 @@ const allowedOrigin = getAllowedOrigin();
 
 type Asked = {org: string; connectionId: string; tabId: string};
 
-// Who asked to watch, in which organization, and the connection.
+// Who asked to watch, in which organization, and their profile.
 type Authorized = {userId: string; org: string; connectionId: string};
 
 // The organization, connection and tab the upgrade is for, where it is the live view's address.
@@ -47,7 +47,7 @@ function readPath(url: string | undefined): Asked | null {
 	return {org: decodeURIComponent(match[1] ?? ''), connectionId: decodeURIComponent(match[2] ?? ''), tabId: decodeURIComponent(match[3] ?? '')};
 }
 
-// The member and the connection they may watch, by the request's origin, session cookie and address.
+// The member and their profile they watch, by the request's origin, session cookie and address.
 function authorize(request: IncomingMessage, asked: Asked): Promise<Result<Authorized, ApiError>> {
 	return Do(async ($) => {
 		if (allowedOrigin !== null && request.headers.origin !== allowedOrigin) {
@@ -67,25 +67,25 @@ function refuse(socket: Duplex, status: number): void {
 	socket.end(`HTTP/1.1 ${status} ${status === 401 ? 'Unauthorized' : 'Refused'}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
 }
 
-// Why the view of the tab ends, asked every few seconds: the profile no longer shared with the
-// member, or the tab no longer theirs to drive; null while neither.
+// Why the view of the tab ends, asked every few seconds: the profile gone, as its member left the
+// organization, or the tab no longer theirs to drive; null while neither.
 function endedFor({userId, org, connectionId}: Authorized, tabId: string): Promise<Result<string | null, ApiError>> {
 	return Do(async ($) => {
 		const viewer = await requireViewerOf(userId, org);
 		const profile = viewer.isErr() ? viewer : await requireProfile(viewer.value, connectionId);
 		if (profile.isErr() && profile.error.kind === 'not_found') {
-			return 'This profile is no longer shared with you.';
+			return 'This profile is gone.';
 		}
 		$(profile);
-		return $(await noLongerPersons(connectionId, tabId, userId));
+		return $(await noLongerPersons(connectionId, tabId));
 	});
 }
 
 // The view of the tab on the socket, or why there is none; what the person does in it a use of the
 // tab, so the sweeper closes it once they leave it.
 async function open(socket: WebSocket, authorized: Authorized, tabId: string): Promise<void> {
-	const {userId, connectionId} = authorized;
-	const reached = await reachPersonsTab(connectionId, tabId, userId);
+	const {connectionId} = authorized;
+	const reached = await reachPersonsTab(connectionId, tabId);
 	if (reached.isErr()) {
 		const ended: LiveViewEvent = {type: 'ended', message: 'message' in reached.error && reached.error.message ? reached.error.message : 'The tab could not be shown.'};
 		socket.send(JSON.stringify(ended));

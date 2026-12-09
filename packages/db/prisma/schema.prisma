@@ -875,23 +875,19 @@ model BrowserSession {
 
 // A tab of a profile's browser, by the id the browser gives it over the Chrome DevTools Protocol
 // (`targetId`), unique in its browser alone. A task's, which its agent browses in, held by it as a
-// sandbox is, with the tabs its pages open; or a member's own, opened to sign in to sites
-// (`heldByTaskId` none, `openedByUserId` theirs). A member drives their own, and anyone the profile
-// is shared with an agent's tab handed over, `reason` saying why, until one gives it back
-// (`controller`). Closing it deletes the row.
+// sandbox is, with the tabs its pages open; or the person's own, opened to sign in to sites
+// (`heldByTaskId` none). The person, whose own profile it is, drives their own, and an agent's tab
+// handed over, `reason` saying why, until they give it back (`controller`). Closing it deletes the row.
 model BrowserTab {
-  id             String            @id @default(cuid())
-  sessionId      String
-  targetId       String
+  id           String            @id @default(cuid())
+  sessionId    String
+  targetId     String
   // The task whose tab it is (an AgentTask), still while it is handed to the person.
-  heldByTaskId   String?
-  // The member whose own tab it is (a User), who opened it to sign in to sites in it and alone
-  // sees and drives it; null for a task's, which, handed over, everyone with the profile may take.
-  openedByUserId String?
-  controller     BrowserController
-  reason         String?
+  heldByTaskId String?
+  controller   BrowserController
+  reason       String?
   // When it was opened or last used: what the sweeper reads.
-  lastUsedAt     DateTime          @default(now())
+  lastUsedAt   DateTime          @default(now())
 
   createdAt DateTime @default(now())
 

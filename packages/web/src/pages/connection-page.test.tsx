@@ -780,15 +780,16 @@ describe('ConnectionPage', () => {
 		...mailbox,
 		integrationId: 'browser',
 		account: 'Acme',
-		name: 'Shopping',
+		name: null,
+		builtIn: true,
 		defaults: ['read', 'act'],
 	};
 
 	// The profile's page with its browser's tabs as given, at its Browser tab.
-	const renderProfile = (browser: BrowserView, connection: Connection = profile) =>
+	const renderProfile = (browser: BrowserView) =>
 		renderConnectionPage(
 			'/acme/connections/conn-1',
-			connection,
+			profile,
 			[claude],
 			null,
 			null,
@@ -805,8 +806,6 @@ describe('ConnectionPage', () => {
 		controller: 'person' as const,
 		task: null,
 		reason: null,
-		openedBy: {name: 'Alex'},
-		drivable: true,
 		url: 'https://accounts.example.org/sign-in',
 		title: 'Sign in',
 	};
@@ -815,8 +814,6 @@ describe('ConnectionPage', () => {
 		controller: 'person' as const,
 		task: 'Order the blue socks',
 		reason: 'The cart holds 2 items, $34.10 in all: place the order.',
-		openedBy: null,
-		drivable: true,
 		url: 'https://shop.example.com/checkout',
 		title: 'Checkout',
 	};
@@ -825,8 +822,6 @@ describe('ConnectionPage', () => {
 		controller: 'agent' as const,
 		task: 'Check the account',
 		reason: null,
-		openedBy: null,
-		drivable: false,
 		url: 'https://bank.example.org/',
 		title: '',
 	};
@@ -845,7 +840,7 @@ describe('ConnectionPage', () => {
 		}
 	}
 
-	test('a browser profile opens on its browser, for its owner, offering to open a tab, and its permissions read and act on pages', async () => {
+	test('a browser profile opens on its browser, for its owner, offering to open a tab, its permissions read and act on pages, and never shared', async () => {
 		renderProfile({tabs: []});
 
 		expect(await screen.findByRole('button', {name: 'Open a tab'})).toBeDefined();
@@ -856,7 +851,6 @@ describe('ConnectionPage', () => {
 		expect(tabs()).toEqual([
 			['Browser', 'page'],
 			['Permissions', null],
-			['Sharing', null],
 			['Recent activity', null],
 		]);
 		expect(
@@ -924,71 +918,6 @@ describe('ConnectionPage', () => {
 		expect(screen.getByRole('button', {name: 'Refresh'})).toBeDefined();
 		expect(screen.getByRole('button', {name: 'Open a tab'})).toBeDefined();
 		expect(screen.queryByRole('img', {name: 'The profile’s browser'})).toBeNull();
-	});
-
-	// Dana's profile, shared with every member, the person among them.
-	const danasProfile: Connection = {
-		...profile,
-		ownerUserId: 'user-2',
-		owner: 'Dana',
-		sharedWithEveryone: true,
-		shared: true,
-	};
-	// A tab of Dana's own, as the api shows it to anyone else: not where it is.
-	const danasTab = {
-		id: 'tab-4',
-		controller: 'person' as const,
-		task: null,
-		reason: null,
-		openedBy: {name: 'Dana'},
-		drivable: false,
-		url: '',
-		title: '',
-	};
-
-	test('a profile another member shared opens on its browser for the person too, offering a tab of their own, its sign-ins saved for everyone', async () => {
-		renderProfile({tabs: []}, danasProfile);
-		expect(await screen.findByRole('button', {name: 'Open a tab'})).toBeDefined();
-		expect(tabs()[0]).toEqual(['Browser', 'page']);
-		expect(
-			screen.getByText(/saved, encrypted, as you finish, for everyone the profile is shared with/),
-		).toBeDefined();
-		expect(
-			await requests(() => fireEvent.click(screen.getByRole('button', {name: 'Open a tab'})), {
-				id: 'tab-1',
-			}),
-		).toContainEqual(['/api/orgs/acme/connections/conn-1/browser/tabs', 'POST']);
-	});
-
-	test('of a shared profile, the person drives their own tabs and those handed over; another member’s own and the tasks’ are in use', async () => {
-		renderProfile({tabs: [danasTab, ownTab, handedTab, agentsTab]}, danasProfile);
-		const yours = within(await screen.findByRole('group', {name: 'Your tabs'}));
-		expect(yours.getAllByRole('button').map((button) => button.textContent)).toEqual([
-			'Sign in',
-			'Checkout (handed to you)',
-		]);
-		expect(screen.getByText(/It is handed to everyone the profile is shared with/)).toBeDefined();
-		expect(
-			screen.getByText(/it hands its tab here to everyone the profile is shared with/),
-		).toBeDefined();
-		expect(screen.getByText('In use by Dana')).toBeDefined();
-		expect(screen.getByText('The task “Check the account”')).toBeDefined();
-		expect(screen.getAllByRole('img', {name: 'The profile’s browser'})).toHaveLength(1);
-	});
-
-	test('of a shared profile, another member’s own tab alone is listed as in use, by name, or as another member’s where the name is gone, with no live view', async () => {
-		renderProfile(
-			{tabs: [danasTab, {...danasTab, id: 'tab-5', openedBy: {name: null}}]},
-			danasProfile,
-		);
-		expect(await screen.findByText('In use by Dana')).toBeDefined();
-		expect(screen.getByText('In use by another member')).toBeDefined();
-		expect(
-			screen.getByText('In use by others the profile is shared with, each in a tab of their own.'),
-		).toBeDefined();
-		expect(screen.queryByRole('img', {name: 'The profile’s browser'})).toBeNull();
-		expect(screen.queryByRole('button', {name: 'Done'})).toBeNull();
-		expect(screen.getByRole('button', {name: 'Open a tab'})).toBeDefined();
 	});
 });
 

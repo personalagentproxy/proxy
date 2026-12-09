@@ -50,13 +50,9 @@ describe('catalog', () => {
 describe('a browser profile', () => {
 	const browser = INTEGRATIONS.find((integration) => integration.id === 'browser');
 
-	test('is native and made, called a profile holding sign-ins, behind the browser experiment, connected on no form', () => {
-		expect(browser).toMatchObject({
-			name: 'Browser',
-			native: true,
-			made: {one: 'profile', holds: 'sign-ins'},
-			experiment: 'browser',
-		});
+	test('is native, each member’s own and never made beside it, behind the browser experiment, connected on no form', () => {
+		expect(browser).toMatchObject({name: 'Browser', native: true, experiment: 'browser'});
+		expect(browser?.made).toBeUndefined();
 		expect(browser?.form).toBeUndefined();
 		expect(browser?.signIn).toBeUndefined();
 		expect(BROWSER_DEFAULT_ACTIONS).toEqual(['read', 'act']);

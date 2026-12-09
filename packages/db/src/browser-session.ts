@@ -10,8 +10,8 @@ import {db} from '.';
 
 /**
  * A browser profile's browser and its tabs (schema.prisma BrowserSession, BrowserTab): the browser
- * open on the profile, at most one, kept as its backend's ref, and its tabs, each a task's or a
- * member's own, by the id the browser gives it. The api's native/browser module reads them as they
+ * open on the profile, at most one, kept as its backend's ref, and its tabs, each a task's or the
+ * person's own, by the id the browser gives it. The api's native/browser module reads them as they
  * are, and changes what the browser is, starting or closing it, opening, closing or handing over a
  * tab, holding the profile's lease (`withProfileLock`), one change at a time.
  */
@@ -20,10 +20,7 @@ export type BrowserSessionRow = BrowserSession;
 
 export type BrowserTabRow = BrowserTab;
 
-export type NewBrowserTab = Pick<
-	BrowserTabRow,
-	'targetId' | 'heldByTaskId' | 'openedByUserId' | 'controller'
->;
+export type NewBrowserTab = Pick<BrowserTabRow, 'targetId' | 'heldByTaskId' | 'controller'>;
 
 /**
  * Since when the sweeper counts what is unused as left: an agent's tab, a person's tab (their own

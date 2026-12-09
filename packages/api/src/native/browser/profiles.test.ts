@@ -15,7 +15,7 @@ mock.module('@proxy/db/own-connection', () => ({createMissingOwnConnection}));
 let backend: FakeBrowserBackend | null = fakeBrowserBackend();
 mock.module('../../backends/backends', () => ({browserBackend: async () => backend}));
 
-const {browserOffered, ensureBrowserProfile, profileTitle} = await import('./profiles');
+const {browserOffered, ensureBrowserProfile} = await import('./profiles');
 
 const experiments: Experiment[] = ['browser'];
 
@@ -45,10 +45,5 @@ describe('browser profiles', () => {
 		(await ensureBrowserProfile({orgId: 'org-1', userId: 'user-1', experiments})).unwrap();
 
 		expect(createMissingOwnConnection).not.toHaveBeenCalled();
-	});
-
-	test('are called by the name given, the member’s own “My browser”', () => {
-		expect(profileTitle({name: 'Shopping'})).toBe('Shopping');
-		expect(profileTitle({name: null})).toBe('My browser');
 	});
 });

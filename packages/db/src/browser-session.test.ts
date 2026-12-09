@@ -85,7 +85,6 @@ describe.skipIf(!databaseUrl)('browser sessions and their tabs, against the data
 	const tab = (targetId: string, heldByTaskId: string | null): NewBrowserTab => ({
 		targetId,
 		heldByTaskId,
-		openedByUserId: heldByTaskId === null ? userId : null,
 		controller: heldByTaskId === null ? 'person' : 'agent',
 	});
 	const record = async (sessionId: string, ...tabs: NewBrowserTab[]) =>
@@ -113,7 +112,7 @@ describe.skipIf(!databaseUrl)('browser sessions and their tabs, against the data
 		const [popup] = await record(session.id, tab('POPUP', taskId));
 		expect(await record(session.id, tab('POPUP', null), tab('OTHER', null))).toEqual([
 			popup,
-			expect.objectContaining({targetId: 'OTHER', openedByUserId: userId}),
+			expect.objectContaining({targetId: 'OTHER', heldByTaskId: null, controller: 'person'}),
 		]);
 		expect(unwrap(await rows().tabs(session.id)).map((each) => each.targetId)).toEqual([
 			'POPUP',

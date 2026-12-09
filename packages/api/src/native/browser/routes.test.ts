@@ -7,7 +7,7 @@ import {fakeBrowserBackend, type FakeBrowserBackend} from '@proxy/backends/brows
 import {fakeBrowserRows, fakeRemoteBrowsers} from './fake-browser';
 
 /**
- * Making a browser profile and opening tabs of its browser to sign in to sites in them, on the fake
+ * Opening tabs of the person's own browser profile's browser to sign in to sites in them, on the fake
  * browser backend, with the database's rows kept in memory and Playwright stood in for by a browser
  * that keeps its tabs and records what was done in it (fake-browser.ts).
  */
@@ -29,26 +29,16 @@ const profileRow = {
 	account: 'Workspace',
 	createdAt: new Date('2026-11-01T00:00:00Z'),
 	tools: null,
-	name: 'Shopping' as string | null,
+	name: null,
 	defaults: [],
 	credential: null,
 	credentialRejectedAt: null,
 };
 
-// Whether the viewer uses the profile, their own or shared with them; one they don't isn't found.
-let usesProfile = true;
-const getConnectionWithCredential = mock(async () => Ok(usesProfile ? {...profileRow} : null));
-const createConnection = mock(async (data: {account: string; ownerUserId: string; sharedWithEveryone: boolean; name?: string; defaults?: string[]}) =>
-	Ok({...profileRow, ...data, defaults: (data.defaults ?? []).map((actionId) => ({actionId})), credential: undefined}),
-);
-mock.module('@proxy/db/connection', () => ({getConnectionWithCredential, createConnection}));
-
-// The organization's members, by their id: the profile's owner, and those it may be shared with.
-const MEMBERS: Record<string, string> = {'user-1': 'Alex', 'user-2': 'Dana'};
-
-mock.module('@proxy/db/organization', () => ({
-	listMemberNames: async (members: Array<{orgId: string; userId: string}>) => Ok(members.flatMap(({orgId, userId}) => (MEMBERS[userId] === undefined ? [] : [{orgId, userId, name: MEMBERS[userId]}]))),
-}));
+// Whether the viewer sees the profile at all; one they don't isn't found.
+let seesProfile = true;
+const getConnectionWithCredential = mock(async () => Ok(seesProfile ? {...profileRow} : null));
+mock.module('@proxy/db/connection', () => ({getConnectionWithCredential}));
 
 const viewer = {orgId: 'org-1', userId: 'user-1', slug: 'org-1', name: 'Workspace', role: 'member', onboarded: true, experiments: ['browser'] as Experiment[]};
 
@@ -83,7 +73,6 @@ const remote = fakeRemoteBrowsers();
 mock.module('playwright-core', () => ({chromium: remote.chromium}));
 
 const routes = await import('./routes');
-const sessions = await import('./sessions');
 const {sweepIdleBrowsers} = await import('./sweeper');
 const {BROWSER_INTEGRATION} = await import('./integration');
 
@@ -93,8 +82,8 @@ function request(body: unknown = {}, connectionId = 'profile-1', tabId?: string)
 
 const CDP = 'wss://browsers.test/browser-1';
 
-// A blank tab of the viewer's own, Alex's, as they are shown it.
-const ownView = (id: string) => ({id, controller: 'person' as const, task: null, reason: null, openedBy: {name: 'Alex'}, drivable: true, url: 'about:blank', title: ''});
+// A blank tab of the person's own, as they are shown it.
+const ownView = (id: string) => ({id, controller: 'person' as const, task: null, reason: null, url: 'about:blank', title: ''});
 
 // The tabs of the profile's browser, as their rows have them.
 function tabs() {
@@ -116,7 +105,7 @@ async function tasksTab(url: string, reason: string | null = null) {
 	first!.title = 'Your cart';
 	first!.storage = SAVED.origins[0]!.localStorage;
 	browser.cookies = SAVED.cookies;
-	const tab = await rows.record({sessionId: 's-1', targetId: first!.targetId, heldByTaskId: 'task-1', openedByUserId: null, controller: 'agent'});
+	const tab = await rows.record({sessionId: 's-1', targetId: first!.targetId, heldByTaskId: 'task-1', controller: 'agent'});
 	if (reason === null) {
 		return tab;
 	}
@@ -131,49 +120,8 @@ beforeEach(() => {
 	remote.clear();
 	backend = fakeBrowserBackend();
 	viewer.experiments = ['browser'];
-	viewer.role = 'member';
-	viewer.userId = 'user-1';
-	usesProfile = true;
+	seesProfile = true;
 	profileRow.ownerUserId = 'user-1';
-	profileRow.sharedWithEveryone = false;
-	profileRow.shares = [];
-});
-
-describe('making a profile', () => {
-	test('makes one by the name given, the person’s own, called by the organization’s name, signed in nowhere, its pages read and acted on by agents', async () => {
-		const made = (await routes.handleCreateProfileRoute(request({name: ' Shopping '}))).unwrap();
-
-		expect(createConnection).toHaveBeenCalledWith({
-			orgId: 'org-1',
-			ownerUserId: 'user-1',
-			sharedWithEveryone: false,
-			integrationId: 'browser',
-			account: 'Workspace',
-			name: 'Shopping',
-			defaults: ['read', 'act'],
-		});
-		expect(made).toMatchObject({integrationId: 'browser', name: 'Shopping', signInNeeded: false, builtIn: false, defaults: ['read', 'act']});
-	});
-
-	test('makes one every member’s, shared', async () => {
-		(await routes.handleCreateProfileRoute(request({name: 'Team', shared: true}))).unwrap();
-		expect(createConnection).toHaveBeenCalledWith(expect.objectContaining({sharedWithEveryone: true, name: 'Team'}));
-	});
-
-	test('needs a name', async () => {
-		expect((await routes.handleCreateProfileRoute(request({name: '  '}))).unwrapErr()).toMatchObject({kind: 'parse_error'});
-		expect(createConnection).not.toHaveBeenCalled();
-	});
-
-	test('is not offered without the experiment, or without a browser backend', async () => {
-		viewer.experiments = [];
-		expect((await routes.handleCreateProfileRoute(request({name: 'Shopping'}))).unwrapErr()).toMatchObject({kind: 'unavailable'});
-
-		viewer.experiments = ['browser'];
-		backend = null;
-		expect((await routes.handleCreateProfileRoute(request({name: 'Shopping'}))).unwrapErr()).toMatchObject({kind: 'unavailable'});
-		expect(createConnection).not.toHaveBeenCalled();
-	});
 });
 
 describe('the person’s tabs', () => {
@@ -183,7 +131,7 @@ describe('the person’s tabs', () => {
 		expect(tab).toEqual({id: 'tab-1'});
 		expect(backend?.running()).toEqual(['browser-1']);
 		expect(rows.session('profile-1')).toMatchObject({orgId: 'org-1', backendId: 'fake', backendRef: 'browser-1'});
-		expect(tabs()).toEqual([expect.objectContaining({targetId: 'T1-0', heldByTaskId: null, openedByUserId: 'user-1', controller: 'person'})]);
+		expect(tabs()).toEqual([expect.objectContaining({targetId: 'T1-0', heldByTaskId: null, controller: 'person'})]);
 		expect(done()).toEqual([]);
 		expect(remote.state.connectedTo.every((url) => url === CDP)).toBe(true);
 		expect(remote.state.disconnected).toBe(remote.state.connectedTo.length);
@@ -347,10 +295,7 @@ describe('the person’s tabs', () => {
 		const own = (await routes.handleOpenTabRoute(request())).unwrap();
 
 		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({
-			tabs: [
-				{id: agents.id, controller: 'agent', task: 'Order the blue socks', reason: null, openedBy: null, drivable: false, url: 'https://shop.example.com/cart', title: 'Your cart'},
-				ownView(own.id),
-			],
+			tabs: [{id: agents.id, controller: 'agent', task: 'Order the blue socks', reason: null, url: 'https://shop.example.com/cart', title: 'Your cart'}, ownView(own.id)],
 		});
 		expect((await routes.handleFinishTabRoute(request({}, 'profile-1', agents.id))).unwrapErr()).toMatchObject({kind: 'conflict'});
 		expect((await routes.handleCloseTabRoute(request({}, 'profile-1', agents.id))).unwrapErr()).toMatchObject({kind: 'conflict'});
@@ -370,83 +315,16 @@ describe('the person’s tabs', () => {
 	});
 });
 
-describe('a profile shared with other members', () => {
-	const REASON = 'The cart holds 2 items, $34.10 in all: place the order.';
-
-	// The profile Dana's, shared with Alex by name or with every member; the viewer Alex.
-	function sharedByDana(withEveryone = false) {
+describe('another member’s profile', () => {
+	test('is not found, even where they see it, nor is anything opened in it', async () => {
 		profileRow.ownerUserId = 'user-2';
-		profileRow.sharedWithEveryone = withEveryone;
-		profileRow.shares = withEveryone ? [] : [{userId: 'user-1'}];
-	}
-
-	// The viewer, by their id.
-	const as = (userId: string) => void (viewer.userId = userId);
-
-	test('everyone it is shared with opens a tab of their own, sees its tabs, and finishes and closes their own, as its owner does', async () => {
-		sharedByDana();
-		const own = (await routes.handleOpenTabRoute(request())).unwrap();
-		expect(tabs()).toEqual([expect.objectContaining({openedByUserId: 'user-1', heldByTaskId: null})]);
-		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({tabs: [ownView(own.id)]});
-
-		const another = (await routes.handleOpenTabRoute(request())).unwrap();
-		(await routes.handleCloseTabRoute(request({}, 'profile-1', another.id))).unwrap();
-		(await routes.handleFinishTabRoute(request({}, 'profile-1', own.id))).unwrap();
-		expect(rows.saved).toHaveLength(2);
-		expect(backend?.running()).toEqual([]);
-
-		sharedByDana(true);
-		expect((await routes.handleOpenTabRoute(request())).isOk()).toBe(true);
-	});
-
-	test('a member’s own tab is theirs alone: the others see it in use by them, not where it is, and can’t take, finish or close it', async () => {
-		sharedByDana(true);
-		as('user-2');
-		const danas = (await routes.handleOpenTabRoute(request())).unwrap();
-		remote.remoteAt(CDP).tabs[0]!.url = 'https://accounts.example.org/sign-in';
-		remote.remoteAt(CDP).tabs[0]!.title = 'Sign in';
-
-		as('user-1');
-		const alexs = (await routes.handleOpenTabRoute(request())).unwrap();
-		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({
-			tabs: [{id: danas.id, controller: 'person', task: null, reason: null, openedBy: {name: 'Dana'}, drivable: false, url: '', title: ''}, ownView(alexs.id)],
-		});
-		expect((await routes.handleFinishTabRoute(request({}, 'profile-1', danas.id))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('another member’s own')});
-		expect((await routes.handleCloseTabRoute(request({}, 'profile-1', danas.id))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('another member’s own')});
-		expect((await sessions.reachPersonsTab('profile-1', danas.id, 'user-1')).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('another member’s own')});
-		expect(rows.saved).toEqual([]);
-		expect(tabs()).toHaveLength(2);
-
-		as('user-2');
-		expect((await routes.handleGetBrowserRoute(request())).unwrap().tabs[0]).toMatchObject({url: 'https://accounts.example.org/sign-in', title: 'Sign in'});
-		expect((await sessions.reachPersonsTab('profile-1', danas.id, 'user-2')).isOk()).toBe(true);
-		expect((await sessions.reachPersonsTab('profile-1', alexs.id, 'user-2')).isErr()).toBe(true);
-		(await routes.handleCloseTabRoute(request({}, 'profile-1', danas.id))).unwrap();
-		expect(tabs().map((tab) => tab.id)).toEqual([alexs.id]);
-	});
-
-	test('a tab an agent handed over is everyone’s it is shared with: any of them watches it, and one gives it back', async () => {
-		sharedByDana();
-		const tab = await tasksTab('https://shop.example.com/cart', REASON);
-		expect((await sessions.reachPersonsTab('profile-1', tab.id, 'user-1')).isOk()).toBe(true);
-		expect((await sessions.reachPersonsTab('profile-1', tab.id, 'user-2')).isOk()).toBe(true);
-		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({
-			tabs: [{id: tab.id, controller: 'person', task: 'Order the blue socks', reason: REASON, openedBy: null, drivable: true, url: 'https://shop.example.com/cart', title: 'Your cart'}],
-		});
-
-		(await routes.handleFinishTabRoute(request({}, 'profile-1', tab.id))).unwrap();
-		expect(rows.tabs.get(tab.id)).toMatchObject({controller: 'agent', heldByTaskId: 'task-1'});
-		as('user-2');
-		expect((await routes.handleFinishTabRoute(request({}, 'profile-1', tab.id))).unwrapErr()).toMatchObject({kind: 'conflict', message: 'The agent has the tab again.'});
-	});
-
-	test('a member it is not shared with is told it is not found, nor is anything opened', async () => {
-		profileRow.ownerUserId = 'user-2';
-		usesProfile = false;
-		expect((await routes.handleOpenTabRoute(request())).unwrapErr()).toMatchObject({kind: 'not_found'});
-		expect((await routes.handleGetBrowserRoute(request())).unwrapErr()).toMatchObject({kind: 'not_found'});
-		expect((await routes.handleFinishTabRoute(request({}, 'profile-1', 'tab-1'))).unwrapErr()).toMatchObject({kind: 'not_found'});
-		expect((await routes.handleCloseTabRoute(request({}, 'profile-1', 'tab-1'))).unwrapErr()).toMatchObject({kind: 'not_found'});
+		for (const sees of [true, false]) {
+			seesProfile = sees;
+			expect((await routes.handleOpenTabRoute(request())).unwrapErr()).toMatchObject({kind: 'not_found'});
+			expect((await routes.handleGetBrowserRoute(request())).unwrapErr()).toMatchObject({kind: 'not_found'});
+			expect((await routes.handleFinishTabRoute(request({}, 'profile-1', 'tab-1'))).unwrapErr()).toMatchObject({kind: 'not_found'});
+			expect((await routes.handleCloseTabRoute(request({}, 'profile-1', 'tab-1'))).unwrapErr()).toMatchObject({kind: 'not_found'});
+		}
 		expect(backend?.running()).toEqual([]);
 	});
 });
@@ -493,9 +371,7 @@ describe('a tab an agent handed to the person', () => {
 		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toMatchObject({tabs: [{controller: 'agent', reason: null}]});
 	});
 
-	test('given back by one member as another closes it, it is one or the other, never closed under the agent', async () => {
-		profileRow.ownerUserId = 'user-2';
-		profileRow.shares = [{userId: 'user-1'}];
+	test('given back as it is closed, in two windows at once, it is one or the other, never closed under the agent', async () => {
 		const tab = await tasksTab('https://shop.example.com/cart', REASON);
 		const [givenBack, closed] = await Promise.all([routes.handleFinishTabRoute(request({}, 'profile-1', tab.id)), routes.handleCloseTabRoute(request({}, 'profile-1', tab.id))]);
 

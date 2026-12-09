@@ -23,7 +23,6 @@ CREATE TABLE "BrowserTab" (
     "sessionId" TEXT NOT NULL,
     "targetId" TEXT NOT NULL,
     "heldByTaskId" TEXT,
-    "openedByUserId" TEXT,
     "controller" "BrowserController" NOT NULL,
     "reason" TEXT,
     "lastUsedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,

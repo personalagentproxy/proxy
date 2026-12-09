@@ -10,8 +10,8 @@ import {offeredHere} from '../../connections/offered';
  * Browser profiles: one of each member's own, as their vault is, but made the first time it could
  * be used rather than with their membership, as their Sandboxes are, since profiles are offered
  * only where the organization has the experiment and the server a browser backend, and a
- * connection made is kept. More are made beside it, each named, and shared as any connection
- * (routes.ts). A shared agent, which is no member's, has no profile of its own.
+ * connection made is kept. No other is made, and none is shared nor moved, being built in. A
+ * shared agent, which is no member's, has no profile.
  */
 
 /** Whether browser profiles are offered to the holder: the integration's experiment on, and a browser backend here. */
@@ -38,12 +38,4 @@ export function ensureBrowserProfile(viewer: Viewer & {experiments: Experiment[]
 		const {createMissingOwnConnection} = await import('@proxy/db/own-connection');
 		$(await createMissingOwnConnection({orgId, userId, integrationId: BROWSER_INTEGRATION_ID, defaults: BROWSER_DEFAULT_ACTIONS}));
 	});
-}
-
-/**
- * What a profile is called where the person is told to find it: the name it was given, or the
- * member's own "My browser", as the web app calls it.
- */
-export function profileTitle(connection: {name: string | null}): string {
-	return connection.name ?? 'My browser';
 }

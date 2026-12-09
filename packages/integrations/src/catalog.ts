@@ -2818,14 +2818,13 @@ const BROWSER_ACTING =
 // encrypted as the connection's credential. People sign in by hand in tabs of its cloud browser on
 // the connection's page; each agent's task browses in a tab of its own, reading pages as outlines
 // and acting on elements by their refs, and hands its tab to a person for a sign-in, a code or a
-// CAPTCHA. Every member has one of their own and makes more, named, to share as any connection.
-// Offered with the experiment where the server has a browser backend (BROWSER_SERVICE_URL).
+// CAPTCHA. Every member has one of their own, theirs alone: it is never shared, and no other is
+// made. Offered with the experiment where the server has a browser backend (BROWSER_SERVICE_URL).
 const browser: Integration = {
 	id: BROWSER_INTEGRATION_ID,
 	name: 'Browser',
 	description: 'A browser profile: the sites you sign in to in it, for agents to browse as you',
 	native: true,
-	made: {one: 'profile', holds: 'sign-ins'},
 	experiment: 'browser',
 	actions: [
 		{
@@ -2910,7 +2909,7 @@ const browser: Integration = {
 			name: 'browser_hand_over',
 			title: 'Hand the tab over',
 			description:
-				'Gives your task’s tab, open on the page it is at, to the person for a step only they can do: signing in where a page turns out to be a sign-in page, a code a site sent them, a CAPTCHA, or anything else they asked to do themselves. A profile shared with other members is handed to all of them, the person among them, and any of them can take it. They see it on the profile’s page in Personal Agent Proxy, with your reason, and do the step in it themselves. The answer has the link to that page: send it to them, since nothing else tells them. Until the tab is given back, every tool on the profile is refused for your task, while other tasks go on in their tabs; once they say they are done, read the page with browser_read and go on from it as they left it. One left unused for 30 minutes is closed, the sign-ins kept. The tab has to be open: browser_open first.',
+				'Gives your task’s tab, open on the page it is at, to the person for a step only they can do: signing in where a page turns out to be a sign-in page, a code a site sent them, a CAPTCHA, or anything else they asked to do themselves. They see it on the profile’s page in Personal Agent Proxy, with your reason, and do the step in it themselves. The answer has the link to that page: send it to them, since nothing else tells them. Until the tab is given back, every tool on the profile is refused for your task, while other tasks go on in their tabs; once they say they are done, read the page with browser_read and go on from it as they left it. One left unused for 30 minutes is closed, the sign-ins kept. The tab has to be open: browser_open first.',
 			action: 'read',
 			inputSchema: {
 				type: 'object',

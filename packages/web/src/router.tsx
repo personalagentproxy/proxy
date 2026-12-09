@@ -49,7 +49,6 @@ import {shouldRevalidateTabs} from '@/lib/page-tabs';
 import {AddMcpPage} from '@/pages/add-mcp-page';
 import {AddDrivePage} from '@/pages/add-drive-page';
 import {AddVaultPage} from '@/pages/add-vault-page';
-import {AddProfilePage} from '@/pages/add-profile-page';
 import {AccountPage} from '@/pages/account-page';
 import {AgentPage} from '@/pages/agent-page';
 import {AgentSetupPage} from '@/pages/agent-setup-page';
@@ -284,7 +283,6 @@ const routes: RouteObject[] = [
 			{path: '/:org/connections/new/mcp', element: <AddMcpPage />},
 			{path: '/:org/connections/new/vault', element: <AddVaultPage />},
 			{path: '/:org/connections/new/files', element: <AddDrivePage />},
-			{path: '/:org/connections/new/browser', element: <AddProfilePage />},
 			// The vault's page and the Sandboxes' before each was a tab of its connection's.
 			{path: '/:org/connections/vault', loader: vaultLoader, element: null},
 			{path: '/:org/connections/vault/:id', loader: vaultLoader, element: null},

@@ -9,7 +9,6 @@ import {
 	connectMcpSchema,
 	type connectPlaidBodySchema,
 	type createDriveBodySchema,
-	type createProfileBodySchema,
 	type createVaultBodySchema,
 	customMcpServerSchema,
 	type editMcpServerBodySchema,
@@ -57,11 +56,6 @@ export function createVault(org: string, input: z.input<typeof createVaultBodySc
 /** Makes a drive under the name given, beside the person's own: theirs, or, `shared`, every member's too. */
 export function createDrive(org: string, input: z.input<typeof createDriveBodySchema>) {
 	return apiRequest('POST', `${orgApi(org)}/connections/files`, connectionSchema, input);
-}
-
-/** Makes a browser profile under the name given, beside the person's own: theirs, or, `shared`, every member's too. */
-export function createProfile(org: string, input: z.input<typeof createProfileBodySchema>) {
-	return apiRequest('POST', `${orgApi(org)}/connections/browser`, connectionSchema, input);
 }
 
 export function getConnection(org: string, connectionId: string) {

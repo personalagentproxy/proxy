@@ -39,8 +39,6 @@ afterEach(() => {
 function renderCatalog(args: {
 	google?: boolean;
 	plaid?: boolean;
-	browser?: boolean;
-	returnTo?: 'welcome';
 	connections?: Connection[];
 	name?: string;
 	onConnectForm?: (integrationId: string) => void;
@@ -55,8 +53,6 @@ function renderCatalog(args: {
 						<IntegrationCatalog
 							connections={args.connections ?? []}
 							configured={{google: args.google ?? true, plaid: args.plaid ?? true, github: true}}
-							browser={args.browser ?? false}
-							returnTo={args.returnTo}
 							onConnectForm={args.onConnectForm ?? mock()}
 							onConnected={mock()}
 						/>
@@ -136,28 +132,8 @@ describe('IntegrationCatalog', () => {
 		expect(onConnectForm).toHaveBeenCalledWith('plaid');
 	});
 
-	test('a browser profile, where the organization has them, is made on its own page, counting those made', () => {
-		const onConnectForm = mock();
-		const made = {...google, id: 'conn-2', integrationId: 'browser', name: 'Shopping'};
-		const own = {...google, id: 'conn-3', integrationId: 'browser', builtIn: true};
-		const row = renderCatalog({
-			name: 'Browser',
-			browser: true,
-			connections: [made, own],
-			onConnectForm,
-		});
-
-		expect(row.getByText('1 made')).toBeDefined();
-		fireEvent.click(row.getByRole('button'));
-		expect(onConnectForm).toHaveBeenCalledWith('browser');
-	});
-
-	test('a browser profile is left out where the organization hasn’t them, rather than greyed out, and in the welcome flow', () => {
+	test('a browser profile isn’t in it: each member has their own alone, and none is made beside it', () => {
 		renderCatalog({});
-		expect(screen.queryByText('Browser')).toBeNull();
-		cleanup();
-
-		renderCatalog({browser: true, returnTo: 'welcome'});
 		expect(screen.queryByText('Browser')).toBeNull();
 	});
 });
