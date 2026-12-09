@@ -104,15 +104,12 @@ function ConnectionDetail() {
 	const mayChange = manages(human, connection);
 	// A vault's entries are kept here, so no provider sees anyone.
 	const actingAs = integration.native ? null : actsAs(connection, human);
-	// A browser profile's browser is its owner's alone, signed in to sites as them, its tabs handed
-	// to them by agents.
-	const opensBrowser = browser !== null && connection.ownerUserId === human.user.id;
 	// A vault a member made is deleted, with its entries, where another connection is disconnected.
 	// The page's parts, one shown at a time: what a vault, the Sandboxes or a drive hold, or a
-	// profile's browser, which its owner signs in to sites in and is handed by agents, comes first,
-	// being what it is opened for; the repositories a GitHub connection reaches, and the history a
-	// Google connection keeps of its files in Drive, follow its Permissions; and a built-in
-	// connection, which is never shared, has no Sharing.
+	// profile's browser, which everyone it is shared with, its owner among them, signs in to sites
+	// in and is handed tabs in by agents, comes first, being what it is opened for; the repositories
+	// a GitHub connection reaches, and the history a Google connection keeps of its files in Drive,
+	// follow its Permissions; and a built-in connection, which is never shared, has no Sharing.
 	const tabs: Array<
 		PageTab<
 			| 'entries'
@@ -127,7 +124,7 @@ function ConnectionDetail() {
 			| 'activity'
 		>
 	> = [
-		...(opensBrowser ? [{id: 'browser' as const, label: 'Browser'}] : []),
+		...(browser === null ? [] : [{id: 'browser' as const, label: 'Browser'}]),
 		...(vaultEntries === null
 			? []
 			: [{id: 'entries' as const, label: 'Entries', count: vaultEntries.length}]),
@@ -294,7 +291,7 @@ function ConnectionDetail() {
 					/>
 				)}
 				{tab === 'browser' && browser !== null && (
-					<BrowserPanel connection={connection} browser={browser} />
+					<BrowserPanel connection={connection} browser={browser} userId={human.user.id} />
 				)}
 				{tab === 'repositories' && github !== null && (
 					<GitHubRepositories

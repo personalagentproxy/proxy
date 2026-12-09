@@ -805,6 +805,7 @@ describe('ConnectionPage', () => {
 		controller: 'person' as const,
 		task: null,
 		reason: null,
+		openedBy: {userId: 'user-1', name: 'Alex'},
 		url: 'https://accounts.example.org/sign-in',
 		title: 'Sign in',
 	};
@@ -813,6 +814,7 @@ describe('ConnectionPage', () => {
 		controller: 'person' as const,
 		task: 'Order the blue socks',
 		reason: 'The cart holds 2 items, $34.10 in all: place the order.',
+		openedBy: null,
 		url: 'https://shop.example.com/checkout',
 		title: 'Checkout',
 	};
@@ -821,6 +823,7 @@ describe('ConnectionPage', () => {
 		controller: 'agent' as const,
 		task: 'Check the account',
 		reason: null,
+		openedBy: null,
 		url: 'https://bank.example.org/',
 		title: '',
 	};
@@ -922,14 +925,70 @@ describe('ConnectionPage', () => {
 		expect(screen.queryByRole('img', {name: 'The profile’s browser'})).toBeNull();
 	});
 
-	test('a profile another member shared has no browser tab: only its owner opens it', async () => {
+	// Dana's profile, shared with every member, the person among them.
+	const danasProfile: Connection = {
+		...profile,
+		ownerUserId: 'user-2',
+		owner: 'Dana',
+		sharedWithEveryone: true,
+		shared: true,
+	};
+	// A tab of Dana's own, as the api shows it to anyone else: not where it is.
+	const danasTab = {
+		id: 'tab-4',
+		controller: 'person' as const,
+		task: null,
+		reason: null,
+		openedBy: {userId: 'user-2', name: 'Dana'},
+		url: '',
+		title: '',
+	};
+
+	test('a profile another member shared opens on its browser for the person too, offering a tab of their own, its sign-ins saved for everyone', async () => {
+		renderProfile({tabs: []}, danasProfile);
+		expect(await screen.findByRole('button', {name: 'Open a tab'})).toBeDefined();
+		expect(tabs()[0]).toEqual(['Browser', 'page']);
+		expect(
+			screen.getByText(/saved, encrypted, as you finish, for everyone the profile is shared with/),
+		).toBeDefined();
+		expect(
+			await requests(() => fireEvent.click(screen.getByRole('button', {name: 'Open a tab'})), {
+				...ownTab,
+				url: 'about:blank',
+				title: '',
+			}),
+		).toContainEqual(['/api/orgs/acme/connections/conn-1/browser/tabs', 'POST']);
+	});
+
+	test('of a shared profile, the person drives their own tabs and those handed over; another member’s own and the tasks’ are in use', async () => {
+		renderProfile({tabs: [danasTab, ownTab, handedTab, agentsTab]}, danasProfile);
+		const yours = within(await screen.findByRole('group', {name: 'Your tabs'}));
+		expect(yours.getAllByRole('button').map((button) => button.textContent)).toEqual([
+			'Sign in',
+			'Checkout (handed to you)',
+		]);
+		expect(screen.getByText(/It is handed to everyone the profile is shared with/)).toBeDefined();
+		expect(
+			screen.getByText(/it hands its tab here to everyone the profile is shared with/),
+		).toBeDefined();
+		expect(screen.getByText('In use by Dana')).toBeDefined();
+		expect(screen.getByText('The task “Check the account”')).toBeDefined();
+		expect(screen.getAllByRole('img', {name: 'The profile’s browser'})).toHaveLength(1);
+	});
+
+	test('of a shared profile, another member’s own tab alone is listed as in use, by name, or as another member’s where the name is gone, with no live view', async () => {
 		renderProfile(
-			{tabs: []},
-			{...profile, ownerUserId: 'user-2', owner: 'Dana', sharedWithEveryone: true, shared: true},
+			{tabs: [danasTab, {...danasTab, id: 'tab-5', openedBy: {userId: 'user-3', name: null}}]},
+			danasProfile,
 		);
-		expect(await screen.findByRole('button', {name: 'Permissions'})).toBeDefined();
-		expect(tabs().map(([name]) => name)).not.toContain('Browser');
-		expect(screen.queryByRole('button', {name: 'Open a tab'})).toBeNull();
+		expect(await screen.findByText('In use by Dana')).toBeDefined();
+		expect(screen.getByText('In use by another member')).toBeDefined();
+		expect(
+			screen.getByText('In use by others the profile is shared with, each in a tab of their own.'),
+		).toBeDefined();
+		expect(screen.queryByRole('img', {name: 'The profile’s browser'})).toBeNull();
+		expect(screen.queryByRole('button', {name: 'Done'})).toBeNull();
+		expect(screen.getByRole('button', {name: 'Open a tab'})).toBeDefined();
 	});
 });
 

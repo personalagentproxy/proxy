@@ -19,6 +19,7 @@ import {
 	listBrowserTabs,
 	listBrowserTabsOfFinishedTasks,
 	listIdleBrowserTabs,
+	touchBrowserTab,
 	type BrowserTabRow,
 	type RecordedTab,
 } from './browser-session';
@@ -122,6 +123,7 @@ describe.skipIf(!databaseUrl)('browser sessions and their tabs, against the data
 				sessionId: session.id,
 				targetId: 'T-1',
 				heldByTaskId: null,
+				openedByUserId: userId,
 				controller: 'person',
 			}),
 		);
@@ -141,6 +143,7 @@ describe.skipIf(!databaseUrl)('browser sessions and their tabs, against the data
 					sessionId: session.id,
 					targetId: 'POPUP',
 					heldByTaskId: taskId,
+					openedByUserId: null,
 					controller: 'agent',
 				}),
 			),
@@ -152,6 +155,7 @@ describe.skipIf(!databaseUrl)('browser sessions and their tabs, against the data
 				sessionId: session.id,
 				targetId: 'OTHER',
 				heldByTaskId: null,
+				openedByUserId: userId,
 				controller: 'person',
 			}),
 		);
@@ -175,6 +179,7 @@ describe.skipIf(!databaseUrl)('browser sessions and their tabs, against the data
 				sessionId: session.id,
 				targetId: 'T-1',
 				heldByTaskId: taskId,
+				openedByUserId: null,
 				controller: 'agent',
 			}),
 		);
@@ -196,6 +201,40 @@ describe.skipIf(!databaseUrl)('browser sessions and their tabs, against the data
 		unwrap(await deleteBrowserSession(session.id));
 	});
 
+	test('a member’s own tab says whose it is, and a use of it, as their input in its live view, keeps it from the sweeper', async () => {
+		const session = (await open(`${stamp}-touch`))!;
+		const mine = recorded(
+			await createBrowserTab({
+				sessionId: session.id,
+				targetId: 'MINE',
+				heldByTaskId: null,
+				openedByUserId: userId,
+				controller: 'person',
+			}),
+		);
+		expect(unwrap(await getBrowserTab(session.id, mine.id))).toMatchObject({
+			openedByUserId: userId,
+			heldByTaskId: null,
+		});
+		await db.browserTab.update({
+			where: {id: mine.id},
+			data: {lastUsedAt: new Date(Date.now() - 31 * 60_000)},
+		});
+		const idleSince = new Date(Date.now() - 30 * 60_000);
+		const listed = unwrap(await listIdleBrowserTabs('person', idleSince, 50)).filter(
+			(each) => each.id === mine.id,
+		);
+		expect(listed).toHaveLength(1);
+
+		unwrap(await touchBrowserTab(mine.id));
+		expect(
+			unwrap(await listIdleBrowserTabs('person', idleSince, 50)).map((each) => each.id),
+		).not.toContain(mine.id);
+		expect(unwrap(await deleteBrowserTabsAsListed(listed))).toEqual([]);
+		expect(unwrap(await listBrowserTabs(session.id)).map((each) => each.id)).toEqual([mine.id]);
+		unwrap(await deleteBrowserSession(session.id));
+	});
+
 	test('the sweeper finds tabs left unused, a finished task’s, and browsers with none', async () => {
 		const session = (await open(`${stamp}-sweep`))!;
 		const finished = await task(true);
@@ -205,6 +244,7 @@ describe.skipIf(!databaseUrl)('browser sessions and their tabs, against the data
 				sessionId: session.id,
 				targetId,
 				heldByTaskId,
+				openedByUserId: heldByTaskId === null ? userId : null,
 				controller: heldByTaskId === null ? 'person' : 'agent',
 			});
 		const done = recorded(await tab('DONE', finished));
@@ -240,6 +280,7 @@ describe.skipIf(!databaseUrl)('browser sessions and their tabs, against the data
 					sessionId: session.id,
 					targetId: 'T-1',
 					heldByTaskId: null,
+					openedByUserId: userId,
 					controller: 'person',
 				}),
 				deleteBrowserSessionWithoutTabs(session.id),

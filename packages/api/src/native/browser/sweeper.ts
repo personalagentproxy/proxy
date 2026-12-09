@@ -19,8 +19,8 @@ import {closeLeftTabs} from './sessions';
 /**
  * Closes the tabs left unused, a few at a time every minute, and the browsers left with none, so
  * one walked away from stops costing a browser: a task's tab after 5 minutes, or once its task is
- * finished, since a finished task's tabs are never taken up again; the person's, opened by them or
- * handed to them, after half an hour; each saving what the browser holds first, as every close
+ * finished, since a finished task's tabs are never taken up again; a member's own, or one handed
+ * over, after half an hour without use, input in its live view counting; each saving what the browser holds first, as every close
  * does, and closing the browser once it has no tabs left. A browser with no tabs at all, as one
  * whose first tab was never opened, is saved and closed after a minute. Each api instance sweeps;
  * two closing one tab or browser at once is harmless, the second finding it gone.

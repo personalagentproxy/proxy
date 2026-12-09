@@ -1,11 +1,14 @@
-import {beforeEach, describe, expect, mock, test} from 'bun:test';
-import {Ok} from 'ts-results-es';
+import {afterEach, beforeEach, describe, expect, mock, setSystemTime, test} from 'bun:test';
+import {Err, Ok, type Result} from 'ts-results-es';
+
+import {ApiErr, type ApiError} from '@proxy/utils';
 import type {WebSocket} from 'ws';
 
 /**
  * The live view of one tab, on a stand-in browser whose tabs open popups and close as a test says,
  * and a stand-in socket that keeps what it was sent: which page is shown, as the tab opens a
- * sign-in's popup and it closes, and when the view ends.
+ * sign-in's popup and it closes, when the view ends, and how often what the person does is noted
+ * as a use of the tab.
  */
 
 type Handler = (value?: unknown) => void;
@@ -68,12 +71,14 @@ const browser = {
 
 mock.module('playwright-core', () => ({chromium: {connectOverCDP: async () => browser}}));
 
-const {runLiveView} = await import('./live-view');
+const {runLiveView, USE_NOTED_MS} = await import('./live-view');
 
-// A socket that keeps the events sent as JSON, and whether it was closed.
+// A socket that keeps the events sent as JSON, and whether it was closed; `receive` hands the view
+// a message from the web app.
 function fakeSocket() {
 	const sent: unknown[] = [];
 	const state = {closed: false};
+	const listeners = new Map<string, Array<(data: unknown, isBinary: boolean) => void>>();
 	const socket = {
 		OPEN: 1,
 		CONNECTING: 0,
@@ -87,9 +92,14 @@ function fakeSocket() {
 		},
 		close: () => void (state.closed = true),
 		ping: () => undefined,
-		on: () => undefined,
+		on: (event: string, listener: (data: unknown, isBinary: boolean) => void) => void listeners.set(event, [...(listeners.get(event) ?? []), listener]),
 	};
-	return {socket: socket as unknown as WebSocket, sent, state};
+	const receive = (message: object) => {
+		for (const listener of listeners.get('message') ?? []) {
+			listener(Buffer.from(JSON.stringify(message)), false);
+		}
+	};
+	return {socket: socket as unknown as WebSocket, sent, state, receive};
 }
 
 function tab(targetId: string, address: string, openerId: string | null = null): FakePage {
@@ -108,14 +118,22 @@ const shown = (sent: unknown[]) => sent.flatMap((event) => (typeof event === 'ob
 
 const settle = () => Bun.sleep(5);
 
+// Each use of the tab the view noted.
+const used = mock(async (): Promise<Result<void, ApiError>> => Ok(undefined));
+
 function view(socket: WebSocket, targetId: string) {
-	return runLiveView(socket, {cdpUrl: 'wss://browsers.test/b1', targetId, ended: async () => Ok(null), describe: {}});
+	return runLiveView(socket, {cdpUrl: 'wss://browsers.test/b1', targetId, ended: async () => Ok(null), used, describe: {}});
 }
 
 beforeEach(() => {
 	tabs.length = 0;
 	screencasts.length = 0;
 	objects.clear();
+	used.mockClear();
+});
+
+afterEach(() => {
+	setSystemTime();
 });
 
 describe('the live view of a tab', () => {
@@ -180,5 +198,42 @@ describe('the live view of a tab', () => {
 		expect(sent).toEqual([{type: 'ended', message: 'The tab was closed.'}]);
 		expect(state.closed).toBe(true);
 		expect(screencasts).toEqual([]);
+	});
+
+	test('notes what the person does as a use of the tab, at once and then at most every half a minute, and nothing they don’t', async () => {
+		const start = new Date('2026-12-08T12:00:00Z');
+		setSystemTime(start);
+		tab('A', 'https://shop.example.com/');
+		const {socket, receive} = fakeSocket();
+		await view(socket, 'A');
+		await settle();
+		expect(used).not.toHaveBeenCalled();
+
+		receive({type: 'mouse', action: 'move', x: 10, y: 10, button: 'none', buttons: 0, clicks: 0, modifiers: 0});
+		receive({type: 'text', text: 'dana@example.com'});
+		receive({type: 'go', url: 'example.org'});
+		expect(used).toHaveBeenCalledTimes(1);
+
+		setSystemTime(new Date(start.getTime() + USE_NOTED_MS - 1));
+		receive({type: 'key', action: 'down', key: 'a', code: 'KeyA', keyCode: 65, text: 'a', modifiers: 0});
+		expect(used).toHaveBeenCalledTimes(1);
+
+		setSystemTime(new Date(start.getTime() + USE_NOTED_MS));
+		receive({type: 'unknown'});
+		receive({type: 'wheel', x: 10, y: 10, deltaX: 0, deltaY: 120, modifiers: 0});
+		expect(used).toHaveBeenCalledTimes(2);
+	});
+
+	test('a use that couldn’t be noted is noted with the next input', async () => {
+		tab('A', 'https://shop.example.com/');
+		const {socket, receive} = fakeSocket();
+		await view(socket, 'A');
+		await settle();
+		used.mockResolvedValueOnce(Err(ApiErr.dbError(new Error('The database blinked'))));
+
+		receive({type: 'text', text: 'a'});
+		await settle();
+		receive({type: 'text', text: 'b'});
+		expect(used).toHaveBeenCalledTimes(2);
 	});
 });

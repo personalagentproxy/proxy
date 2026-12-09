@@ -1,5 +1,5 @@
 -- A browser profile's browser, at most one a profile, run by the server's browser backend, and its
--- tabs: each a task's, which its agent browses in, or the person's own, by the id the browser gives
+-- tabs: each a task's, which its agent browses in, or a member's own, by the id the browser gives
 -- it. The tabs share the browser's one cookie store, so many tasks browse a profile at once.
 
 -- CreateEnum
@@ -24,6 +24,7 @@ CREATE TABLE "BrowserTab" (
     "sessionId" TEXT NOT NULL,
     "targetId" TEXT NOT NULL,
     "heldByTaskId" TEXT,
+    "openedByUserId" TEXT,
     "controller" "BrowserController" NOT NULL,
     "reason" TEXT,
     "lastUsedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,

@@ -8,13 +8,13 @@ import {db} from '.';
 /**
  * Browser sessions and their tabs (schema.prisma BrowserSession, BrowserTab): the browser open on
  * a browser profile, at most one a profile, kept as its backend's ref, and its tabs, each a task's
- * or the person's own, by the id the browser gives it. The api's native/browser module reads and
+ * or a member's own, by the id the browser gives it. The api's native/browser module reads and
  * writes them. There are no foreign keys: a tab's row is recorded, and a browser's removed as its
  * last tab closed, each holding the browser's row while it does, so a tab is never recorded in a
  * browser on its way out, nor a browser removed as a tab is recorded in it. Opening a browser is
  * fenced on the connection having none, so two requests opening one at once never both keep one;
  * recording a tab, on its browser having no row for it, so a tab two calls find at once is one's.
- * Handing a task's tab to the person is fenced on the task it is held by, and giving it back on its
+ * Handing a task's tab over is fenced on the task it is held by, and giving it back on its
  * being handed over, so a tab closed or given back meanwhile is neither; the sweeper removes a tab
  * only as it listed it, so one used since is kept.
  */
@@ -34,6 +34,8 @@ export type BrowserTabRow = {
 	sessionId: string;
 	targetId: string;
 	heldByTaskId: string | null;
+	// The member whose own tab it is; null for a task's.
+	openedByUserId: string | null;
 	controller: BrowserController;
 	reason: string | null;
 	lastUsedAt: Date;
@@ -55,6 +57,7 @@ const browserTabSelect = {
 	sessionId: true,
 	targetId: true,
 	heldByTaskId: true,
+	openedByUserId: true,
 	controller: true,
 	reason: true,
 	lastUsedAt: true,
@@ -195,13 +198,14 @@ export function getBrowserTab(
 export type RecordedTab = BrowserTabRow | 'taken' | 'closed';
 
 /**
- * The row of a tab of the session's browser, a task's or the person's own, recorded holding the
+ * The row of a tab of the session's browser, a task's or a member's own, recorded holding the
  * browser's row, so it is never removed meanwhile.
  */
 export function createBrowserTab(data: {
 	sessionId: string;
 	targetId: string;
 	heldByTaskId: string | null;
+	openedByUserId: string | null;
 	controller: BrowserController;
 }): Promise<Result<RecordedTab, ApiError>> {
 	return wrapDb(() =>
@@ -225,8 +229,9 @@ export function createBrowserTab(data: {
 }
 
 /**
- * Hands a task's tab to the person, with why, the task holding it keeping it; `Ok(false)` where it
- * is no longer that task's agent's tab, closed or handed over meanwhile.
+ * Hands a task's tab over to people, the person or everyone the profile is shared with, with why,
+ * the task holding it keeping it; `Ok(false)` where it is no longer that task's agent's tab, closed
+ * or handed over meanwhile.
  */
 export function handOverBrowserTab(
 	tabId: string,
@@ -247,7 +252,7 @@ export function handOverBrowserTab(
 }
 
 /**
- * Gives a tab handed to the person back to the task that holds it, its use noted as now;
+ * Gives a tab handed over back to the task that holds it, its use noted as now;
  * `Ok(false)` where it is no longer one handed over, closed or given back meanwhile.
  */
 export function handBackBrowserTab(tabId: string): Promise<Result<boolean, ApiError>> {
@@ -264,7 +269,7 @@ export function handBackBrowserTab(tabId: string): Promise<Result<boolean, ApiEr
 	});
 }
 
-/** Notes a use of the tab, for the sweeper. */
+/** Notes a use of the tab, for the sweeper: an agent's step in it, or the person's input in its live view. */
 export function touchBrowserTab(tabId: string): Promise<Result<void, ApiError>> {
 	return wrapDb(async () => {
 		await db.browserTab.updateMany({where: {id: tabId}, data: {lastUsedAt: new Date()}});
@@ -321,7 +326,7 @@ export function listIdleBrowserTabs(
 
 /**
  * The agents' tabs whose task was finished, for the sweeper: a finished task's tabs are never
- * taken up again, the next task opening its own. Handed to the person, they wait for them.
+ * taken up again, the next task opening its own. Handed over, they wait for the people they were handed to.
  */
 export function listBrowserTabsOfFinishedTasks(
 	limit: number,

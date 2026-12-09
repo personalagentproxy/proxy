@@ -2767,9 +2767,9 @@ const browser: Integration = {
 		},
 		{
 			name: 'browser_hand_over',
-			title: 'Hand the tab to the person',
+			title: 'Hand the tab over',
 			description:
-				'Gives your task’s tab, open on the page it is at, to the person for a step only they can do: signing in where a page turns out to be a sign-in page, a code a site sent them, a CAPTCHA, or anything else they asked to do themselves. They see it on the profile’s page in Personal Agent Proxy, with your reason, and do the step in it themselves. The answer has the link to that page: send it to them, since nothing else tells them. Until they give the tab back, every tool on the profile is refused for your task, while other tasks go on in their tabs; once they say they are done, read the page with browser_read and go on from it as they left it. One not given back in 30 minutes is closed, the sign-ins kept. The tab has to be open: browser_open first.',
+				'Gives your task’s tab, open on the page it is at, to the person for a step only they can do: signing in where a page turns out to be a sign-in page, a code a site sent them, a CAPTCHA, or anything else they asked to do themselves. A profile shared with other members is handed to all of them, the person among them, and any of them can take it. They see it on the profile’s page in Personal Agent Proxy, with your reason, and do the step in it themselves. The answer has the link to that page: send it to them, since nothing else tells them. Until the tab is given back, every tool on the profile is refused for your task, while other tasks go on in their tabs; once they say they are done, read the page with browser_read and go on from it as they left it. One left unused for 30 minutes is closed, the sign-ins kept. The tab has to be open: browser_open first.',
 			action: 'read',
 			inputSchema: {
 				type: 'object',

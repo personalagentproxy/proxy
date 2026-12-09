@@ -269,20 +269,23 @@ export const connectPlaidBodySchema = z
 	.extend(shareBodySchema.shape);
 
 /**
- * A tab of a browser profile's browser, as the person is shown it. Each is a task's, which its
- * agent browses in (`controller` agent), or the person's: one they opened, to sign in to sites in
- * it, or a task's an agent handed them for a step of theirs, which `reason` says, until they give
- * it back. The person sees one of theirs at a time, through its live view on the connection's page
- * (`./live-view`); an agent's is shown only as in use.
+ * A tab of a browser profile's browser, as a member it is shared with is shown it. Each is a
+ * task's, which its agent browses in (`controller` agent), or a person's: a member's own, opened to
+ * sign in to sites in it (`openedBy`), or a task's an agent handed over for a step only a person can
+ * do, which `reason` says, until one of those it is shared with gives it back. A member sees one of
+ * the tabs they drive at a time, their own and those handed over, through its live view on the
+ * connection's page (`./live-view`); an agent's, or another member's own, is shown only as in use.
  */
 export const browserTabViewSchema = z.object({
 	id: z.string(),
 	controller: z.enum(['agent', 'person']),
-	// The title of the task whose tab it is; none for one the person opened, or a task since deleted.
+	// The title of the task whose tab it is; none for a member's own, or a task since deleted.
 	task: z.string().nullable(),
-	// Why the agent handed it to the person, in the agent's words; none but for one handed over.
+	// Why the agent handed it over, in the agent's words; none but for one handed over.
 	reason: z.string().nullable(),
-	// Where it is, and its page's title, as the browser says.
+	// The member whose own tab it is, by name while they are a member; none for a task's.
+	openedBy: z.object({userId: z.string(), name: z.string().nullable()}).nullable(),
+	// Where it is, and its page's title, as the browser says; empty for another member's own.
 	url: z.string(),
 	title: z.string(),
 });

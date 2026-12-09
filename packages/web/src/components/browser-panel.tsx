@@ -12,10 +12,12 @@ import {useReload} from '@/hooks/use-reload';
 import {describeApiError} from '@/lib/loader-utils';
 
 type Props = {
-	// The person's own browser profile.
+	// A browser profile the person uses, their own or one shared with them.
 	connection: Connection;
 	// The tabs open in its browser, or what kept them from being asked for.
 	browser: BrowserView | {error: string};
+	// The person, by their id, whose own tabs are theirs to see.
+	userId: string;
 };
 
 type Step = 'opening' | 'saving' | 'closing' | 'refreshing';
@@ -39,18 +41,46 @@ function firstShown(tabs: BrowserTabView[]): BrowserTabView | null {
 	return tabs.find((tab) => tab.reason !== null) ?? tabs.at(-1) ?? null;
 }
 
-// The browser part of a browser profile's page, the first of its tabs, for the person whose
-// profile it is. Its browser has a tab for each task browsing in it, and tabs of the person's: one
-// they open, on a blank page, to sign in to sites in it, going to each with its address bar, its
-// live view taking clicks and typing as any page does; and one an agent handed them for a step of
-// theirs, signing in or a code, as its reason says. One of theirs is shown at a time, chosen from
-// the list above it; the tasks' are listed as in use. Every close saves what the browser holds as
-// the profile's, since its tabs share the sign-ins of every site: Done with one they opened, or
-// Close one handed over; Give it back saves too, and gives the tab to the agent, open on the page
-// as the person left it. Nothing is asked of the browser while it is shown: the person's own
-// clicks are all it gets. The page doesn't poll: it is loaded again after each step, when it comes
-// back into view, and with Refresh, which is how a hand-over, or a task being done, shows.
-export function BrowserPanel({connection, browser}: Props) {
+// Whether the person drives the tab: their own, or one an agent handed over, which is everyone's
+// the profile is shared with.
+function drives(tab: BrowserTabView, userId: string): boolean {
+	return tab.controller === 'person' && (tab.openedBy === null || tab.openedBy.userId === userId);
+}
+
+// Who a tab the person doesn't drive is in use by: a task, by its title, or another member, by name.
+function inUseBy(tab: BrowserTabView): string {
+	if (tab.openedBy !== null) {
+		return `In use by ${tab.openedBy.name ?? 'another member'}`;
+	}
+	return tab.task === null ? 'An agent' : `The task “${tab.task}”`;
+}
+
+// What the tabs in use are: tasks', where there are any, which hand theirs over here, to the person,
+// or to everyone the profile is shared with; else other members' own.
+function inUseNote(agents: boolean, shared: boolean): string {
+	if (!agents) {
+		return 'In use by others the profile is shared with, each in a tab of their own.';
+	}
+	if (shared) {
+		return 'In use by agents, each task in its own tab. Should one need someone, for signing in or a code, it hands its tab here to everyone the profile is shared with.';
+	}
+	return 'In use by agents, each task in its own tab. Should one need you, for signing in or a code, it hands you its tab here.';
+}
+
+// The browser part of a browser profile's page, the first of its tabs, for everyone the profile is
+// shared with, its owner among them. Its browser has a tab for each task browsing in it, and tabs
+// people drive: their own, each member's alone, opened on a blank page to sign in to sites in it,
+// going to each with its address bar, its live view taking clicks and typing as any page does; and
+// one an agent handed over for a step only a person can do, signing in or a code, as its reason
+// says, which any of them takes, several watching it at once where they like. One the person drives
+// is shown at a time, chosen from the list above it; the tasks', and other members' own, are
+// listed as in use. Every close saves what the browser holds as the profile's, since its tabs share
+// the sign-ins of every site: Done with one of their own, or Close one handed over; Give it back
+// saves too, and gives the tab to the agent, open on the page as the person left it. Nothing is
+// asked of the browser while it is shown: the person's own clicks are all it gets. The page doesn't
+// poll: it is loaded again after each step, when it comes back into view, and with Refresh, which
+// is how a hand-over, or a task being done, shows.
+export function BrowserPanel({connection, browser, userId}: Props) {
 	const org = useOrgSlug();
 	const reload = useReload();
 	const [pending, setPending] = useState<Step | null>(null);
@@ -101,9 +131,10 @@ export function BrowserPanel({connection, browser}: Props) {
 		return <p className="text-sm text-destructive">{browser.error}</p>;
 	}
 
-	const persons = browser.tabs.filter((tab) => tab.controller === 'person');
-	const agents = browser.tabs.filter((tab) => tab.controller === 'agent');
-	const shown = persons.find((tab) => tab.id === chosen) ?? firstShown(persons);
+	const yours = browser.tabs.filter((tab) => drives(tab, userId));
+	const inUse = browser.tabs.filter((tab) => !drives(tab, userId));
+	const agents = inUse.filter((tab) => tab.controller === 'agent');
+	const shown = yours.find((tab) => tab.id === chosen) ?? firstShown(yours);
 	const said = outcome && <SuccessLine>{OUTCOMES[outcome]}</SuccessLine>;
 
 	const open = async () => {
@@ -125,7 +156,7 @@ export function BrowserPanel({connection, browser}: Props) {
 	return (
 		<div className="flex flex-col gap-3">
 			{said}
-			{shown === null && (
+			{shown === null && !connection.shared && (
 				<p className="text-sm text-muted-foreground">
 					Agents browse in this profile signed in as you wherever you signed in in it, each task in
 					a tab of its own. Open a tab to sign in to a site, or again where one signed you out: you
@@ -133,10 +164,19 @@ export function BrowserPanel({connection, browser}: Props) {
 					encrypted, as you finish. Your passwords never are.
 				</p>
 			)}
+			{shown === null && connection.shared && (
+				<p className="text-sm text-muted-foreground">
+					Agents browse in this profile signed in wherever anyone it is shared with signed in in it,
+					each task in a tab of its own. Open a tab to sign in to a site, or again where one signed
+					out: you go to each with its address bar, and what the browser keeps of each sign-in is
+					saved, encrypted, as you finish, for everyone the profile is shared with. Your tabs are
+					yours alone to see, and your passwords are never saved.
+				</p>
+			)}
 			<div className="flex flex-wrap items-center justify-between gap-2">
-				{persons.length > 1 ? (
+				{yours.length > 1 ? (
 					<div role="group" aria-label="Your tabs" className="flex flex-wrap gap-2">
-						{persons.map((tab) => (
+						{yours.map((tab) => (
 							<PillTab
 								key={tab.id}
 								chosen={tab.id === shown?.id}
@@ -157,6 +197,7 @@ export function BrowserPanel({connection, browser}: Props) {
 				<ShownTab
 					key={shown.id}
 					tab={shown}
+					shared={connection.shared}
 					pending={pending}
 					onDone={() =>
 						void act('saving', () => finishBrowserTab(org, connection.id, shown.id), 'closed')
@@ -177,22 +218,23 @@ export function BrowserPanel({connection, browser}: Props) {
 					/>
 				</ShownTab>
 			)}
-			{agents.length > 0 && (
+			{inUse.length > 0 && (
 				<div className="flex flex-col gap-2">
 					<div className="flex flex-wrap items-center justify-between gap-2">
 						<p className="text-sm text-muted-foreground">
-							In use by agents, each task in its own tab. Should one need you, for signing in or a
-							code, it hands you its tab here.
+							{inUseNote(agents.length > 0, connection.shared)}
 						</p>
 						<PillButton variant="ghost" disabled={pending !== null} onClick={() => void refresh()}>
 							{pending === 'refreshing' ? 'Refreshing…' : 'Refresh'}
 						</PillButton>
 					</div>
 					<ul className="flex flex-col gap-1 text-sm">
-						{agents.map((tab) => (
+						{inUse.map((tab) => (
 							<li key={tab.id}>
-								{tab.task === null ? 'An agent' : `The task “${tab.task}”`}
-								<span className="text-muted-foreground"> · {tabName(tab)}</span>
+								{inUseBy(tab)}
+								{tab.openedBy === null && (
+									<span className="text-muted-foreground"> · {tabName(tab)}</span>
+								)}
 							</li>
 						))}
 					</ul>
@@ -204,6 +246,8 @@ export function BrowserPanel({connection, browser}: Props) {
 
 type ShownProps = {
 	tab: BrowserTabView;
+	// Whether the profile is shared, so a tab handed over is others' to take too.
+	shared: boolean;
 	pending: Step | null;
 	onDone: () => void;
 	onGiveBack: () => void;
@@ -213,7 +257,7 @@ type ShownProps = {
 };
 
 // The person's tab shown: what it is for, its steps, and its live view.
-function ShownTab({tab, pending, onDone, onGiveBack, onClose, children}: ShownProps) {
+function ShownTab({tab, shared, pending, onDone, onGiveBack, onClose, children}: ShownProps) {
 	const handedOver = tab.reason !== null;
 	return (
 		<div className="flex flex-col gap-3">
@@ -229,6 +273,8 @@ function ShownTab({tab, pending, onDone, onGiveBack, onClose, children}: ShownPr
 						<p className="text-sm text-muted-foreground">
 							Do it below, then give the tab back: the agent goes on from the page as you leave it.
 							Your sign-ins are saved either way.
+							{shared &&
+								' It is handed to everyone the profile is shared with: another of them may have it open too, and give it back first.'}
 						</p>
 					</div>
 				) : (

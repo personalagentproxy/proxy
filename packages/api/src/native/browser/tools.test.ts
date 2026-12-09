@@ -46,7 +46,7 @@ const profile = {
 	orgId: 'org-1',
 	ownerUserId: 'user-1',
 	sharedWithEveryone: false,
-	shares: [],
+	shares: [] as Array<{userId: string}>,
 	account: 'Workspace',
 	createdAt: new Date('2026-11-01T00:00:00Z'),
 	tools: null,
@@ -140,7 +140,7 @@ function open(cdpUrl = CDP) {
 // A tab of the person's own, as they open on the profile's page.
 function personsTab(targetId: string) {
 	remote.remoteAt(CDP).tabs.push({targetId, url: 'https://accounts.example.org/', title: '', openerId: null, storage: []});
-	return rows.record({sessionId: rows.session('profile-1')!.id, targetId, heldByTaskId: null, controller: 'person'});
+	return rows.record({sessionId: rows.session('profile-1')!.id, targetId, heldByTaskId: null, openedByUserId: 'user-1', controller: 'person'});
 }
 
 function setTab(targetId: string, change: Record<string, unknown>) {
@@ -423,10 +423,22 @@ describe('handing a tab to the person', () => {
 		const answer = (await runBrowserHandOver(run('task-1', {reason: `  ${REASON} `}))).unwrap();
 
 		expect(answer).toContain('The tab is the person’s now, open on the page it was at.');
-		expect(answer).toContain('Send them this link: https://app.example.com/acme/connections/profile-1, where they see what you asked');
+		expect(answer).toContain('Send them this link, the profile’s page: https://app.example.com/acme/connections/profile-1, where they see what you asked');
+		expect(answer).toContain('Nothing can be done in this task’s tabs until it is given back');
 		expect(answer).toContain('other tasks go on in theirs meanwhile. Once they say they are done, read the page with browser_read');
 		expect([...rows.tabs.values()]).toEqual([expect.objectContaining({controller: 'person', reason: REASON, heldByTaskId: 'task-1'})]);
 		expect(backend.running()).toEqual(['browser-1']);
+	});
+
+	test('of a profile shared with other members, says it is handed to all of them, any of whom can take it, with the profile’s page to send', async () => {
+		mockEnv.APP_URL = 'https://app.example.com';
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
+		const answer = (await runBrowserHandOver({...run('task-1', {reason: REASON}), connection: {...profile, shares: [{userId: 'user-2'}]}})).unwrap();
+		expect(answer).toContain('The tab is handed over, open on the page it was at, to the people this profile is shared with, the person among them: any of them can take it and give it back.');
+		expect(answer).toContain('Send them this link, the profile’s page: https://app.example.com/acme/connections/profile-1');
+
+		setTab('T1-0', {controller: 'agent', reason: null});
+		expect((await runBrowserHandOver({...run('task-1', {reason: REASON}), connection: {...profile, sharedWithEveryone: true}})).unwrap()).toContain('to the people this profile is shared with');
 	});
 
 	test('without an address of the server’s own, tells the agent where in the app the person finds it, by the profile’s name', async () => {
@@ -459,13 +471,12 @@ describe('handing a tab to the person', () => {
 		expect(tabs()).toEqual([{targetId: 'T1-0', heldByTaskId: 'task-1', controller: 'agent'}]);
 	});
 
-	test('while the person has it, refuses every tool of the task and its sub-tasks, saying who handed it over, when and why; other tasks go on in theirs', async () => {
+	test('while the person has it, refuses every tool of the task and its sub-tasks, saying who handed it over and why; other tasks go on in theirs', async () => {
 		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		await runBrowserHandOver(run('task-1', {reason: REASON}));
-		setTab('T1-0', {lastUsedAt: new Date(Date.now() - 3 * 60_000 - 5_000)});
 		const refusal = {
 			kind: 'conflict',
-			message: `This task’s tab in the profile’s browser is the person’s: it was handed to them by the task “Find the last order” 3 minutes ago, asking: “${REASON}” Nothing can be done in this task’s tabs until they give it back. Wait for them to say they are done, then read the page with browser_read and go on from it as they left it.`,
+			message: `This task’s tab in the profile’s browser was handed by the task “Find the last order” to the person, asking: “${REASON}” Nothing can be done in this task’s tabs until it is given back. Wait for them to say they are done, then read the page with browser_read and go on from it as they left it.`,
 		};
 
 		expect((await runBrowserRead(run('task-1'))).unwrapErr()).toMatchObject(refusal);
@@ -481,6 +492,21 @@ describe('handing a tab to the person', () => {
 
 		expect((await runBrowserOpen(run('task-2', {url: 'https://shop.example.com/'}))).unwrap()).toBe('Page: https://shop.example.com/ (part 1)');
 		expect(tabs()).toHaveLength(2);
+	});
+
+	test('the refusal says nothing of when, which input in the live view moves, and of a shared profile, that the people it is shared with have it', async () => {
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
+		await runBrowserHandOver(run('task-1', {reason: REASON}));
+		setTab('T1-0', {lastUsedAt: new Date(Date.now() - 20 * 60_000)});
+		const before = (await runBrowserRead(run('task-1'))).unwrapErr();
+		(await rows.module.touchBrowserTab([...rows.tabs.keys()][0]!)).unwrap();
+		expect((await runBrowserRead(run('task-1'))).unwrapErr()).toEqual(before);
+		expect(before).toMatchObject({message: expect.not.stringContaining('ago')});
+
+		const shared = {...run('task-1'), connection: {...profile, sharedWithEveryone: true}};
+		expect((await runBrowserRead(shared)).unwrapErr()).toMatchObject({
+			message: expect.stringContaining('was handed by the task “Find the last order” to the people this profile is shared with, the person among them, asking:'),
+		});
 	});
 
 	test('the sweeper leaves a handed-over tab for half an hour, then saves what the browser holds and closes it, and the browser with it', async () => {

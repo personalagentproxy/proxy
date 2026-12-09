@@ -17,8 +17,10 @@ import {listTargets, targetIdOf} from './targets';
  * keep. A tab the shown one opens, as a sign-in's popup, is shown in its place, and the one before
  * once it closes, as are those open already as the view starts. Other tabs of the browser, tasks'
  * browsing at the same time, are neither shown nor touched: each is painted where it is, none
- * brought to the front. The view holds its connection for as long as the socket is open, and ends
- * once the tab is no longer the person's, checked every few seconds, or closes.
+ * brought to the front. What the person does in the view is a use of the tab, noted at most every
+ * half a minute, so the tab is kept for as long as they work in it. The view holds its connection
+ * for as long as the socket is open, and ends once the tab is no longer the person's, checked every
+ * few seconds, or closes.
  */
 
 // How long connecting may take before the browser counts as out of reach.
@@ -28,6 +30,10 @@ const CONNECT_MS = 15_000;
 // in between doesn't close it while the page is still and no pictures go.
 const CHECK_MS = 5_000;
 const PING_EVERY = 6;
+
+// How often what the person does is noted as a use of the tab, at most: often enough for the
+// sweeper's half an hour, seldom enough that typing doesn't write to the database on every key.
+export const USE_NOTED_MS = 30_000;
 
 // The pictures: JPEGs at the browser's own size, up to a large screen's.
 const SCREENCAST = {format: 'jpeg', quality: 80, maxWidth: 1920, maxHeight: 1080} as const;
@@ -124,11 +130,15 @@ function readInput(data: RawData): LiveViewInput | null {
 	return input.success ? input.data : null;
 }
 
-/** What the live view is of: where the browser is reached, the tab's id in it, and why the tab is no longer the person's, null while it is. */
+/**
+ * What the live view is of: where the browser is reached, the tab's id in it, why the tab is no
+ * longer the person's, null while it is, and how a use of it is noted.
+ */
 export type LiveViewTarget = {
 	cdpUrl: string;
 	targetId: string;
 	ended: () => Promise<Result<string | null, ApiError>>;
+	used: () => Promise<Result<void, ApiError>>;
 	// What its log lines say it is.
 	describe: Record<string, string>;
 };
@@ -209,6 +219,8 @@ function liveView(socket: WebSocket, browser: Browser, pages: Page[], target: Li
 	let frames = 0;
 	let ticks = 0;
 	let over = false;
+	// When a use of the tab was last noted; none yet, so the first input notes one.
+	let noted: number | null = null;
 
 	const end = async (message: string | null, why: string): Promise<void> => {
 		if (over) {
@@ -329,11 +341,30 @@ function liveView(socket: WebSocket, browser: Browser, pages: Page[], target: Li
 		})();
 	}, CHECK_MS);
 
+	// What the person did noted as a use of the tab, where none was for a while. One that fails is
+	// noted with the next input after: the database blinking doesn't end the view.
+	const noteUse = (): void => {
+		const now = Date.now();
+		if (noted !== null && now - noted < USE_NOTED_MS) {
+			return;
+		}
+		noted = now;
+		void (async () => {
+			const used = await target.used();
+			if (used.isErr()) {
+				noted = null;
+				log.warn('A live view could not note a use of its tab', {...target.describe, ...serializeError(used.error)});
+			}
+		})();
+	};
+
 	socket.on('message', (data, isBinary) => {
 		const input = isBinary ? null : readInput(data);
-		if (input !== null) {
-			apply(input);
+		if (input === null) {
+			return;
 		}
+		noteUse();
+		apply(input);
 	});
 	socket.on('close', () => void end(null, 'the person left'));
 	socket.on('error', (error) => {

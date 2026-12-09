@@ -11,7 +11,7 @@ import {act, type Step} from './act';
 import {goTo, readPage, wholeAddress} from './page';
 import {profileTitle} from './profiles';
 import {screenshotPage} from './screenshot';
-import {closeForTask, handOverTab, inTasksTab, keepOpened, type TaskTab} from './sessions';
+import {closeForTask, handOverTab, inTasksTab, isShared, keepOpened, type TaskTab} from './sessions';
 
 /**
  * A browser profile's tools, each run for the caller's task in its own tab of the profile's
@@ -22,7 +22,8 @@ import {closeForTask, handOverTab, inTasksTab, keepOpened, type TaskTab} from '.
  * email; `browser_close` saves what the browser holds and closes the tabs the task holds, a sub-task
  * leaving the tab of the task above it to that task. `browser_click`,
  * `browser_type` and `browser_select` act on the page it is at, by an element's ref (act.ts);
- * `browser_hand_over` gives the tab to the person for a step of theirs, until they give it back.
+ * `browser_hand_over` gives the tab to the person, and anyone else the profile is shared with, for a
+ * step only a person can do, until one of them gives it back.
  * Each answers with text, the page as an outline (page.ts), and reaches the browser anew, so either
  * api instance serves it.
  */
@@ -43,7 +44,7 @@ function readParams<T>(tool: string, takes: string, schema: z.ZodType<T>, params
 }
 
 const NO_TAB =
-	'This task has no tab open in this profile’s browser: open a page with browser_open first. A task’s tab left unused for 5 minutes is closed, and so are a finished task’s, and one handed to the person may have been closed by them; the profile’s sign-ins are kept either way.';
+	'This task has no tab open in this profile’s browser: open a page with browser_open first. A task’s tab left unused for 5 minutes is closed, and so are a finished task’s, and one handed over may have been closed by whoever took it; the profile’s sign-ins are kept either way.';
 
 // What `use` came to in the task's tab, which reading and acting need; conflict where it has none.
 function inOpenTab<T>(connection: StoredConnectionRow, taskId: string, use: (tab: TaskTab) => Promise<Result<T, ApiError>>): Promise<Result<T, ApiError>> {
@@ -136,14 +137,27 @@ export const runBrowserSelect: NativeToolRunner = ({caller, connection, params})
 		return $(await actOnPage(connection, caller.taskId, {kind: 'select', ref, option}));
 	});
 
-/** `browser_hand_over {reason}`: the task's tab the person's, for a step of theirs, and the address of the page they take it on. */
+// Whom a tab handed over is handed to: the person, or, for a profile shared, everyone it is shared
+// with, any of whom takes it; a built-in profile is never shared.
+function handedTo(connection: StoredConnectionRow): string {
+	if (!isShared(connection)) {
+		return 'The tab is the person’s now, open on the page it was at.';
+	}
+	return 'The tab is handed over, open on the page it was at, to the people this profile is shared with, the person among them: any of them can take it and give it back.';
+}
+
+/**
+ * `browser_hand_over {reason}`: the task's tab handed to the person, and anyone else the profile is
+ * shared with, for a step only a person can do, and the address of the profile's page, where they
+ * take it.
+ */
 export const runBrowserHandOver: NativeToolRunner = ({caller, connection, params}) =>
 	Do(async ($) => {
 		const {reason} = $(readParams('browser_hand_over', 'reason', handOverSchema, params));
 		$(await inOpenTab(connection, caller.taskId, ({tab}) => handOverTab(tab, reason)));
 		const page = connectionPage(caller.agent.orgSlug, connection.id);
-		const where = page === null ? `Tell them to open “${profileTitle(connection)}” among their connections in Personal Agent Proxy` : `Send them this link: ${page}`;
-		return `The tab is the person’s now, open on the page it was at. ${where}, where they see what you asked and do it in the tab. Nothing can be done in this task’s tabs until they give it back, and one not given back in 30 minutes is closed, the sign-ins kept; other tasks go on in theirs meanwhile. Once they say they are done, read the page with browser_read and go on from it as they left it.`;
+		const where = page === null ? `Tell them to open “${profileTitle(connection)}” among their connections in Personal Agent Proxy` : `Send them this link, the profile’s page: ${page}`;
+		return `${handedTo(connection)} ${where}, where they see what you asked and do it in the tab. Nothing can be done in this task’s tabs until it is given back, and one left unused for 30 minutes is closed, the sign-ins kept; other tasks go on in theirs meanwhile. Once they say they are done, read the page with browser_read and go on from it as they left it.`;
 	});
 
 /** `browser_close {}`: the tabs the task holds closed, what the browser holds saved; a tab of a task above it left to that task. */

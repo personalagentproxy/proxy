@@ -73,7 +73,7 @@ export function fakeBrowserRows(finished: (taskId: string) => boolean = () => fa
 			return Ok(tabsOf(sessionId));
 		},
 		getBrowserTab: async (sessionId: string, tabId: string) => Ok(tabsOf(sessionId).find((tab) => tab.id === tabId) ?? null),
-		createBrowserTab: async (data: Pick<BrowserTabRow, 'sessionId' | 'targetId' | 'heldByTaskId' | 'controller'>) => {
+		createBrowserTab: async (data: Pick<BrowserTabRow, 'sessionId' | 'targetId' | 'heldByTaskId' | 'openedByUserId' | 'controller'>) => {
 			await waitIfPaused('createBrowserTab');
 			if (!sessions.has(data.sessionId)) {
 				return Ok<RecordedTab>('closed');
@@ -130,7 +130,7 @@ export function fakeBrowserRows(finished: (taskId: string) => boolean = () => fa
 		/** The session's tabs, the first opened first. */
 		tabsOf,
 		/** A tab recorded, as a test sets one up. */
-		record: async (data: Pick<BrowserTabRow, 'sessionId' | 'targetId' | 'heldByTaskId' | 'controller'>): Promise<BrowserTabRow> => {
+		record: async (data: Pick<BrowserTabRow, 'sessionId' | 'targetId' | 'heldByTaskId' | 'openedByUserId' | 'controller'>): Promise<BrowserTabRow> => {
 			const tab = (await module.createBrowserTab(data)).unwrap();
 			if (typeof tab === 'string') {
 				throw new Error(`The tab was not recorded: ${tab}`);

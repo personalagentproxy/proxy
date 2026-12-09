@@ -18,36 +18,53 @@ const APP = 'https://app.example.com';
 
 mock.module('../../server/middleware/allowed-origin', () => ({getAllowedOrigin: () => APP}));
 
+// Alex, and Dana, whom Alex's profile is shared with, by their session cookies.
 const signedIn = {cookie: 'session=alex'};
+const dana = {cookie: 'session=dana'};
+const USERS: Record<string, string> = {[signedIn.cookie]: 'user-1', [dana.cookie]: 'user-2'};
 mock.module('../../utils/auth', () => ({
-	authenticateApiRequest: async (headers: {cookie?: string}) => (headers.cookie === signedIn.cookie ? Ok({userId: 'user-1'}) : Err(ApiErr.unauthenticated())),
+	authenticateApiRequest: async (headers: {cookie?: string}) => {
+		const userId = USERS[headers.cookie ?? ''];
+		return userId === undefined ? Err(ApiErr.unauthenticated()) : Ok({userId});
+	},
 }));
 
 const viewer = {orgId: 'org-1', userId: 'user-1', slug: 'acme', name: 'Acme', role: 'member', onboarded: true, experiments: ['browser']};
 mock.module('../../utils/user-org', () => ({
-	requireViewerOf: async (_userId: string, slug: string) => (slug === 'acme' ? Ok(viewer) : Err(ApiErr.notFound('organization', slug))),
+	requireViewerOf: async (userId: string, slug: string) => (slug === 'acme' ? Ok({...viewer, userId}) : Err(ApiErr.notFound('organization', slug))),
 }));
 
-// The person's own profile is profile-1; profile-2 is another member's.
+// Profile-1 is Alex's, shared with Dana while she is in `sharedWith`; profile-2 is another
+// member's, shared with neither, so not found, as a connection one doesn't use is.
+const sharedWith = new Set(['user-2']);
 mock.module('./routes', () => ({
 	NOT_OFFERED: 'Browser profiles are not offered here.',
-	requireOwnProfile: async (_viewer: typeof viewer, connectionId: string) => (connectionId === 'profile-1' ? Ok({id: 'profile-1'}) : Err(ApiErr.forbidden())),
+	requireProfile: async ({userId}: typeof viewer, connectionId: string) =>
+		connectionId === 'profile-1' && (userId === 'user-1' || sharedWith.has(userId)) ? Ok({id: 'profile-1'}) : Err(ApiErr.notFound('connection', connectionId)),
 }));
+
+const touchBrowserTab = mock(async (_tabId: string) => Ok(undefined));
+mock.module('@proxy/db/browser-session', () => ({touchBrowserTab}));
 
 let offered = true;
 mock.module('./profiles', () => ({browserOffered: async () => offered}));
 
 const tab = {id: 'tab-1', sessionId: 'session-1', targetId: 'T1', controller: 'person'} as BrowserTabRow;
 let reached: Result<{tab: BrowserTabRow; cdpUrl: string}, ApiError> = Ok({tab, cdpUrl: 'wss://browsers.test/b1'});
-const reachPersonsTab = mock(async (_connectionId: string, _tabId: string) => reached);
+const reachPersonsTab = mock(async (_connectionId: string, _tabId: string, _userId: string) => reached);
 mock.module('./sessions', () => ({
 	reachPersonsTab,
 	noLongerPersons: async () => Ok(null),
 }));
 
-const runLiveView = mock(async (socket: WebSocket, _target: {cdpUrl: string; targetId: string; describe: Record<string, string>}) => {
-	socket.send(JSON.stringify({type: 'page', url: 'https://shop.example.com/'}));
-});
+const runLiveView = mock(
+	async (
+		socket: WebSocket,
+		_target: {cdpUrl: string; targetId: string; ended: () => Promise<Result<string | null, ApiError>>; used: () => Promise<Result<void, ApiError>>; describe: Record<string, string>},
+	) => {
+		socket.send(JSON.stringify({type: 'page', url: 'https://shop.example.com/'}));
+	},
+);
 mock.module('./live-view', () => ({runLiveView}));
 
 const {handleLiveViewUpgrade, closeLiveViews} = await import('./live-route');
@@ -72,6 +89,8 @@ beforeEach(() => {
 	offered = true;
 	runLiveView.mockClear();
 	reachPersonsTab.mockClear();
+	touchBrowserTab.mockClear();
+	sharedWith.add('user-2');
 });
 
 type Opened = {kind: 'refused'; status: number} | {kind: 'message'; message: string};
@@ -97,11 +116,35 @@ function openView(path: string, headers: Record<string, string> = {origin: APP, 
 const LIVE = '/api/orgs/acme/connections/profile-1/browser/tabs/tab-1/live';
 
 describe('the live view’s socket', () => {
-	test('shows the tab asked for of the person’s own profile’s browser, as it is reached', async () => {
+	test('shows the tab asked for of the person’s own profile’s browser, as it is reached, their input noted as a use of the tab', async () => {
 		expect(await openView(LIVE)).toEqual({kind: 'message', message: JSON.stringify({type: 'page', url: 'https://shop.example.com/'})});
-		expect(reachPersonsTab).toHaveBeenCalledWith('profile-1', 'tab-1');
+		expect(reachPersonsTab).toHaveBeenCalledWith('profile-1', 'tab-1', 'user-1');
 		expect(runLiveView).toHaveBeenCalledTimes(1);
-		expect(runLiveView.mock.calls[0]?.[1]).toMatchObject({cdpUrl: 'wss://browsers.test/b1', targetId: 'T1', describe: {connectionId: 'profile-1', sessionId: 'session-1', tabId: 'tab-1'}});
+		const target = runLiveView.mock.calls[0]?.[1];
+		expect(target).toMatchObject({cdpUrl: 'wss://browsers.test/b1', targetId: 'T1', describe: {connectionId: 'profile-1', sessionId: 'session-1', tabId: 'tab-1'}});
+		expect(touchBrowserTab).not.toHaveBeenCalled();
+		await target?.used();
+		expect(touchBrowserTab).toHaveBeenCalledWith('tab-1');
+	});
+
+	test('shows a member the profile is shared with the tab asked for, as theirs to reach', async () => {
+		expect(await openView(LIVE, {origin: APP, ...dana})).toEqual({kind: 'message', message: JSON.stringify({type: 'page', url: 'https://shop.example.com/'})});
+		expect(reachPersonsTab).toHaveBeenCalledWith('profile-1', 'tab-1', 'user-2');
+	});
+
+	test('ends once the profile is no longer shared with the member watching, saying so', async () => {
+		await openView(LIVE, {origin: APP, ...dana});
+		const target = runLiveView.mock.calls[0]?.[1];
+		expect((await target!.ended()).unwrap()).toBeNull();
+
+		sharedWith.delete('user-2');
+		expect((await target!.ended()).unwrap()).toBe('This profile is no longer shared with you.');
+	});
+
+	test('says why where the tab is another member’s own', async () => {
+		reached = Err(ApiErr.conflict('This tab is another member’s own: only they see and use it.'));
+		expect(await openView(LIVE, {origin: APP, ...dana})).toEqual({kind: 'message', message: JSON.stringify({type: 'ended', message: 'This tab is another member’s own: only they see and use it.'})});
+		expect(runLiveView).not.toHaveBeenCalled();
 	});
 
 	test('says why where the tab isn’t the person’s to see', async () => {
@@ -115,10 +158,10 @@ describe('the live view’s socket', () => {
 		expect(await openView(LIVE, signedIn)).toEqual({kind: 'refused', status: 403});
 	});
 
-	test('is refused to someone not signed in, outside the organization, or not the profile’s owner', async () => {
+	test('is refused to someone not signed in, outside the organization, or whom the profile is not shared with', async () => {
 		expect(await openView(LIVE, {origin: APP})).toEqual({kind: 'refused', status: 401});
 		expect(await openView('/api/orgs/other/connections/profile-1/browser/tabs/tab-1/live')).toEqual({kind: 'refused', status: 404});
-		expect(await openView('/api/orgs/acme/connections/profile-2/browser/tabs/tab-1/live')).toEqual({kind: 'refused', status: 403});
+		expect(await openView('/api/orgs/acme/connections/profile-2/browser/tabs/tab-1/live')).toEqual({kind: 'refused', status: 404});
 		expect(runLiveView).not.toHaveBeenCalled();
 	});
 
