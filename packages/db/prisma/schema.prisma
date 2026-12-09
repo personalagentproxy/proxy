@@ -363,6 +363,7 @@ model Agent {
   oauthCodes  OAuthCode[]
   oauthGrants OAuthGrant[]
   threads     AgentThread[]
+  browsers    BrowserSession[]
 
   @@index([orgId])
   @@index([ownerUserId])
@@ -849,44 +850,69 @@ enum BrowserController {
   person
 }
 
-// A browser of a browser profile's connection, run by the server's browser backend, which names it
-// by `backendRef` (@proxy/backends): a task's own, which its agent browses in, or one the person
-// opened to sign in to sites (`taskId` none). Each starts with the profile's sign-ins as last saved,
-// the connection's credential, and saves what it changed of them back as it is given back or closes
-// (`synced`). The person drives their own, and a task's handed over, `reason` saying why, until they
-// give it back (`controller`). Closing it deletes the row.
+// Whether a tab's browser is running, or asleep: closed after a while unused, the row kept so its
+// next use opens it again.
+enum BrowserState {
+  running
+  asleep
+}
+
+// A tab of a browser profile's connection, each in a browser of its own run by the server's browser
+// backend, which names it by `backendRef` (@proxy/backends): an agent's, which it drives by the
+// tab's id, or one the person opened to sign in to sites (`agentId` none). Each starts with the
+// profile's sign-ins as last saved, the connection's credential, and saves what it changed of them
+// back as it is given back, put to sleep or closed (`synced`). The person drives their own, and an
+// agent's handed over, `reason` saying why, until they give it back (`controller`). Left unused, it
+// is put to sleep: its browser closed, the row kept with the page it was at, and opened there again,
+// signed in, by its next use (`state`). Closing it, or a while asleep, deletes the row.
 model BrowserSession {
   id           String            @id @default(cuid())
   orgId        String
   connectionId String
-  // The task whose browser it is (an AgentTask), still while it is handed to the person.
+  // The agent whose tab it is, which alone drives it, still while it is handed to the person; none
+  // for the person's own.
+  agentId      String?
+  // The task it was opened for (an AgentTask), which it is shown with; nothing of the tab's life
+  // follows the task's.
   taskId       String?
   controller   BrowserController
   reason       String?
-  // Which backend made it, so one backend is never asked for another's, and its ref there.
-  backendId    String
-  backendRef   String
+  state        BrowserState      @default(running)
+  // The page it was last seen at, and its title: shown in the list, and where it opens again.
+  url          String            @default("")
+  title        String            @default("")
+  // Which backend made its browser, so one backend is never asked for another's, and its ref there;
+  // none while it is asleep.
+  backendId    String?
+  backendRef   String?
   // The tab it browses in, by the id the browser gives it over the Chrome DevTools Protocol: the one
-  // it opened with, or the newest a click opened.
-  targetId     String
+  // it opened with, or the newest a click opened; none while it is asleep.
+  targetId     String?
   // The sign-ins as it and the profile last agreed on them, encrypted: what a save tells its own
   // changes from, so it never undoes another's made meanwhile.
   synced       String
-  // When it was opened or last used: what the sweeper reads.
+  // When it was opened or last used: what the sweeper reads, to put it to sleep and, asleep, to
+  // delete it.
   lastUsedAt   DateTime          @default(now())
+  // Whether it was opened again, in a new browser, since its agent last read its page: the refs the
+  // agent has are then of a page gone, which may name other elements of the new one, so its clicks,
+  // typing and choices are refused until it reads the page.
+  unread       Boolean           @default(false)
 
   createdAt DateTime @default(now())
 
   org        Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
   connection Connection   @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  agent      Agent?       @relation(fields: [agentId], references: [id], onDelete: Cascade)
 
-  @@unique([connectionId, taskId])
   @@index([orgId])
-  @@index([controller, lastUsedAt])
+  @@index([connectionId])
+  @@index([agentId])
+  @@index([state, lastUsedAt])
 }
 
-// Who is starting a task's browser, until when, so calls of one task at once start one: the next
-// waits. Deleted as they finish; one whose holder died lapses at `heldUntil`.
+// Who is opening an asleep tab's browser again, until when, so uses of it at once open one: the
+// next waits. Deleted as they finish; one whose holder died lapses at `heldUntil`.
 model BrowserLock {
   key       String   @id
   holder    String

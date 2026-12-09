@@ -1,6 +1,7 @@
 import {afterEach, beforeEach, describe, expect, mock, setSystemTime, test} from 'bun:test';
 import {Err, Ok, type Result} from 'ts-results-es';
 
+import type {TabAt} from '@proxy/db/browser-session';
 import {ApiErr, type ApiError} from '@proxy/utils';
 import type {WebSocket} from 'ws';
 
@@ -30,6 +31,7 @@ function pageObject(page: FakePage) {
 	const frame = {url: () => page.address};
 	return {
 		url: () => page.address,
+		title: async () => 'Your orders',
 		mainFrame: () => frame,
 		context: () => context,
 		on: (event: string, handler: Handler) => void page.handlers.set(event, [...(page.handlers.get(event) ?? []), handler]),
@@ -115,7 +117,7 @@ const shown = (sent: unknown[]) => sent.flatMap((event) => (typeof event === 'ob
 const settle = () => Bun.sleep(5);
 
 // Each use of the browser the view noted.
-const used = mock(async (): Promise<Result<void, ApiError>> => Ok(undefined));
+const used = mock(async (_at: TabAt | null): Promise<Result<void, ApiError>> => Ok(undefined));
 
 function view(socket: WebSocket, targetId: string) {
 	return runLiveView(socket, {cdpUrl: 'wss://browsers.test/b1', targetId, ended: async () => Ok(null), used, describe: {}});
@@ -211,15 +213,18 @@ describe('the live view of a browser', () => {
 		receive({type: 'mouse', action: 'move', x: 10, y: 10, button: 'none', buttons: 0, clicks: 0, modifiers: 0});
 		receive({type: 'text', text: 'dana@example.com'});
 		receive({type: 'go', url: 'example.org'});
-		expect(used).toHaveBeenCalledTimes(1);
+		await settle();
+		expect(used.mock.calls).toEqual([[{url: 'https://shop.example.com/', title: 'Your orders'}]]);
 
 		setSystemTime(new Date(start.getTime() + USE_NOTED_MS - 1));
 		receive({type: 'key', action: 'down', key: 'a', code: 'KeyA', keyCode: 65, text: 'a', modifiers: 0});
+		await settle();
 		expect(used).toHaveBeenCalledTimes(1);
 
 		setSystemTime(new Date(start.getTime() + USE_NOTED_MS));
 		receive({type: 'unknown'});
 		receive({type: 'wheel', x: 10, y: 10, deltaX: 0, deltaY: 120, modifiers: 0});
+		await settle();
 		expect(used).toHaveBeenCalledTimes(2);
 	});
 
@@ -233,6 +238,7 @@ describe('the live view of a browser', () => {
 		receive({type: 'text', text: 'a'});
 		await settle();
 		receive({type: 'text', text: 'b'});
+		await settle();
 		expect(used).toHaveBeenCalledTimes(2);
 	});
 });

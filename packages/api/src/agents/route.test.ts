@@ -45,6 +45,14 @@ mock.module('../utils/user-org', () => ({
 	requireViewer,
 }));
 
+// The agent's tabs in browser profiles, closed as it is deleted, each step noted in order with deleting it.
+const steps: string[] = [];
+const closeAgentsBrowsers = mock(async (agentId: string): Promise<Result<void, ApiError>> => {
+	steps.push(`close ${agentId}'s tabs`);
+	return Ok(undefined);
+});
+mock.module('../native/browser/sessions', () => ({closeAgentsBrowsers}));
+
 const listAgentOAuthGrants = mock();
 const deleteOAuthGrant = mock();
 
@@ -77,6 +85,7 @@ function makeRequest(params: Record<string, string> = {}, body: unknown = undefi
 
 beforeEach(() => {
 	mock.clearAllMocks();
+	steps.length = 0;
 	requireViewer.mockResolvedValue(Ok(owner));
 	listAgentOAuthGrants.mockResolvedValue(Ok([]));
 	deleteOAuthGrant.mockResolvedValue(Ok(true));
@@ -234,6 +243,28 @@ describe('handleSetAgentRevokedRoute', () => {
 		expect((await handleDeleteAgentRoute(makeRequest({agentId: 'agent-1'}))).unwrapErr().kind).toBe('forbidden');
 		expect((await handleResetAgentPasswordRoute(makeRequest({agentId: 'agent-1'}))).unwrapErr().kind).toBe('forbidden');
 		expect(updateAgent).not.toHaveBeenCalled();
+		expect(deleteAgent).not.toHaveBeenCalled();
+		expect(closeAgentsBrowsers).not.toHaveBeenCalled();
+	});
+});
+
+describe('handleDeleteAgentRoute', () => {
+	test('closes the agent’s tabs in browser profiles first, as deleting it deletes their rows, then deletes it', async () => {
+		deleteAgent.mockImplementation(async (_orgId: string, agentId: string) => {
+			steps.push(`delete ${agentId}`);
+			return Ok(true);
+		});
+		const {handleDeleteAgentRoute} = await import('./route');
+
+		(await handleDeleteAgentRoute(makeRequest({agentId: 'agent-1'}))).unwrap();
+		expect(steps).toEqual(["close agent-1's tabs", 'delete agent-1']);
+	});
+
+	test('one whose tabs won’t close is not deleted, so none is left running without its row', async () => {
+		closeAgentsBrowsers.mockResolvedValueOnce(Err(ApiErr.dbError(new Error('The database blinked'))));
+		const {handleDeleteAgentRoute} = await import('./route');
+
+		expect((await handleDeleteAgentRoute(makeRequest({agentId: 'agent-1'}))).isErr()).toBe(true);
 		expect(deleteAgent).not.toHaveBeenCalled();
 	});
 });

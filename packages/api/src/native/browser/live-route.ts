@@ -13,6 +13,7 @@ import {getAllowedOrigin} from '../../server/middleware/allowed-origin';
 import {authenticateApiRequest} from '../../utils/auth';
 import {requireViewerOf} from '../../utils/user-org';
 import {runLiveView} from './live-view';
+import type {StoredConnectionRow} from '../../connections/managed';
 import {browserOffered} from './profiles';
 import {NOT_OFFERED, requireProfile} from './routes';
 import {noLongerPersons, reachPersonsTab} from './sessions';
@@ -44,8 +45,8 @@ function readPath(url: string | undefined): Asked | null {
 	return {org: decodeURIComponent(match[1] ?? ''), connectionId: decodeURIComponent(match[2] ?? ''), tabId: decodeURIComponent(match[3] ?? '')};
 }
 
-// The id of the profile the member watches, their own, by the request's origin, session cookie and address.
-function authorize(request: IncomingMessage, asked: Asked): Promise<Result<string, ApiError>> {
+// The profile the member watches, their own, by the request's origin, session cookie and address.
+function authorize(request: IncomingMessage, asked: Asked): Promise<Result<StoredConnectionRow, ApiError>> {
 	return Do(async ($) => {
 		if (allowedOrigin !== null && request.headers.origin !== allowedOrigin) {
 			return $(Err(ApiErr.forbidden()));
@@ -55,7 +56,7 @@ function authorize(request: IncomingMessage, asked: Asked): Promise<Result<strin
 		if (!(await browserOffered(viewer))) {
 			return $(Err(ApiErr.unavailable(NOT_OFFERED)));
 		}
-		return $(await requireProfile(viewer, asked.connectionId)).id;
+		return $(await requireProfile(viewer, asked.connectionId));
 	});
 }
 
@@ -63,11 +64,12 @@ function refuse(socket: Duplex, status: number): void {
 	socket.end(`HTTP/1.1 ${status} ${status === 401 ? 'Unauthorized' : 'Refused'}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
 }
 
-// The view of the browser on the socket, or why there is none; what the person does in it a use of
-// the browser, so the sweeper closes it once they leave it. It ends once the browser is no longer
-// the person's: closed, as it is with the profile once its member leaves, or given back.
-async function open(socket: WebSocket, connectionId: string, browserId: string): Promise<void> {
-	const reached = await reachPersonsTab(connectionId, browserId);
+// The view of the tab on the socket, opened again at its page where it is asleep, or why there is
+// none; what the person does in it a use of the tab, noting where it is, so the sweeper puts it to
+// sleep once they leave it. It ends once the tab is no longer the person's, closed, as it is with
+// the profile once its member leaves, or given back; or once it is put to sleep.
+async function open(socket: WebSocket, connection: StoredConnectionRow, browserId: string): Promise<void> {
+	const reached = await reachPersonsTab(connection, browserId);
 	if (reached.isErr()) {
 		const ended: LiveViewEvent = {type: 'ended', message: 'message' in reached.error && reached.error.message ? reached.error.message : 'The tab could not be shown.'};
 		socket.send(JSON.stringify(ended));
@@ -78,9 +80,9 @@ async function open(socket: WebSocket, connectionId: string, browserId: string):
 	await runLiveView(socket, {
 		cdpUrl,
 		targetId: browser.targetId,
-		ended: () => noLongerPersons(connectionId, browser.id),
-		used: () => touchBrowser(browser.id),
-		describe: {connectionId, browserId: browser.id},
+		ended: () => noLongerPersons(connection.id, browser.id),
+		used: (at) => touchBrowser(browser.id, at ?? undefined),
+		describe: {connectionId: connection.id, browserId: browser.id},
 	});
 }
 

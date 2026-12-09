@@ -9,13 +9,18 @@ import {
 	deleteBrowser,
 	getBrowser,
 	getProfileCredential,
-	getTaskBrowser,
+	deleteBrowsersAsleepSince,
 	handBackBrowser,
 	handOverBrowser,
+	isRunning,
+	listAgentsBrowsers,
 	listBrowsers,
-	listBrowsersToSweep,
+	listBrowsersToSleep,
+	sleepBrowser,
+	setBrowserUnread,
 	swapProfileCredential,
 	touchBrowser,
+	wakeBrowser,
 	withBrowserLock,
 	type BrowserSessionRow,
 } from './browser-session';
@@ -72,7 +77,7 @@ describe.skipIf(!databaseUrl)('browser profiles’ browsers, against the databas
 		await db.$disconnect();
 	});
 
-	const task = async (finished: boolean) =>
+	const task = async () =>
 		(
 			await db.agentTask.create({
 				data: {
@@ -81,13 +86,14 @@ describe.skipIf(!databaseUrl)('browser profiles’ browsers, against the databas
 					title: 'Find the last order',
 					goal: 'Find the last order',
 					via: 'mcp',
-					finishedAt: finished ? new Date() : null,
 				},
 			})
 		).id;
 
 	let made = 0;
-	const open = async (taskId: string | null): Promise<BrowserSessionRow> => {
+	const open = async (
+		agent: {agentId: string; taskId: string} | null,
+	): Promise<BrowserSessionRow> => {
 		made += 1;
 		const id = `${stamp}-${made}`;
 		return unwrap(
@@ -95,8 +101,9 @@ describe.skipIf(!databaseUrl)('browser profiles’ browsers, against the databas
 				id,
 				orgId,
 				connectionId,
-				taskId,
-				controller: taskId === null ? 'person' : 'agent',
+				agentId: agent?.agentId ?? null,
+				taskId: agent?.taskId ?? null,
+				controller: agent === null ? 'person' : 'agent',
 				backendId: 'fake',
 				backendRef: `ref-${id}`,
 				targetId: 'T-0',
@@ -104,42 +111,47 @@ describe.skipIf(!databaseUrl)('browser profiles’ browsers, against the databas
 			}),
 		);
 	};
-	const close = async (browser: BrowserSessionRow) =>
-		unwrap(await deleteBrowser(browser.id, {kind: 'any'}));
+	const agents = async () => ({agentId, taskId: await task()});
+	const close = async (browser: BrowserSessionRow) => unwrap(await deleteBrowser(browser.id, {}));
+	const at = (minutes: number) => new Date(Date.now() + minutes * 60_000);
 
-	test('a task has one browser of a profile, the person as many as they open, each found by the profile alone', async () => {
-		const taskId = await task(false);
-		const tasks = await open(taskId);
-		await expect(open(taskId)).rejects.toThrow();
-		const [first, second] = [await open(null), await open(null)];
+	test('an agent and the person have as many tabs of a profile as they open, each found by the profile alone', async () => {
+		const shared = await agents();
+		const [first, second] = [await open(shared), await open(shared)];
+		const own = await open(null);
 
-		expect(unwrap(await getTaskBrowser(connectionId, taskId))?.id).toBe(tasks.id);
-		expect(unwrap(await getTaskBrowser('another-connection', taskId))).toBeNull();
+		expect(first).toMatchObject({
+			agentId,
+			taskId: shared.taskId,
+			state: 'running',
+			url: '',
+			title: '',
+		});
+		expect(isRunning(first)).toBe(true);
 		expect(unwrap(await getBrowser(connectionId, first.id))?.id).toBe(first.id);
 		expect(unwrap(await getBrowser('another-connection', first.id))).toBeNull();
 		expect(unwrap(await listBrowsers(connectionId)).map((each) => each.id)).toEqual([
-			tasks.id,
 			first.id,
 			second.id,
+			own.id,
 		]);
-		for (const browser of [tasks, first, second]) {
+		for (const browser of [first, second, own]) {
 			expect(await close(browser)).toBe(true);
 		}
 		expect(await close(first)).toBe(false);
 	});
 
-	test('a task’s browser is handed over by that task alone, given back once, and closed as the person’s only while it is', async () => {
-		const taskId = await task(false);
-		const browser = await open(taskId);
+	test('an agent’s tab is handed over by that agent alone, given back once, and deleted only as `only` says', async () => {
+		const browser = await open(await agents());
 
-		expect(unwrap(await handOverBrowser(browser.id, 'another-task', 'Sign in.'))).toBe(false);
-		expect(unwrap(await deleteBrowser(browser.id, {kind: 'person'}))).toBe(false);
-		expect(unwrap(await handOverBrowser(browser.id, taskId, 'Sign in.'))).toBe(true);
-		expect(unwrap(await handOverBrowser(browser.id, taskId, 'Again.'))).toBe(false);
+		expect(unwrap(await handOverBrowser(browser.id, 'another-agent', 'Sign in.'))).toBe(false);
+		expect(unwrap(await deleteBrowser(browser.id, {controller: 'person'}))).toBe(false);
+		expect(unwrap(await handOverBrowser(browser.id, agentId, 'Sign in.'))).toBe(true);
+		expect(unwrap(await handOverBrowser(browser.id, agentId, 'Again.'))).toBe(false);
 		expect(unwrap(await getBrowser(connectionId, browser.id))).toMatchObject({
 			controller: 'person',
 			reason: 'Sign in.',
-			taskId,
+			agentId,
 		});
 		expect(unwrap(await handBackBrowser(browser.id))).toBe(true);
 		expect(unwrap(await handBackBrowser(browser.id))).toBe(false);
@@ -147,42 +159,121 @@ describe.skipIf(!databaseUrl)('browser profiles’ browsers, against the databas
 			controller: 'agent',
 			reason: null,
 		});
-		expect(unwrap(await deleteBrowser(browser.id, {kind: 'person'}))).toBe(false);
+		expect(unwrap(await deleteBrowser(browser.id, {controller: 'person'}))).toBe(false);
+		expect(unwrap(await deleteBrowser(browser.id, {state: 'asleep'}))).toBe(false);
 
 		const own = await open(null);
 		expect(unwrap(await handBackBrowser(own.id))).toBe(false);
-		expect(unwrap(await deleteBrowser(own.id, {kind: 'person'}))).toBe(true);
+		expect(unwrap(await deleteBrowser(own.id, {controller: 'person'}))).toBe(true);
 		await close(browser);
 	});
 
-	test('the sweeper finds browsers left unused and a finished task’s, and closes one only while it is still left', async () => {
-		const done = await open(await task(true));
-		const going = await open(await task(false));
-		const mine = await open(null);
-		const at = (minutes: number) => new Date(Date.now() + minutes * 60_000);
-		const since = (agents: number, persons: number) => ({agents: at(agents), persons: at(persons)});
-		const listed = async (agents: number, persons: number) =>
-			unwrap(await listBrowsersToSweep(since(agents, persons), 1000))
+	test('a tab sleeps once, in the browser it is in alone, at its page, its browser let go, and wakes once, unread and used just then', async () => {
+		const browser = await open(await agents());
+		const page = {url: 'https://shop.example.com/orders', title: 'Your orders'};
+
+		expect(unwrap(await sleepBrowser(browser.id, {backendRef: 'another-browser'}, page))).toBe(
+			false,
+		);
+		expect(unwrap(await sleepBrowser(browser.id, {backendRef: browser.backendRef!}, page))).toBe(
+			true,
+		);
+		expect(unwrap(await sleepBrowser(browser.id, {backendRef: browser.backendRef!}, page))).toBe(
+			false,
+		);
+		const asleep = unwrap(await getBrowser(connectionId, browser.id));
+		expect(asleep).toMatchObject({
+			state: 'asleep',
+			backendId: null,
+			backendRef: null,
+			targetId: null,
+			...page,
+			lastUsedAt: browser.lastUsedAt,
+			unread: false,
+		});
+		expect(isRunning(asleep!)).toBe(false);
+
+		const running = {backendId: 'fake', backendRef: 'ref-again', targetId: 'T-1', synced: 'again'};
+		expect(unwrap(await wakeBrowser(browser.id, running))).toBe(true);
+		expect(unwrap(await wakeBrowser(browser.id, running))).toBe(false);
+		const awake = unwrap(await getBrowser(connectionId, browser.id))!;
+		expect(awake).toMatchObject({state: 'running', ...running, ...page, unread: true});
+		expect(awake.lastUsedAt.getTime()).toBeGreaterThan(browser.lastUsedAt.getTime());
+		unwrap(await setBrowserUnread(browser.id, false));
+		expect(unwrap(await getBrowser(connectionId, browser.id))).toMatchObject({unread: false});
+
+		// A close of the browser it was in before takes none it is in now.
+		expect(unwrap(await deleteBrowser(browser.id, {backendRef: browser.backendRef!}))).toBe(false);
+		expect(unwrap(await deleteBrowser(browser.id, {backendRef: 'ref-again'}))).toBe(true);
+	});
+
+	test('the sweeper finds running tabs left unused, and puts one to sleep only while it is still left', async () => {
+		const left = await open(await agents());
+		const used = await open(null);
+		const listed = async (minutes: number) =>
+			unwrap(await listBrowsersToSleep(at(minutes), 1000))
 				.filter((each) => each.connectionId === connectionId)
 				.map((each) => each.id)
 				.toSorted();
 
-		expect(await listed(-1, -1)).toEqual([done.id]);
-		expect(await listed(1, -1)).toEqual([done.id, going.id].toSorted());
-		expect(await listed(-1, 1)).toEqual([done.id, mine.id].toSorted());
+		expect(await listed(-1)).toEqual([]);
+		expect(await listed(1)).toEqual([left.id, used.id].toSorted());
 
-		await db.browserSession.update({where: {id: mine.id}, data: {lastUsedAt: at(-31)}});
-		expect(await listed(-60, -30)).toEqual([done.id, mine.id].toSorted());
-		unwrap(await touchBrowser(mine.id));
-		expect(await listed(-60, -30)).toEqual([done.id]);
-		expect(unwrap(await deleteBrowser(mine.id, {kind: 'left', since: since(-60, -30)}))).toBe(
-			false,
-		);
-		expect(unwrap(await deleteBrowser(done.id, {kind: 'left', since: since(-60, -30)}))).toBe(true);
+		await db.browserSession.updateMany({
+			where: {id: {in: [left.id, used.id]}},
+			data: {lastUsedAt: at(-6)},
+		});
+		expect(await listed(-5)).toEqual([left.id, used.id].toSorted());
+		unwrap(await touchBrowser(used.id, {url: 'https://bank.example.org/', title: 'Bank'}));
+		expect(unwrap(await getBrowser(connectionId, used.id))).toMatchObject({
+			url: 'https://bank.example.org/',
+			title: 'Bank',
+		});
+		expect(await listed(-5)).toEqual([left.id]);
 
-		expect(await listed(-60, -30)).toEqual([]);
-		await close(going);
-		await close(mine);
+		const unused = (browser: BrowserSessionRow) => ({
+			backendRef: browser.backendRef!,
+			since: at(-5),
+		});
+		const page = {url: '', title: ''};
+		expect(unwrap(await sleepBrowser(used.id, unused(used), page))).toBe(false);
+		expect(unwrap(await sleepBrowser(left.id, unused(left), page))).toBe(true);
+		expect(await listed(-5)).toEqual([]);
+		await close(used);
+		await close(left);
+	});
+
+	test('an agent’s tabs are found by the agent, of whichever profile, and none of the person’s', async () => {
+		const opened = [await open(await agents()), await open(await agents())];
+		const own = await open(null);
+		expect(
+			unwrap(await listAgentsBrowsers(agentId))
+				.map((each) => each.id)
+				.toSorted(),
+		).toEqual(opened.map((each) => each.id).toSorted());
+		for (const browser of [...opened, own]) {
+			await close(browser);
+		}
+	});
+
+	test('tabs asleep and unused for long are deleted, the others left', async () => {
+		const [old, recent, running] = [await open(null), await open(null), await open(null)];
+		for (const browser of [old, recent]) {
+			unwrap(
+				await sleepBrowser(browser.id, {backendRef: browser.backendRef!}, {url: '', title: ''}),
+			);
+		}
+		await db.browserSession.updateMany({
+			where: {id: {in: [old.id, running.id]}},
+			data: {lastUsedAt: at(-8 * 24 * 60)},
+		});
+
+		expect(unwrap(await deleteBrowsersAsleepSince(at(-7 * 24 * 60)))).toBeGreaterThanOrEqual(1);
+		expect(unwrap(await getBrowser(connectionId, old.id))).toBeNull();
+		expect(unwrap(await getBrowser(connectionId, recent.id))).not.toBeNull();
+		expect(unwrap(await getBrowser(connectionId, running.id))).not.toBeNull();
+		await close(recent);
+		await close(running);
 	});
 
 	test('the profile’s sign-ins are saved only over what the saver read, so a save in between is never lost', async () => {

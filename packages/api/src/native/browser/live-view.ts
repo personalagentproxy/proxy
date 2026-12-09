@@ -3,10 +3,11 @@ import {Result} from 'ts-results-es';
 import type {RawData, WebSocket} from 'ws';
 
 import type {ApiError} from '@proxy/utils';
+import type {TabAt} from '@proxy/db/browser-session';
 import {liveViewInputSchema, type LiveViewEvent, type LiveViewInput} from '@proxy/contracts/live-view';
 
 import {log, serializeError} from '../../observability/log';
-import {connect, UNREACHABLE} from './cdp';
+import {bounded, connect, UNREACHABLE} from './cdp';
 import {currentTab} from './targets';
 
 /**
@@ -23,7 +24,7 @@ const CHECK_MS = 5_000;
 const PING_EVERY = 6;
 
 // How often what the person does is noted as a use of the tab, at most: often enough for the
-// sweeper's half an hour, seldom enough that typing doesn't write to the database on every key.
+// sweeper's 5 minutes, seldom enough that typing doesn't write to the database on every key.
 export const USE_NOTED_MS = 30_000;
 
 // The pictures: JPEGs at the browser's own size, up to a large screen's.
@@ -81,18 +82,27 @@ export function typedAddress(typed: string): string | null {
 	return address.href;
 }
 
+// Where the page shown is, noted with a use; null where it won't say.
+async function whereShown(page: Page | null): Promise<TabAt | null> {
+	if (page === null) {
+		return null;
+	}
+	const title = await Result.wrapAsync(() => bounded(page.title()));
+	return title.isErr() ? null : {url: page.url(), title: title.value};
+}
+
 /** The input sent as a text message, where it is one the view knows. */
 function readInput(data: RawData): LiveViewInput | null {
 	const parsed = Result.wrap((): unknown => JSON.parse(data.toString()));
 	return parsed.isOk() ? (liveViewInputSchema.safeParse(parsed.value).data ?? null) : null;
 }
 
-/** What the live view is of: where the browser is, the tab's id in it, why the tab is no longer the person's (null while it is), and how a use of it is noted. */
+/** What the live view is of: where the browser is, the tab's id in it, why the tab is no longer the person's (null while it is), and how a use of it is noted, with where it is where known. */
 export type LiveViewTarget = {
 	cdpUrl: string;
 	targetId: string;
 	ended: () => Promise<Result<string | null, ApiError>>;
-	used: () => Promise<Result<void, ApiError>>;
+	used: (at: TabAt | null) => Promise<Result<void, ApiError>>;
 	// What its log lines say it is.
 	describe: Record<string, string>;
 };
@@ -247,20 +257,22 @@ function liveView(socket: WebSocket, browser: Browser, pages: Page[], first: Pag
 		});
 	}, CHECK_MS);
 
-	// What the person did noted as a use of the tab, where none was for a while. One that fails is
-	// noted with the next input after: the database blinking doesn't end the view.
+	// What the person did noted as a use of the tab, where none was for a while, with the page shown.
+	// One that fails is noted with the next input after: the database blinking doesn't end the view.
 	const noteUse = (): void => {
 		const now = Date.now();
 		if (noted !== null && now - noted < USE_NOTED_MS) {
 			return;
 		}
 		noted = now;
-		void target.used().then((used) => {
-			if (used.isErr()) {
-				noted = null;
-				log.warn('A live view could not note a use of its tab', {...target.describe, ...serializeError(used.error)});
-			}
-		});
+		void whereShown(shown?.page ?? null)
+			.then((at) => target.used(at))
+			.then((used) => {
+				if (used.isErr()) {
+					noted = null;
+					log.warn('A live view could not note a use of its tab', {...target.describe, ...serializeError(used.error)});
+				}
+			});
 	};
 
 	socket.on('message', (data, isBinary) => {

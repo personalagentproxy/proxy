@@ -1,7 +1,7 @@
-import {Err, Ok, type Result} from 'ts-results-es';
+import {Ok, type Result} from 'ts-results-es';
 
-import {ApiErr, type ApiError} from '@proxy/utils';
-import type {BrowserSessionRow, DeleteIf, LeftSince, NewBrowserSession} from '@proxy/db/browser-session';
+import type {ApiError} from '@proxy/utils';
+import {isRunning, type BrowserSessionRow, type DeleteIf, type NewBrowserSession, type RunningBrowser, type SleepIf, type TabAt} from '@proxy/db/browser-session';
 
 /**
  * What the browser module's tests stand in for, kept in memory: the rows of @proxy/db/browser-session,
@@ -10,14 +10,14 @@ import type {BrowserSessionRow, DeleteIf, LeftSince, NewBrowserSession} from '@p
  * there. Never a server's: there is no browser behind it.
  */
 
-/** The rows, each profile's credential, and the database module over them; `finished` says which tasks are. */
-export function fakeBrowserRows(finished: (taskId: string) => boolean = () => false) {
+/** The rows, each profile's credential, and the database module over them. */
+export function fakeBrowserRows() {
 	const browsers = new Map<string, BrowserSessionRow>();
 	const credentials = new Map<string, string | null>();
 	// Every credential saved, the first first.
 	const saved: string[] = [];
-	// What a test does as a browser's row is next deleted, or the credential next swapped, as another call would meanwhile.
-	const meanwhile: {deleteBrowser?: () => Promise<unknown>; swap?: () => Promise<unknown>} = {};
+	// What a test does as a tab's row is next deleted or put to sleep, or the credential next swapped, as another call would meanwhile.
+	const meanwhile: {deleteBrowser?: () => Promise<unknown>; sleepBrowser?: () => Promise<unknown>; swap?: () => Promise<unknown>} = {};
 	const happen = async (at: keyof typeof meanwhile) => {
 		const run = meanwhile[at];
 		delete meanwhile[at];
@@ -33,30 +33,26 @@ export function fakeBrowserRows(finished: (taskId: string) => boolean = () => fa
 		browsers.set(browserId, {...browser, ...change});
 		return Ok(true);
 	};
-	const isLeft = (browser: BrowserSessionRow, since: LeftSince) =>
-		browser.controller === 'agent' ? browser.lastUsedAt < since.agents || (browser.taskId !== null && finished(browser.taskId)) : browser.lastUsedAt < since.persons;
-	const deletes = (browser: BrowserSessionRow, only: DeleteIf) => {
-		if (only.kind === 'left') {
-			return isLeft(browser, only.since);
-		}
-		return only.kind === 'any' || browser.controller === 'person';
-	};
+	const deletes = (browser: BrowserSessionRow, only: DeleteIf) =>
+		(only.controller === undefined || browser.controller === only.controller) &&
+		(only.state === undefined || browser.state === only.state) &&
+		(only.backendRef === undefined || browser.backendRef === only.backendRef);
+	const unusedSince = (browser: BrowserSessionRow, since: Date) => browser.state === 'running' && browser.lastUsedAt < since;
+	const sleeps = (browser: BrowserSessionRow, only: SleepIf) => browser.state === 'running' && browser.backendRef === only.backendRef && (only.since === undefined || browser.lastUsedAt < only.since);
 	const ofProfile = (connectionId: string) => [...browsers.values()].filter((browser) => browser.connectionId === connectionId);
 
 	// Each lock's holders one after the other, the next once one ends however it does.
 	const locks = new Map<string, Promise<unknown>>();
 	const module = {
-		getTaskBrowser: async (connectionId: string, taskId: string) => Ok(ofProfile(connectionId).find((browser) => browser.taskId === taskId) ?? null),
+		isRunning,
 		getBrowser: async (connectionId: string, browserId: string) => Ok(ofProfile(connectionId).find((browser) => browser.id === browserId) ?? null),
 		listBrowsers: async (connectionId: string) => Ok(ofProfile(connectionId)),
+		listAgentsBrowsers: async (agentId: string) => Ok([...browsers.values()].filter((browser) => browser.agentId === agentId)),
 		createBrowser: async (data: NewBrowserSession): Promise<Result<BrowserSessionRow, ApiError>> => {
-			if (data.taskId !== null && ofProfile(data.connectionId).some((browser) => browser.taskId === data.taskId)) {
-				return Err(ApiErr.dbError(new Error('Unique constraint failed')));
-			}
 			made += 1;
 			// Each a millisecond after the one before, so the order they were made in is kept however fast they come.
 			const at = new Date(Date.now() + made);
-			const row = {...data, reason: null, lastUsedAt: at, createdAt: at};
+			const row: BrowserSessionRow = {...data, reason: null, state: 'running', url: '', title: '', unread: false, lastUsedAt: at, createdAt: at};
 			browsers.set(row.id, row);
 			return Ok(row);
 		},
@@ -69,19 +65,36 @@ export function fakeBrowserRows(finished: (taskId: string) => boolean = () => fa
 			browsers.delete(browserId);
 			return Ok(true);
 		},
-		handOverBrowser: async (browserId: string, taskId: string, reason: string) =>
-			update(browserId, (browser) => browser.controller === 'agent' && browser.taskId === taskId, {controller: 'person', reason, lastUsedAt: new Date()}),
+		deleteBrowsersAsleepSince: async (since: Date) => {
+			const gone = [...browsers.values()].filter((browser) => browser.state === 'asleep' && browser.lastUsedAt < since);
+			for (const browser of gone) {
+				browsers.delete(browser.id);
+			}
+			return Ok(gone.length);
+		},
+		sleepBrowser: async (browserId: string, only: SleepIf, at: TabAt) => {
+			await happen('sleepBrowser');
+			return update(browserId, (browser) => sleeps(browser, only), {state: 'asleep', backendId: null, backendRef: null, targetId: null, ...at});
+		},
+		wakeBrowser: async (browserId: string, running: RunningBrowser & {synced: string}) =>
+			update(browserId, (browser) => browser.state === 'asleep', {...running, state: 'running', unread: true, lastUsedAt: new Date()}),
+		handOverBrowser: async (browserId: string, agentId: string, reason: string) =>
+			update(browserId, (browser) => browser.controller === 'agent' && browser.agentId === agentId, {controller: 'person', reason, lastUsedAt: new Date()}),
 		handBackBrowser: async (browserId: string) =>
-			update(browserId, (browser) => browser.controller === 'person' && browser.taskId !== null, {controller: 'agent', reason: null, lastUsedAt: new Date()}),
-		touchBrowser: async (browserId: string) => {
+			update(browserId, (browser) => browser.controller === 'person' && browser.agentId !== null, {controller: 'agent', reason: null, lastUsedAt: new Date()}),
+		touchBrowser: async (browserId: string, at?: TabAt) => {
 			const browser = browsers.get(browserId);
 			if (browser !== undefined) {
-				browsers.set(browserId, {...browser, lastUsedAt: new Date(Math.max(Date.now(), browser.lastUsedAt.getTime()))});
+				browsers.set(browserId, {...browser, ...at, lastUsedAt: new Date(Math.max(Date.now(), browser.lastUsedAt.getTime()))});
 			}
 			return Ok(undefined);
 		},
 		setBrowserTab: async (browserId: string, targetId: string) => {
 			update(browserId, () => true, {targetId});
+			return Ok(undefined);
+		},
+		setBrowserUnread: async (browserId: string, unread: boolean) => {
+			update(browserId, () => true, {unread});
 			return Ok(undefined);
 		},
 		setBrowserSynced: async (browserId: string, synced: string) => {
@@ -107,8 +120,8 @@ export function fakeBrowserRows(finished: (taskId: string) => boolean = () => fa
 			);
 			return run;
 		},
-		listBrowsersToSweep: async (since: LeftSince) =>
-			Ok([...browsers.values()].filter((browser) => isLeft(browser, since)).toSorted((one, other) => one.lastUsedAt.getTime() - other.lastUsedAt.getTime())),
+		listBrowsersToSleep: async (since: Date) =>
+			Ok([...browsers.values()].filter((browser) => unusedSince(browser, since)).toSorted((one, other) => one.lastUsedAt.getTime() - other.lastUsedAt.getTime())),
 	};
 
 	return {
@@ -124,6 +137,7 @@ export function fakeBrowserRows(finished: (taskId: string) => boolean = () => fa
 			credentials.clear();
 			saved.length = 0;
 			delete meanwhile.deleteBrowser;
+			delete meanwhile.sleepBrowser;
 			delete meanwhile.swap;
 			locks.clear();
 			made = 0;
