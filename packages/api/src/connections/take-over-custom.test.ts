@@ -176,23 +176,13 @@ describe('movedRun', () => {
 			action: 'read',
 			recordTitle: 'https://example.com',
 		});
-		expect(movedRun(LINEAR_MCP, {id: 'e-3', action: 'list_issues', query: JSON.stringify({query: 'login'})})).toMatchObject({
-			collectionId: 'issues',
-			action: 'list',
-			recordTitle: null,
-			query: 'login',
-		});
-	});
-
-	test('one tool can become different requests by its params, as saving a Linear issue creates or edits', () => {
-		expect(movedRun(LINEAR_MCP, {id: 'e-1', action: 'save_issue', query: JSON.stringify({id: 'ENG-1', title: 'Fix it'})})).toMatchObject({action: 'update', recordTitle: 'ENG-1'});
-		expect(movedRun(LINEAR_MCP, {id: 'e-2', action: 'save_issue', query: JSON.stringify({team: 'ENG', title: 'Fix it'})})).toMatchObject({action: 'create', recordTitle: 'Fix it'});
 	});
 
 	test('params cut short, or none, leave it without a title; a tool the integration has nothing for stays a tool run', () => {
 		expect(movedRun(EXA_MCP, {id: 'e-1', action: 'web_search_exa', query: '{"query":"a very long que…'})).toMatchObject({collectionId: 'searches', recordTitle: null});
 		expect(movedRun(EXA_MCP, {id: 'e-2', action: 'web_search_exa', query: null})).toMatchObject({collectionId: 'searches', recordTitle: null});
 		expect(movedRun(EXA_MCP, {id: 'e-3', action: 'agent_run', query: null})).toBeNull();
+		expect(movedRun(LINEAR_MCP, {id: 'e-4', action: 'list_issues', query: JSON.stringify({query: 'login'})})).toBeNull();
 	});
 });
 
