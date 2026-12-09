@@ -208,7 +208,7 @@ describe('handleMcpRoute', () => {
 
 		listAgentConnections.mockResolvedValue(Ok({agent: {id: 'agent-1', providerId: 'claude', name: 'Claude'}, connections: [{...own, actions: ['read', 'act']}]}));
 		const acting = await instructions();
-		expect(acting).toContain('In profile-1, browser_click, browser_type and browser_select act on an element by the ref the last answer gave it');
+		expect(acting).toContain('one signing out of a site signs the others out too. browser_click, browser_type and browser_select act on an element by the ref the last answer gave it');
 		expect(acting).toContain('and answer with the page after. Never type a password.');
 
 		listAgentConnections.mockResolvedValue(Ok({agent: {id: 'agent-1', providerId: 'claude', name: 'Claude'}, connections: [{...own, actions: []}]}));

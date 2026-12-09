@@ -35,9 +35,6 @@ const allowedOrigin = getAllowedOrigin();
 
 type Asked = {org: string; connectionId: string; tabId: string};
 
-// Who asked to watch, in which organization, and their profile.
-type Authorized = {userId: string; org: string; connectionId: string};
-
 // The organization, connection and tab the upgrade is for, where it is the live view's address.
 function readPath(url: string | undefined): Asked | null {
 	const match = PATH.exec(URL.canParse(url ?? '', 'http://api') ? new URL(url ?? '', 'http://api').pathname : '');
@@ -47,8 +44,8 @@ function readPath(url: string | undefined): Asked | null {
 	return {org: decodeURIComponent(match[1] ?? ''), connectionId: decodeURIComponent(match[2] ?? ''), tabId: decodeURIComponent(match[3] ?? '')};
 }
 
-// The member and their profile they watch, by the request's origin, session cookie and address.
-function authorize(request: IncomingMessage, asked: Asked): Promise<Result<Authorized, ApiError>> {
+// The id of the profile the member watches, their own, by the request's origin, session cookie and address.
+function authorize(request: IncomingMessage, asked: Asked): Promise<Result<string, ApiError>> {
 	return Do(async ($) => {
 		if (allowedOrigin !== null && request.headers.origin !== allowedOrigin) {
 			return $(Err(ApiErr.forbidden()));
@@ -58,8 +55,7 @@ function authorize(request: IncomingMessage, asked: Asked): Promise<Result<Autho
 		if (!(await browserOffered(viewer))) {
 			return $(Err(ApiErr.unavailable(NOT_OFFERED)));
 		}
-		const connection = $(await requireProfile(viewer, asked.connectionId));
-		return {userId, org: asked.org, connectionId: connection.id};
+		return $(await requireProfile(viewer, asked.connectionId)).id;
 	});
 }
 
@@ -67,24 +63,10 @@ function refuse(socket: Duplex, status: number): void {
 	socket.end(`HTTP/1.1 ${status} ${status === 401 ? 'Unauthorized' : 'Refused'}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
 }
 
-// Why the view of the tab ends, asked every few seconds: the profile gone, as its member left the
-// organization, or the tab no longer theirs to drive; null while neither.
-function endedFor({userId, org, connectionId}: Authorized, tabId: string): Promise<Result<string | null, ApiError>> {
-	return Do(async ($) => {
-		const viewer = await requireViewerOf(userId, org);
-		const profile = viewer.isErr() ? viewer : await requireProfile(viewer.value, connectionId);
-		if (profile.isErr() && profile.error.kind === 'not_found') {
-			return 'This profile is gone.';
-		}
-		$(profile);
-		return $(await noLongerPersons(connectionId, tabId));
-	});
-}
-
 // The view of the tab on the socket, or why there is none; what the person does in it a use of the
-// tab, so the sweeper closes it once they leave it.
-async function open(socket: WebSocket, authorized: Authorized, tabId: string): Promise<void> {
-	const {connectionId} = authorized;
+// tab, so the sweeper closes it once they leave it. It ends once the tab is no longer the person's:
+// closed, as it is with the profile once its member leaves, or given back.
+async function open(socket: WebSocket, connectionId: string, tabId: string): Promise<void> {
 	const reached = await reachPersonsTab(connectionId, tabId);
 	if (reached.isErr()) {
 		const ended: LiveViewEvent = {type: 'ended', message: 'message' in reached.error && reached.error.message ? reached.error.message : 'The tab could not be shown.'};
@@ -96,7 +78,7 @@ async function open(socket: WebSocket, authorized: Authorized, tabId: string): P
 	await runLiveView(socket, {
 		cdpUrl,
 		targetId: tab.targetId,
-		ended: () => endedFor(authorized, tab.id),
+		ended: () => noLongerPersons(connectionId, tab.id),
 		used: () => touchBrowserTab(tab.id),
 		describe: {connectionId, sessionId: tab.sessionId, tabId: tab.id},
 	});

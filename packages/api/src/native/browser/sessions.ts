@@ -12,7 +12,7 @@ import type {BrowserTabView, BrowserView} from '@proxy/contracts/connections';
 import {browserBackend} from '../../backends/backends';
 import type {StoredConnectionRow} from '../../connections/managed';
 import {log, serializeError} from '../../observability/log';
-import {isHeldFor} from '../lease';
+import {worksFor} from '../lease';
 import {inBrowser, unreachable} from './cdp';
 import {decryptSnapshot, encryptSnapshot, restoreSnapshot, takeSnapshot, type Snapshot} from './snapshot';
 import {closeTargets, listTargets, openedBy, openPage, pageOf, targetIdOf, type Target} from './targets';
@@ -343,7 +343,7 @@ function tasksTabs(connection: StoredConnectionRow, session: BrowserSessionRow, 
 		const open = $(await readOpen(profileRows(connection.id), session, browser));
 		const ours = new Set<string>();
 		for (const holder of new Set(open.tabs.flatMap((tab) => tab.heldByTaskId ?? []))) {
-			if ($(await isHeldFor({id: holder, orgId: connection.orgId, heldByTaskId: holder}, taskId))) {
+			if ($(await worksFor(connection.orgId, holder, taskId))) {
 				ours.add(holder);
 			}
 		}

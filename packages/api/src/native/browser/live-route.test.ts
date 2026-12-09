@@ -34,13 +34,12 @@ mock.module('../../utils/user-org', () => ({
 	requireViewerOf: async (userId: string, slug: string) => (slug === 'acme' ? Ok({...viewer, userId}) : Err(ApiErr.notFound('organization', slug))),
 }));
 
-// Profile-1 is Alex's own while it is there, so not found to Dana, as every member's own profile
-// is to anyone else; profile-2 is another member's.
-let alexsProfile = true;
+// Profile-1 is Alex's own, so not found to Dana, as every member's own profile is to anyone else;
+// profile-2 is another member's.
 mock.module('./routes', () => ({
 	NOT_OFFERED: 'Browser profiles are not offered here.',
 	requireProfile: async ({userId}: typeof viewer, connectionId: string) =>
-		connectionId === 'profile-1' && userId === 'user-1' && alexsProfile ? Ok({id: 'profile-1'}) : Err(ApiErr.notFound('connection', connectionId)),
+		connectionId === 'profile-1' && userId === 'user-1' ? Ok({id: 'profile-1'}) : Err(ApiErr.notFound('connection', connectionId)),
 }));
 
 const touchBrowserTab = mock(async (_tabId: string) => Ok(undefined));
@@ -52,10 +51,10 @@ mock.module('./profiles', () => ({browserOffered: async () => offered}));
 const tab = {id: 'tab-1', sessionId: 'session-1', targetId: 'T1', controller: 'person'} as BrowserTabRow;
 let reached: Result<{tab: BrowserTabRow; cdpUrl: string}, ApiError> = Ok({tab, cdpUrl: 'wss://browsers.test/b1'});
 const reachPersonsTab = mock(async (_connectionId: string, _tabId: string) => reached);
-mock.module('./sessions', () => ({
-	reachPersonsTab,
-	noLongerPersons: async () => Ok(null),
-}));
+// Why the tab is no longer the person's, asked by the view as it runs; null while it is.
+let noLonger: string | null = null;
+const noLongerPersons = mock(async (_connectionId: string, _tabId: string) => Ok(noLonger));
+mock.module('./sessions', () => ({reachPersonsTab, noLongerPersons}));
 
 const runLiveView = mock(
 	async (
@@ -90,7 +89,7 @@ beforeEach(() => {
 	runLiveView.mockClear();
 	reachPersonsTab.mockClear();
 	touchBrowserTab.mockClear();
-	alexsProfile = true;
+	noLonger = null;
 });
 
 type Opened = {kind: 'refused'; status: number} | {kind: 'message'; message: string};
@@ -127,13 +126,14 @@ describe('the live view’s socket', () => {
 		expect(touchBrowserTab).toHaveBeenCalledWith('tab-1');
 	});
 
-	test('ends once the profile is gone, as its member left the organization, saying so', async () => {
+	test('ends once the tab is no longer the person’s, closed as it is with the profile once its member leaves, saying why', async () => {
 		await openView(LIVE);
 		const target = runLiveView.mock.calls[0]?.[1];
 		expect((await target!.ended()).unwrap()).toBeNull();
 
-		alexsProfile = false;
-		expect((await target!.ended()).unwrap()).toBe('This profile is gone.');
+		noLonger = 'The tab was closed.';
+		expect((await target!.ended()).unwrap()).toBe('The tab was closed.');
+		expect(noLongerPersons).toHaveBeenCalledWith('profile-1', 'tab-1');
 	});
 
 	test('says why where the tab isn’t the person’s to see', async () => {

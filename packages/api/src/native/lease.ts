@@ -1,4 +1,4 @@
-import type {Result} from 'ts-results-es';
+import {Ok, type Result} from 'ts-results-es';
 
 import {type ApiError, Do} from '@proxy/utils';
 import {taskEndedAt} from '@proxy/utils/tasks';
@@ -67,18 +67,24 @@ export function holdForTask(row: Held, taskId: string, take: TakeHeld, now = new
  * read, nothing taken, as for a call from inside a sandbox (cli/authenticate.ts).
  */
 export function isHeldFor(row: Held, taskId: string, now = new Date()): Promise<Result<boolean, ApiError>> {
+	return row.heldByTaskId === null ? Promise.resolve(Ok(false)) : worksFor(row.orgId, row.heldByTaskId, taskId, now);
+}
+
+/**
+ * Whether what `holderId` holds is `taskId`'s too: it is the holder, or a sub-task of it at any
+ * depth while the holder is still under way, as a browser tab's holder is asked about once for
+ * all its tabs (browser/sessions.ts).
+ */
+export function worksFor(orgId: string, holderId: string, taskId: string, now = new Date()): Promise<Result<boolean, ApiError>> {
 	return Do(async ($) => {
-		if (row.heldByTaskId === taskId) {
+		if (holderId === taskId) {
 			return true;
 		}
-		if (row.heldByTaskId === null) {
-			return false;
-		}
-		const holder = $(await getHoldingTask(row.orgId, row.heldByTaskId));
+		const holder = $(await getHoldingTask(orgId, holderId));
 		if (!holder || taskEndedAt(holder, now) !== null) {
 			return false;
 		}
-		return $(await underHolder(row.orgId, taskId, holder.id));
+		return $(await underHolder(orgId, taskId, holder.id));
 	});
 }
 
