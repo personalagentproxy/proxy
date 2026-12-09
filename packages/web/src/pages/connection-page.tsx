@@ -12,6 +12,7 @@ import {
 } from '@/client/connections-client';
 import {AccessGrid, type GridAgent} from '@/components/access-grid';
 import {AppShell, PageHeader, PageTitle} from '@/components/app-shell';
+import {BrowserPanel} from '@/components/browser-panel';
 import {SignInToBankAgain} from '@/components/connect-bank-form';
 import {ConnectWithKeyDialog} from '@/components/connect-with-key-dialog';
 import {SignInAgain} from '@/components/connection-access';
@@ -66,6 +67,7 @@ function ConnectionDetail() {
 		files,
 		history,
 		mcpServer,
+		browser,
 	} = useLoaded<typeof connectionLoader>();
 	const navigate = useNavigate();
 	const reload = useReload();
@@ -103,16 +105,18 @@ function ConnectionDetail() {
 	// A vault's entries are kept here, so no provider sees anyone.
 	const actingAs = integration.native ? null : actsAs(connection, human);
 	// A vault a member made is deleted, with its entries, where another connection is disconnected.
-	// The page's parts, one shown at a time: what a vault, the Sandboxes or a drive hold comes
-	// first, being what it is opened for; the repositories a GitHub connection reaches, and the
-	// history a Google connection keeps of its files in Drive, follow its Permissions; and a built-in
-	// connection, which is never shared, has no Sharing.
+	// The page's parts, one shown at a time: what a vault, the Sandboxes or a drive hold, or a
+	// profile's browser, which the person signs in to sites in and is handed tabs in by agents,
+	// comes first, being what it is opened for; the repositories
+	// a GitHub connection reaches, and the history a Google connection keeps of its files in Drive,
+	// follow its Permissions; and a built-in connection, which is never shared, has no Sharing.
 	const tabs: Array<
 		PageTab<
 			| 'entries'
 			| 'secrets'
 			| 'sandboxes'
 			| 'files'
+			| 'browser'
 			| 'repositories'
 			| 'history'
 			| 'permissions'
@@ -120,6 +124,7 @@ function ConnectionDetail() {
 			| 'activity'
 		>
 	> = [
+		...(browser === null ? [] : [{id: 'browser' as const, label: 'Browser'}]),
 		...(vaultEntries === null
 			? []
 			: [{id: 'entries' as const, label: 'Entries', count: vaultEntries.length}]),
@@ -284,6 +289,9 @@ function ConnectionDetail() {
 						list={files.list}
 						shown={files.shown}
 					/>
+				)}
+				{tab === 'browser' && browser !== null && (
+					<BrowserPanel connection={connection} browser={browser} />
 				)}
 				{tab === 'repositories' && github !== null && (
 					<GitHubRepositories

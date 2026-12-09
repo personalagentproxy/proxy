@@ -131,6 +131,11 @@ describe('IntegrationCatalog', () => {
 		fireEvent.click(row.getByRole('button'));
 		expect(onConnectForm).toHaveBeenCalledWith('plaid');
 	});
+
+	test('a browser profile isn’t in it: each member has their own alone, and none is made beside it', () => {
+		renderCatalog({});
+		expect(screen.queryByText('Browser')).toBeNull();
+	});
 });
 
 describe('SignInFailed', () => {

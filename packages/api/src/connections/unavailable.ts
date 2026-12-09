@@ -36,11 +36,13 @@ export function unavailableActions(connection: StoredConnection): string[] {
 
 /**
  * The refusal of every action of a connection that has no sign-in: nothing was sent to its
- * service, and only whoever connected it can give it one again, so trying again won't help.
+ * service, and only whoever connected it can give it one again, on its page (`page`, where the
+ * server knows its own address), so trying again won't help.
  */
-export function signInNeededError(integration: Integration, account: string): ApiError {
+export function signInNeededError(integration: Integration, account: string, page: string | null): ApiError {
+	const where = page === null ? '' : `: ${page}`;
 	return ApiErr.validationError(
-		`${integration.name} (${account}) isn't signed in, so nothing was sent to it. Whoever connected it has to sign in again on its page in Personal Agent Proxy; trying again won't help until then.`,
+		`${integration.name} (${account}) isn't signed in, so nothing was sent to it. Whoever connected it has to sign in again on its page in Personal Agent Proxy${where}. Trying again won't help until then.`,
 	);
 }
 

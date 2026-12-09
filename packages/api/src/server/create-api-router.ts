@@ -30,6 +30,7 @@ import {handleGitHubApiRoute, handleGitHubGitRoute, handleGitHubIdentityRoute} f
 import {handleCliCallRoute} from '../cli/route';
 import {handleEditCustomMcpServerRoute, handleGetCustomMcpServerRoute, handleRefreshCustomMcpToolsRoute} from '../connections/custom/route';
 import {handleGitHubInstallationsRoute} from '../connections/github/route';
+import {handleCloseTabRoute, handleFinishTabRoute, handleGetBrowserRoute, handleOpenTabRoute} from '../native/browser/routes';
 import type {ApiIntegration} from '../connections/integration';
 import {apiIntegrations} from '../connections/integrations';
 import {
@@ -202,6 +203,12 @@ export function createApiRouter(): express.Router {
 	org.post('/connections/vault', withAuthResult('Create vault route', handleCreateVaultRoute));
 	// A drive beside the person's own is made the same way.
 	org.post('/connections/files', withAuthResult('Create drive route', handleCreateDriveRoute));
+	// A browser profile is the person's own alone, made for them; they open tabs of its browser on its page (native/browser/routes.ts).
+	const browser = '/connections/:connectionId/browser';
+	org.get(browser, withAuthResult('Get browser route', handleGetBrowserRoute));
+	org.post(`${browser}/tabs`, withAuthResult('Open browser tab route', handleOpenTabRoute));
+	org.post(`${browser}/tabs/:tabId/done`, withAuthResult('Finish browser tab route', handleFinishTabRoute));
+	org.delete(`${browser}/tabs/:tabId`, withAuthResult('Close browser tab route', handleCloseTabRoute));
 	org.get('/connections/:connectionId', withAuthResult('Get connection route', handleGetConnectionRoute));
 	org.delete('/connections/:connectionId', withAuthResult('Delete connection route', handleDeleteConnectionRoute));
 	org.put('/connections/:connectionId/defaults', withAuthResult('Set connection defaults route', handleSetConnectionDefaultsRoute));

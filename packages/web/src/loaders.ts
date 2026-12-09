@@ -9,7 +9,12 @@ import {
 	listAgents,
 	listMcpClients,
 } from '@/client/agents-client';
-import {getConnection, getMcpServer, listConnections} from '@/client/connections-client';
+import {
+	getBrowser,
+	getConnection,
+	getMcpServer,
+	listConnections,
+} from '@/client/connections-client';
 import {getDriveFileHistory, listDriveHistory} from '@/client/drive-history-client';
 import {getFile, listFiles, listTrashedFiles} from '@/client/files-client';
 import {getGitHubInstallations} from '@/client/github-client';
@@ -20,6 +25,7 @@ import {getAuthorizationRequest} from '@/client/oauth-client';
 import {getInvitation, getOrg, listMembers, listOrgs} from '@/client/orgs-client';
 import {listRecords} from '@/client/records-client';
 import {
+	BROWSER_INTEGRATION_ID,
 	FILES_INTEGRATION_ID,
 	SANDBOX_INTEGRATION_ID,
 	VAULT_INTEGRATION_ID,
@@ -170,7 +176,16 @@ export const connectionLoader = later(
 			}
 			return (await getMcpServer(org, found.id)).unwrapOr(null);
 		};
-		const [vaultEntries, vaultSecrets, sandboxes, github, files, history, mcpServer] =
+		// A browser profile's browser, with the tabs open in it, is the first tab of its page; an
+		// api that can't say is said on the tab.
+		const opened = async () => {
+			if (found?.integrationId !== BROWSER_INTEGRATION_ID) {
+				return null;
+			}
+			const answer = await getBrowser(org, found.id);
+			return answer.isOk() ? answer.value : {error: describeApiError(answer.error)};
+		};
+		const [vaultEntries, vaultSecrets, sandboxes, github, files, history, mcpServer, browser] =
 			await Promise.all([
 				kept(VAULT_INTEGRATION_ID, 'entries'),
 				kept(VAULT_INTEGRATION_ID, VAULT_SECRETS_COLLECTION_ID),
@@ -179,6 +194,7 @@ export const connectionLoader = later(
 				drive(),
 				driveHistory(),
 				server(),
+				opened(),
 			]);
 		return {
 			connection: found,
@@ -195,6 +211,7 @@ export const connectionLoader = later(
 			files,
 			history,
 			mcpServer,
+			browser,
 		};
 	},
 );

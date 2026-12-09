@@ -8,6 +8,7 @@ import {ApiErr} from '@proxy/utils';
 import * as realAgent from '@proxy/db/agent';
 import * as realOrganization from '@proxy/db/organization';
 import * as realSandbox from '@proxy/db/sandbox';
+import * as realTask from '@proxy/db/task';
 
 import * as realTasks from '../agent-side/tasks';
 import {signCliToken} from './token';
@@ -33,7 +34,8 @@ mock.module('@proxy/db/organization', () => ({...realOrganization, getMembership
 const getSandbox = mock();
 const getHoldingTask = mock();
 
-mock.module('@proxy/db/sandbox', () => ({...realSandbox, getSandbox, getHoldingTask}));
+mock.module('@proxy/db/sandbox', () => ({...realSandbox, getSandbox}));
+mock.module('@proxy/db/task', () => ({...realTask, getHoldingTask}));
 
 const requireOpenTask = mock();
 

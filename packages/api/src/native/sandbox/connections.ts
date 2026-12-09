@@ -2,6 +2,7 @@ import type {Result} from 'ts-results-es';
 
 import {type ApiError, Do} from '@proxy/utils';
 import type {Viewer} from '@proxy/db/viewer';
+import {SANDBOX_INTEGRATION_ID} from '@proxy/integrations';
 
 import {sandboxBackend} from '../../backends/backends';
 
@@ -27,7 +28,7 @@ export function ensureSandboxConnection(viewer: Viewer): Promise<Result<void, Ap
 		// Read here rather than as the module loads, as host-check.ts reads the environment: the
 		// gate's tests mock each database module they reach, and reach this one only where the
 		// server has a sandbox backend.
-		const {createMissingSandboxConnection} = await import('@proxy/db/sandbox');
-		$(await createMissingSandboxConnection({orgId, userId, defaults: OWN_DEFAULTS}));
+		const {createMissingOwnConnection} = await import('@proxy/db/own-connection');
+		$(await createMissingOwnConnection({orgId, userId, integrationId: SANDBOX_INTEGRATION_ID, defaults: OWN_DEFAULTS}));
 	});
 }

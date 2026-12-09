@@ -67,6 +67,15 @@ mock.module('../utils/secret-crypto', () => ({
 
 mock.module('../utils/env', () => ({env: {PLAID_CLIENT_ID: 'plaid-client', PLAID_SECRET: 'plaid-secret', PLAID_ENV: 'sandbox'}}));
 
+// No sandbox backend, and a browser backend only where `browserHere` says: browser profiles are
+// offered where it is and the organization has their experiment, the person's own made then as
+// their connections are listed.
+let browserHere = false;
+const realBackends = await import('../backends/backends');
+mock.module('../backends/backends', () => ({...realBackends, sandboxBackend: async () => null, browserBackend: async () => (browserHere ? {} : null)}));
+const createMissingOwnConnection = mock<typeof import('@proxy/db/own-connection').createMissingOwnConnection>(async () => Ok(undefined));
+mock.module('@proxy/db/own-connection', () => ({createMissingOwnConnection}));
+
 // Of the integrations' modules, what Google and Plaid undo at the provider and Google's partial consent.
 const {REVOKE_GOOGLE} = await import('./google/revoke');
 const {unavailableGoogleConnectionActions} = await import('./google/unavailable');
@@ -132,6 +141,7 @@ function makeRequest(params: Record<string, string> = {}, body: unknown = undefi
 
 beforeEach(() => {
 	mock.clearAllMocks();
+	browserHere = false;
 	requireViewer.mockResolvedValue(Ok(owner));
 	google.requests = [];
 	google.status = 200;
@@ -201,6 +211,26 @@ describe('handleListConnectionsRoute', () => {
 		const [connection] = (await handleListConnectionsRoute(makeRequest())).unwrap().connections;
 
 		expect(connection).toMatchObject({integrationId: 'linear', unavailable: ['read', 'create', 'comment', 'edit', 'delete', 'share', 'review'], signInNeeded: true});
+	});
+
+	test('makes the person’s own browser profile where profiles are offered, and lists profiles kept only while they are', async () => {
+		const profileRow = {...emailRow, id: 'profile-1', integrationId: 'browser', account: 'Workspace', defaults: [{actionId: 'read'}, {actionId: 'act'}], credential: null};
+		listConnectionsWithCredential.mockResolvedValue(Ok([emailRow, profileRow]));
+		const {handleListConnectionsRoute} = await import('./route');
+		const listed = async () => (await handleListConnectionsRoute(makeRequest())).unwrap().connections.map((connection) => connection.id);
+
+		browserHere = true;
+		requireViewer.mockResolvedValue(Ok({...owner, experiments: ['browser']}));
+		expect(await listed()).toEqual(['conn-1', 'profile-1']);
+		expect(createMissingOwnConnection.mock.calls).toEqual([[{orgId: 'org-1', userId: 'user-1', integrationId: 'browser', defaults: ['read', 'act']}]]);
+
+		createMissingOwnConnection.mockClear();
+		requireViewer.mockResolvedValue(Ok(owner));
+		expect(await listed()).toEqual(['conn-1']);
+		browserHere = false;
+		requireViewer.mockResolvedValue(Ok({...owner, experiments: ['browser']}));
+		expect(await listed()).toEqual(['conn-1']);
+		expect(createMissingOwnConnection).not.toHaveBeenCalled();
 	});
 
 	test('an organization the person isn’t in is not found', async () => {

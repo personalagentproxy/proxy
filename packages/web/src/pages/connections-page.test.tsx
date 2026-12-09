@@ -55,8 +55,9 @@ function member(userId: string, name: string): Member {
 	};
 }
 
-// The person's own vault, a vault they made for Dana, a Google account every member has and a
-// mailbox of their own; alone in the organization unless `org` says otherwise.
+// The person's own vault, a vault they made for Dana, a Google account every member has, a
+// mailbox and the built-in browser profile of their own; alone in the organization unless `org`
+// says otherwise.
 function renderConnectionsPage(entry: string, org: Org = testOrg) {
 	const router = createMemoryRouter(
 		[
@@ -76,6 +77,7 @@ function renderConnectionsPage(entry: string, org: Org = testOrg) {
 								}),
 								connection('google-1', 'google', {sharedWithEveryone: true}),
 								connection('email-1', 'email'),
+								connection('browser-own', 'browser', {builtIn: true}),
 							],
 							agents: [],
 							members: [
@@ -120,6 +122,13 @@ describe('ConnectionsPage', () => {
 			['Google', '/acme/connections/google-1'],
 			['Email', '/acme/connections/email-1'],
 		]);
+	});
+
+	test('lists the person’s own browser profile as their browser, opening its page', async () => {
+		renderConnectionsPage('/acme/connections');
+
+		const row = await screen.findByRole('link', {name: /My browser/});
+		expect(row.getAttribute('href')).toBe('/acme/connections/browser-own');
 	});
 
 	test('with others in the organization, what is shared, with everyone or by name, is on one side, and what is the person’s alone, their own vault first, on the other, which the page opens on', async () => {

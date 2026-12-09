@@ -1,3 +1,5 @@
+import type {Experiment} from '@proxy/utils';
+
 import type {McpInputSchema, McpTool} from './mcp-tools';
 
 export type FieldType = 'text' | 'longtext' | 'email' | 'datetime' | 'date' | 'select';
@@ -122,7 +124,8 @@ export type IntegrationId =
 	| 'plaid'
 	| 'sandbox'
 	| 'files'
-	| 'chat';
+	| 'chat'
+	| 'browser';
 
 // A tool of Personal Agent Proxy's own, with params of its own shape, as running a command in a
 // sandbox is: not a collection's list, open, write or command, which the catalog generates, nor a
@@ -208,6 +211,9 @@ export type Integration = {
 	// Says nothing of who signed in, or whose a key is: Exa and Parallel. Each sign-in or key is a
 	// connection of its own, which only its own page signs in to again or gives a new key.
 	anonymous?: true;
+	// The experiment an organization needs on to connect it: the catalog, the api's routes and the
+	// MCP server's instructions all leave it out without. Connections already made keep working.
+	experiment?: Experiment;
 	// Its tools of its own, beside what its collections give (`NativeTool`).
 	tools?: NativeTool[];
 };

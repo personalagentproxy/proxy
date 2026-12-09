@@ -17,10 +17,12 @@ import {getMemberOrganization, listMembers} from '@proxy/db/organization';
 import {FILES_DEFAULT_ACTIONS, FILES_INTEGRATION_ID, VAULT_DEFAULT_ACTIONS, VAULT_INTEGRATION_ID} from '@proxy/integrations';
 
 import type {AuthenticatedRequest} from '../server/middleware/require-auth';
-import {isBuiltIn, parseActionChanges, requireIntegration} from '../utils/connection-actions';
+import {integrationOf, isBuiltIn, parseActionChanges, requireIntegration} from '../utils/connection-actions';
 import {requireViewer} from '../utils/user-org';
 import {NAMED_AFTER_ORGANIZATION} from '../orgs/starter-connections';
 import {ensureSandboxConnection} from '../native/sandbox/connections';
+import {ensureBrowserProfile} from '../native/browser/profiles';
+import {offeredHere} from './offered';
 import {respond, respondAll} from './connection-response';
 import {beforeDisconnect} from './disconnect';
 import {requireConnection, requireManaged} from './managed';
@@ -32,7 +34,13 @@ export function handleListConnectionsRoute(request: AuthenticatedRequest): Promi
 	return Do(async ($) => {
 		const viewer = $(await requireViewer(request));
 		$(await ensureSandboxConnection(viewer));
-		return {connections: $(await respondAll($(await listConnectionsWithCredential(viewer))))};
+		$(await ensureBrowserProfile(viewer));
+		const offered = await offeredHere(viewer);
+		const rows = $(await listConnectionsWithCredential(viewer)).filter((row) => {
+			const integration = integrationOf(row);
+			return integration === undefined || offered(integration);
+		});
+		return {connections: $(await respondAll(rows))};
 	});
 }
 

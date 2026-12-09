@@ -1,4 +1,6 @@
 import {
+	browserTabOpenedSchema,
+	browserViewSchema,
 	type connectDatabaseBodySchema,
 	type connectEmailBodySchema,
 	connectionListSchema,
@@ -207,4 +209,28 @@ export function connectPlaid(org: string, publicToken: string, shared = false) {
 		publicToken,
 		...(shared ? {shared} : {}),
 	} satisfies z.input<typeof connectPlaidBodySchema>);
+}
+
+/** The tabs open in a browser profile's browser, none where it has none open. */
+export function getBrowser(org: string, connectionId: string) {
+	return apiRequest('GET', `${orgApi(org)}/connections/${connectionId}/browser`, browserViewSchema);
+}
+
+/** Opens a tab of the person's own in the profile's browser, on a blank page, to sign in to sites in. */
+export function openBrowserTab(org: string, connectionId: string) {
+	return apiRequest(
+		'POST',
+		`${orgApi(org)}/connections/${connectionId}/browser/tabs`,
+		browserTabOpenedSchema,
+	);
+}
+
+/** Saves what the browser holds as the profile's and closes the person's tab, or gives one an agent handed over back. */
+export function finishBrowserTab(org: string, connectionId: string, tabId: string) {
+	return apiSend('POST', `${orgApi(org)}/connections/${connectionId}/browser/tabs/${tabId}/done`);
+}
+
+/** Closes a tab of the person's, saving what the browser holds first, as every close does. */
+export function closeBrowserTab(org: string, connectionId: string, tabId: string) {
+	return apiSend('DELETE', `${orgApi(org)}/connections/${connectionId}/browser/tabs/${tabId}`);
 }

@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 
 import type {AgentLogin} from '@proxy/contracts/agents';
-import type {Connection, CustomMcpServer} from '@proxy/contracts/connections';
+import type {BrowserView, Connection, CustomMcpServer} from '@proxy/contracts/connections';
 import type {Member} from '@proxy/contracts/orgs';
 import type {DataRecord} from '@proxy/contracts/records';
 import type {DriveHistoryLoaded} from '@/components/drive-history';
@@ -83,6 +83,7 @@ function renderConnectionPage(
 	history: DriveHistoryLoaded | null = null,
 	vaultSecrets: DataRecord[] | null = vaultEntries === null ? null : [],
 	mcpServer: CustomMcpServer | null = null,
+	browser: BrowserView | null = null,
 ) {
 	const loads = {count: 0};
 	const router = createMemoryRouter(
@@ -110,6 +111,7 @@ function renderConnectionPage(
 								files,
 								history,
 								mcpServer,
+								browser,
 							};
 						}),
 						shouldRevalidate: shouldRevalidateTabs,
@@ -785,6 +787,150 @@ describe('ConnectionPage', () => {
 		fireEvent.click(tab(/Repositories/));
 		expect(await screen.findByRole('button', {name: /acme\/api/})).toBeDefined();
 		expect(screen.getByRole('link', {name: 'Add repositories'})).toBeDefined();
+	});
+
+	const profile: Connection = {
+		...mailbox,
+		integrationId: 'browser',
+		account: 'Acme',
+		name: null,
+		builtIn: true,
+		defaults: ['read', 'act'],
+	};
+
+	// The profile's page with its browser's tabs as given, at its Browser tab.
+	const renderProfile = (browser: BrowserView) =>
+		renderConnectionPage(
+			'/acme/connections/conn-1',
+			profile,
+			[claude],
+			null,
+			null,
+			null,
+			null,
+			null,
+			null,
+			null,
+			browser,
+		);
+
+	const ownTab = {
+		id: 'tab-1',
+		controller: 'person' as const,
+		task: null,
+		reason: null,
+		url: 'https://accounts.example.org/sign-in',
+		title: 'Sign in',
+	};
+	const handedTab = {
+		id: 'tab-2',
+		controller: 'person' as const,
+		task: 'Order the blue socks',
+		reason: 'The cart holds 2 items, $34.10 in all: place the order.',
+		url: 'https://shop.example.com/checkout',
+		title: 'Checkout',
+	};
+	const agentsTab = {
+		id: 'tab-3',
+		controller: 'agent' as const,
+		task: 'Check the account',
+		reason: null,
+		url: 'https://bank.example.org/',
+		title: '',
+	};
+
+	// What the page asked the api for, by address and method, the api answering `answer`.
+	async function requests(click: () => void, answer: unknown = {tabs: []}) {
+		const fetch = spyOn(globalThis, 'fetch').mockResolvedValue(
+			new Response(JSON.stringify(answer), {headers: {'content-type': 'application/json'}}),
+		);
+		try {
+			click();
+			await waitFor(() => expect(fetch).toHaveBeenCalled());
+			return fetch.mock.calls.map(([url, options]) => [String(url), options?.method]);
+		} finally {
+			fetch.mockRestore();
+		}
+	}
+
+	test('a browser profile opens on its browser, for its owner, offering to open a tab, its permissions read and act on pages, and never shared', async () => {
+		renderProfile({tabs: []});
+
+		expect(await screen.findByRole('button', {name: 'Open a tab'})).toBeDefined();
+		expect(screen.getByText(/each task in a tab of its own/)).toBeDefined();
+		expect(screen.queryByRole('img', {name: 'The profile’s browser'})).toBeNull();
+		expect(screen.queryByRole('button', {name: /Sign in/})).toBeNull();
+		expect(screen.queryByText(/Disconnect it and connect it again/)).toBeNull();
+		expect(tabs()).toEqual([
+			['Browser', 'page'],
+			['Permissions', null],
+			['Recent activity', null],
+		]);
+		expect(
+			await requests(() => fireEvent.click(screen.getByRole('button', {name: 'Open a tab'})), {
+				id: 'tab-1',
+			}),
+		).toContainEqual(['/api/orgs/acme/connections/conn-1/browser/tabs', 'POST']);
+		fireEvent.click(tab('Permissions'));
+		expect(await screen.findByText('Read pages')).toBeDefined();
+	});
+
+	test('a tab the person opened shows its live view, and is finished with Done, saving it', async () => {
+		renderProfile({tabs: [ownTab]});
+		expect(await screen.findByRole('img', {name: 'The profile’s browser'})).toBeDefined();
+		expect(screen.getByText(/your sign-ins are saved as the tab closes/)).toBeDefined();
+		expect(screen.queryByRole('group', {name: 'Your tabs'})).toBeNull();
+		expect(screen.queryByText(/handed you this tab/)).toBeNull();
+		expect(screen.getByRole('button', {name: 'Open a tab'})).toBeDefined();
+
+		expect(
+			await requests(() => fireEvent.click(screen.getByRole('button', {name: 'Done'}))),
+		).toContainEqual(['/api/orgs/acme/connections/conn-1/browser/tabs/tab-1/done', 'POST']);
+	});
+
+	test('a tab an agent handed over is shown first, saying which task and why, offering giving it back or closing it', async () => {
+		renderProfile({tabs: [ownTab, handedTab]});
+		expect(
+			await screen.findByText(/The task “Order the blue socks” handed you this tab:/),
+		).toBeDefined();
+		expect(
+			screen.getByText('The cart holds 2 items, $34.10 in all: place the order.'),
+		).toBeDefined();
+		expect(screen.getByRole('img', {name: 'The profile’s browser'})).toBeDefined();
+		expect(screen.getByRole('button', {name: 'Give it back'})).toBeDefined();
+		expect(screen.queryByRole('button', {name: 'Done'})).toBeNull();
+		expect(tabs()[0]).toEqual(['Browser', 'page']);
+
+		expect(
+			await requests(() => fireEvent.click(screen.getByRole('button', {name: 'Close it'}))),
+		).toContainEqual(['/api/orgs/acme/connections/conn-1/browser/tabs/tab-2', 'DELETE']);
+	});
+
+	test('several tabs of the person’s are listed, one shown at a time, the one chosen', async () => {
+		renderProfile({tabs: [ownTab, handedTab, agentsTab]});
+		const yours = within(await screen.findByRole('group', {name: 'Your tabs'}));
+		expect(yours.getAllByRole('button').map((button) => button.textContent)).toEqual([
+			'Sign in',
+			'Checkout (handed to you)',
+		]);
+		expect(
+			yours.getByRole('button', {name: 'Checkout (handed to you)'}).getAttribute('aria-pressed'),
+		).toBe('true');
+
+		fireEvent.click(yours.getByRole('button', {name: 'Sign in'}));
+		expect(await screen.findByRole('button', {name: 'Done'})).toBeDefined();
+		expect(screen.queryByText(/handed you this tab/)).toBeNull();
+		expect(screen.getAllByRole('img', {name: 'The profile’s browser'})).toHaveLength(1);
+	});
+
+	test('tabs tasks browse in are listed as in use, with no live view, and can be looked at again', async () => {
+		renderProfile({tabs: [agentsTab]});
+		expect(await screen.findByText(/In use by agents, each task in its own tab/)).toBeDefined();
+		expect(screen.getByText('The task “Check the account”')).toBeDefined();
+		expect(screen.getByText(/bank\.example\.org/)).toBeDefined();
+		expect(screen.getByRole('button', {name: 'Refresh'})).toBeDefined();
+		expect(screen.getByRole('button', {name: 'Open a tab'})).toBeDefined();
+		expect(screen.queryByRole('img', {name: 'The profile’s browser'})).toBeNull();
 	});
 });
 

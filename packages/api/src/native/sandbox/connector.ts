@@ -6,13 +6,13 @@ import {ApiErr, type ApiError, Do, requirePresent} from '@proxy/utils';
 import {getSandbox, listSandboxes, type SandboxRow} from '@proxy/db/sandbox';
 
 import {type DataRecord, type RecordStore, type RecordTarget, requireFirstPage} from '../../records/connector';
-import {holderOf} from './lease';
+import {holderOf} from '../lease';
 import {destroySandbox, makeSandbox, sleepSandbox, wakeSandbox} from './machines';
 
 /**
  * The sandboxes of a Sandboxes connection as records: listed and opened with what each is up to,
  * made with a name, put to sleep, woken and deleted. The console is the integration's own tool
- * (exec.ts), whose first command on a sandbox takes it for the task (lease.ts); one just made is
+ * (exec.ts), whose first command on a sandbox takes it for the task (../lease.ts); one just made is
  * nobody's until then.
  */
 

@@ -14,12 +14,16 @@ import type {AuthenticatedRequest} from '../server/middleware/require-auth';
  */
 export type OrgViewer = {orgId: string; userId: string; slug: string; name: string; role: OrgRole; onboarded: boolean; experiments: Experiment[]};
 
-export async function requireViewer(request: AuthenticatedRequest): Promise<Result<OrgViewer, ApiError>> {
+export function requireViewer(request: AuthenticatedRequest): Promise<Result<OrgViewer, ApiError>> {
+	return requireViewerOf(request.user.userId, request.params.org ?? '');
+}
+
+/** The user in the organization of the slug, as `requireViewer` has them, for what isn't an express route, as a live view's socket. */
+export async function requireViewerOf(userId: string, slug: string): Promise<Result<OrgViewer, ApiError>> {
 	return Do(async ($) => {
-		const slug = request.params.org ?? '';
-		const org = $(requirePresent($(await getMemberOrganization(request.user.userId, slug)), ApiErr.notFound('organization', slug)));
+		const org = $(requirePresent($(await getMemberOrganization(userId, slug)), ApiErr.notFound('organization', slug)));
 		addContext({orgId: org.id});
-		return {orgId: org.id, userId: request.user.userId, slug: org.slug, name: org.name, role: org.role, onboarded: org.onboardedAt !== null, experiments: org.experiments};
+		return {orgId: org.id, userId, slug: org.slug, name: org.name, role: org.role, onboarded: org.onboardedAt !== null, experiments: org.experiments};
 	});
 }
 
