@@ -30,6 +30,7 @@ export const NAV: {title: string; pages: NavEntry[]}[] = [
 			'connections/github',
 			'connections/cloudflare',
 			'connections/exa',
+			'connections/floo',
 			'connections/parallel',
 			'connections/plaid',
 			'connections/postgres',

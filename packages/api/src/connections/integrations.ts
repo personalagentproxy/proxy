@@ -4,6 +4,7 @@ import {CLOUDFLARE_INTEGRATION} from './cloudflare/integration';
 import {CUSTOM_MCP_INTEGRATION} from './custom/integration';
 import {EMAIL_INTEGRATION} from './email/integration';
 import {EXA_INTEGRATION} from './exa/integration';
+import {FLOO_INTEGRATION} from './floo/integration';
 import {GITHUB_INTEGRATION} from './github/integration';
 import {GOOGLE_INTEGRATION} from './google/integration';
 import {GRANOLA_INTEGRATION} from './granola/integration';
@@ -35,6 +36,7 @@ function modules(): Record<IntegrationId, ApiIntegration> {
 		github: GITHUB_INTEGRATION,
 		cloudflare: CLOUDFLARE_INTEGRATION,
 		exa: EXA_INTEGRATION,
+		floo: FLOO_INTEGRATION,
 		parallel: PARALLEL_INTEGRATION,
 		postgres: POSTGRES_INTEGRATION,
 		mysql: MYSQL_INTEGRATION,

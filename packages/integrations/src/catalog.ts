@@ -821,6 +821,93 @@ const exa = webIntegration(
 	'https://dashboard.exa.ai/api-keys',
 );
 
+// Floo's production web apps, through Floo's MCP server after signing in to Floo or with a
+// Floo API key: hosting, Postgres, sign-in for people and agents, scheduled jobs, file storage,
+// secrets and logs for the apps an agent ships. What an agent reads or changes goes to Floo, on
+// the account signed in with or the key's. A key is made in Floo and kept as the connection's
+// credential, sent with every request as its bearer token.
+const floo: Integration = {
+	id: 'floo',
+	signIn: true,
+	apiKey: {keysUrl: 'https://app.getfloo.com/settings'},
+	anonymous: true,
+	name: 'Floo',
+	description: 'Build and run production web apps with your agent: hosting, Postgres, auth, scheduled jobs and storage, managed through MCP',
+	actions: [
+		{
+			id: 'read',
+			label: 'Read apps',
+			description: 'List organizations and apps, and read deploys and logs',
+			risk: 'low',
+		},
+		{
+			id: 'manage',
+			label: 'Manage apps',
+			description: 'Create apps, plan deploys and set environment variables',
+			risk: 'high',
+			requires: 'read',
+		},
+	],
+	collections: [
+		{
+			id: 'apps',
+			name: 'Apps',
+			singular: 'app',
+			titleField: 'name',
+			writes: {},
+			commands: [
+				{
+					id: 'list',
+					on: 'new',
+					label: 'List',
+					action: 'read',
+					readOnly: true,
+					done: 'Listed {}',
+					tried: 'list {}',
+				},
+				{
+					id: 'logs',
+					on: 'new',
+					label: 'Read logs',
+					action: 'read',
+					readOnly: true,
+					done: 'Read the logs of {}',
+					tried: 'read the logs of {}',
+				},
+				{
+					id: 'make',
+					on: 'new',
+					label: 'Create',
+					action: 'manage',
+					done: 'Created {}',
+					tried: 'create {}',
+				},
+				{
+					id: 'deploy',
+					on: 'new',
+					label: 'Plan deploy',
+					action: 'manage',
+					done: 'Planned a deploy of {}',
+					tried: 'plan a deploy of {}',
+				},
+				{
+					id: 'configure',
+					on: 'new',
+					label: 'Set environment variable',
+					action: 'manage',
+					done: 'Set an environment variable on {}',
+					tried: 'set an environment variable on {}',
+				},
+			],
+			fields: [
+				{key: 'name', label: 'App', type: 'text'},
+				// What the tool answered, as Floo wrote it.
+				{key: 'results', label: 'Results', type: 'longtext', system: true},
+			],
+		},
+	],
+};
+
 const parallel = webIntegration(
 	'parallel',
 	'Parallel',
@@ -2775,6 +2862,7 @@ export const INTEGRATIONS: Integration[] = [
 	cloudflare,
 	exa,
 	parallel,
+	floo,
 	plaid,
 	postgres,
 	mysql,

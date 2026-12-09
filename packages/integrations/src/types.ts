@@ -114,6 +114,7 @@ export type IntegrationId =
 	| 'github'
 	| 'cloudflare'
 	| 'exa'
+	| 'floo'
 	| 'parallel'
 	| 'postgres'
 	| 'mysql'
