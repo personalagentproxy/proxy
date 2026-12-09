@@ -430,7 +430,8 @@ const granola: Integration = {
 // their rows, or their saved views when they have several, and views the rows they show. A row is
 // a page, its properties written out beside its content. New pages are private to the person
 // until they move them, unless made inside a page or database; edits reach whoever the page is
-// shared with. Pages aren't deleted.
+// shared with. A database's columns are written apart from its pages, as changing them reaches
+// every row. Pages aren't deleted.
 const notion: Integration = {
 	id: 'notion',
 	signIn: true,
@@ -457,6 +458,14 @@ const notion: Integration = {
 			risk: 'high',
 			requires: 'read',
 		},
+		{
+			id: 'columns',
+			label: 'Edit database columns',
+			description:
+				'Make databases with the columns given, and add columns to a database or change their type and options, which can lose what rows hold in them',
+			risk: 'high',
+			requires: 'read',
+		},
 	],
 	collections: [
 		{
@@ -471,8 +480,8 @@ const notion: Integration = {
 			openIn: 'Notion',
 			read: 'read',
 			writes: {create: 'create', update: 'edit'},
-			// Databases and their views aren't written to; their rows are pages.
-			editable: {field: 'kind', values: ['Page']},
+			// A database's columns are written, its views aren't; their rows are pages.
+			editable: {field: 'kind', values: ['Page', 'Database']},
 			fields: [
 				{key: 'title', label: 'Title', type: 'text'},
 				{
@@ -488,6 +497,16 @@ const notion: Integration = {
 				// A database row's properties, one "Name: value" a line, a value going on over the lines
 				// after it until the next property. Only properties written differently are changed.
 				{key: 'properties', label: 'Properties', type: 'longtext'},
+				// A database's columns, one "Name: TYPE" a line, in Notion's own types. Only columns
+				// written differently are changed, and none removed.
+				{
+					key: 'columns',
+					label: 'Columns',
+					type: 'longtext',
+					action: 'columns',
+					description:
+						"a database’s, one \"Name: TYPE\" a line, in Notion’s types: TITLE, RICH_TEXT, NUMBER, SELECT('Lead', 'Won'), MULTI_SELECT('A', 'B'), STATUS, DATE, PEOPLE, CHECKBOX, URL, EMAIL, PHONE_NUMBER, FILES; an option may take a color, 'Won':green. A new page given columns is made a database, inside a page or at the top. On a database, a column not there yet is added and one written differently changed, to its whole list of options; one left out stays",
+				},
 				// Notion-flavored Markdown, child pages and databases as <page> and <database> tags.
 				{key: 'content', label: 'Content', type: 'longtext'},
 			],

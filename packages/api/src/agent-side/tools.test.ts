@@ -613,9 +613,19 @@ describe('nested collections', () => {
 		const {runAgentTool} = await import('./tools');
 		await runAgentTool(caller, 'notion-1', 'pages_create', {parent: 'db-1', title: 'Globex'});
 
-		expect(connector.create.mock.calls[0]?.[1]).toEqual({title: 'Globex', properties: '', content: ''});
+		expect(connector.create.mock.calls[0]?.[1]).toEqual({title: 'Globex', properties: '', columns: '', content: ''});
 		expect(connector.create.mock.calls[0]?.[2]).toBe('db-1');
 		expect(logAgentRequest.mock.calls[0]?.[0]).toMatchObject({action: 'create', recordTitle: 'Globex', outcome: 'allowed'});
+	});
+
+	test('a database made with its columns is refused without Edit database columns, and logged as denied', async () => {
+		useConnection(notionConnection);
+		const {runAgentTool} = await import('./tools');
+		const created = await runAgentTool(caller, 'notion-1', 'pages_create', {parent: 'page-1', title: 'Leads', columns: 'Due: DATE'});
+
+		expect(created.unwrapErr().kind).toBe('forbidden');
+		expect(connector.create).not.toHaveBeenCalled();
+		expect(logAgentRequest.mock.calls[0]?.[0]).toMatchObject({action: 'create', recordTitle: 'Leads', outcome: 'denied'});
 	});
 
 	test('a collection that is not nested takes no parent', async () => {

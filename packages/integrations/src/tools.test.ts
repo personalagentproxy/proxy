@@ -207,6 +207,7 @@ describe('nested collections', () => {
 			'parent',
 			'title',
 			'properties',
+			'columns',
 			'content',
 		]);
 		expect(findTool(notion, 'pages_update')?.inputSchema.properties?.parent).toBeUndefined();

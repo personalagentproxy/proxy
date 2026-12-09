@@ -7,6 +7,7 @@ import {
 	dashedId,
 	NOTION,
 	parseNotionCreated,
+	parseNotionCreatedDatabase,
 	parseNotionFetched,
 	parseNotionRecent,
 	parseNotionRef,
@@ -22,6 +23,7 @@ import {
 	type NotionRef,
 	type NotionView,
 } from '../connections/notion/notion-mcp';
+import {columnChanges, columnLines, createTable, readColumnLines} from '../connections/notion/notion-columns';
 import {notionValues, propertyLines, shapeOfType, shapeOfValue, type NotionValue, type PropertyShape} from '../connections/notion/notion-properties';
 import {requireFirstPage, type Crumb, type DataRecord, type ListQuery, type RecordPage, type RecordStore, type RecordTarget, type RecordValues} from './connector';
 import {readValueLines} from './value-lines';
@@ -40,6 +42,11 @@ import {readValueLines} from './value-lines';
  * A new page is a private draft at the top of the workspace, or goes inside the page or database
  * the agent is in. Editing a page changes its title, its properties and its content where they
  * changed; Notion refuses an edit that would drop a child page or database. Pages aren't deleted.
+ *
+ * A database reads with its columns, one "Name: TYPE" a line (`notion-columns.ts`). A new page
+ * written with columns is made a database, inside a page or private at the top of the workspace;
+ * editing a database adds the columns written that it hasn't and changes those written
+ * differently. Its title isn't changed, and its columns aren't removed or renamed.
  */
 
 const PAGE_SIZE = 50;
@@ -68,6 +75,12 @@ function pathOf(trail: NotionCrumb[]): string {
 	return trail.map((crumb) => crumb.title).join(' / ');
 }
 
+// A database's columns are its one data source's; one with several has none of its own to write.
+function onlyDataSource(database: NotionDatabase): NotionDataSource | null {
+	const [only, ...others] = database.dataSources;
+	return only && others.length === 0 ? only : null;
+}
+
 function fetchedRecord(fetched: NotionPage | NotionDatabase | NotionView): DataRecord {
 	if (fetched.kind === 'Page') {
 		return {
@@ -79,7 +92,14 @@ function fetchedRecord(fetched: NotionPage | NotionDatabase | NotionView): DataR
 		};
 	}
 	if (fetched.kind === 'Database') {
-		return {id: fetched.id, values: {title: fetched.title, kind: 'Database', path: pathOf(fetched.trail)}, updatedAt: '', ...urlOf(fetched.url), hasChildren: true};
+		const columns = onlyDataSource(fetched)?.columns;
+		return {
+			id: fetched.id,
+			values: {title: fetched.title, kind: 'Database', path: pathOf(fetched.trail), ...(columns ? {columns: columnLines(columns)} : {})},
+			updatedAt: '',
+			...urlOf(fetched.url),
+			hasChildren: true,
+		};
 	}
 	return {id: fetched.id, values: {title: fetched.title, kind: 'View'}, updatedAt: '', hasChildren: true};
 }
@@ -285,6 +305,47 @@ function placeNew(target: RecordTarget, values: RecordValues, parent: string | n
 	});
 }
 
+// A database made inside a page, or private at the top of the workspace, with its title and the
+// columns written; Notion adds a "Name" title column where none is written.
+function createDatabase(target: RecordTarget, values: RecordValues, parent: string | null): Promise<Result<DataRecord, ApiError>> {
+	return Do(async ($) => {
+		if ((values.properties ?? '').trim() !== '' || (values.content ?? '').trim() !== '') {
+			return $(Err(ApiErr.validationError('A database is made with its title and columns alone: add its rows as pages inside it')));
+		}
+		const columns = $(readColumnLines(values.columns ?? ''));
+		const fetched = parent === null ? null : $(await fetchRecord(target, parent));
+		if (fetched !== null && fetched.kind !== 'Page') {
+			return $(Err(ApiErr.validationError(`A database goes inside a page, not inside a ${fetched.kind.toLowerCase()}`)));
+		}
+		const title = (values.title ?? '').trim();
+		const args = {schema: createTable(columns), ...(title ? {title} : {}), ...(fetched ? {parent: {page_id: dashedId(fetched.id)}} : {})};
+		const text = $(await callNotion(target, 'notion-create-database', args));
+		return fetchedRecord($(await fetchRecord(target, $(parseNotionCreatedDatabase(text)))));
+	});
+}
+
+// A database's columns: those written that it hasn't added, those written differently changed.
+function updateDatabase(target: RecordTarget, database: NotionDatabase, values: RecordValues): Promise<Result<DataRecord, ApiError>> {
+	return Do(async ($) => {
+		if ((values.title ?? database.title) !== database.title) {
+			return $(Err(ApiErr.validationError('A database’s title isn’t changed here, only its columns')));
+		}
+		if ((values.properties ?? '').trim() !== '' || (values.content ?? '').trim() !== '') {
+			return $(Err(ApiErr.validationError('A database has only columns to write: its rows are pages inside it')));
+		}
+		const dataSource = onlyDataSource(database);
+		if (!dataSource) {
+			return $(Err(ApiErr.validationError('This database has several data sources, whose columns aren’t changed here')));
+		}
+		const written = $(readColumnLines(values.columns ?? ''));
+		const statements = $(columnChanges(written, dataSource.columns, titlePropertyOf(dataSource)));
+		if (statements.length > 0) {
+			$(await callNotion(target, 'notion-update-data-source', {data_source_id: dashedId(dataSource.id), statements: statements.join('; ')}));
+		}
+		return fetchedRecord($(await fetchRecord(target, database.id)));
+	});
+}
+
 export const notionConnector = {
 	list,
 	get: (target, recordId) =>
@@ -293,13 +354,26 @@ export const notionConnector = {
 		}),
 	create: (target, values, parent) =>
 		Do(async ($) => {
+			if ((values.columns ?? '').trim() !== '') {
+				return $(await createDatabase(target, values, parent));
+			}
 			const args = $(await placeNew(target, values, parent));
 			const text = $(await callNotion(target, 'notion-create-pages', args));
 			return fetchedRecord($(await getPage(target, $(parseNotionCreated(text)))));
 		}),
 	update: (target, recordId, values) =>
 		Do(async ($) => {
-			const page = $(await getPage(target, recordId));
+			const fetched = $(await fetchRecord(target, recordId));
+			if (fetched.kind === 'Database') {
+				return $(await updateDatabase(target, fetched, values));
+			}
+			if (fetched.kind !== 'Page') {
+				return $(Err(ApiErr.validationError('Only pages and databases are written to, not a view')));
+			}
+			if ((values.columns ?? '').trim() !== '') {
+				return $(Err(ApiErr.validationError('Only a database has columns')));
+			}
+			const page = fetched;
 			const shapes = Object.fromEntries(Object.entries(page.properties).map(([name, value]) => [name, shapeOfValue(value)]));
 			const properties = $(writtenProperties(values.properties ?? '', shapes, (name, value) => value === propertyText(page.properties[name])));
 			const title = values.title ?? page.title;

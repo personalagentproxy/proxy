@@ -15,5 +15,8 @@ export const NOTION_MCP: BuiltInMcp = {
 		'notion-fetch': {actions: ['read'], run: () => ({collectionId: 'pages', operation: 'view'})},
 		'notion-create-pages': {actions: ['create'], run: () => ({collectionId: 'pages', operation: 'create'})},
 		'notion-update-page': {actions: ['edit'], run: () => ({collectionId: 'pages', operation: 'update'})},
+		// A database's columns are an action of their own, on where both of these were; their runs stay tool runs.
+		'notion-create-database': {actions: ['columns']},
+		'notion-update-data-source': {actions: ['columns']},
 	},
 };
