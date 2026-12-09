@@ -31,8 +31,8 @@ const profileRow = {
 	tools: null,
 	name: 'Shopping' as string | null,
 	defaults: [],
-	credential: null as string | null,
-	credentialRejectedAt: null as Date | null,
+	credential: null,
+	credentialRejectedAt: null,
 };
 
 // Whether the viewer uses the profile, their own or shared with them; one they don't isn't found.
@@ -41,14 +41,7 @@ const getConnectionWithCredential = mock(async () => Ok(usesProfile ? {...profil
 const createConnection = mock(async (data: {account: string; ownerUserId: string; sharedWithEveryone: boolean; name?: string; defaults?: string[]}) =>
 	Ok({...profileRow, ...data, defaults: (data.defaults ?? []).map((actionId) => ({actionId})), credential: undefined}),
 );
-const updateConnectionCredential = mock(async () => Ok(true));
-
-mock.module('@proxy/db/connection', () => ({
-	getConnectionWithCredential,
-	getConnectionWithCredentialById: getConnectionWithCredential,
-	createConnection,
-	updateConnectionCredential,
-}));
+mock.module('@proxy/db/connection', () => ({getConnectionWithCredential, createConnection}));
 
 // The organization's members, by their id: the profile's owner, and those it may be shared with.
 const MEMBERS: Record<string, string> = {'user-1': 'Alex', 'user-2': 'Dana'};
@@ -100,6 +93,9 @@ function request(body: unknown = {}, connectionId = 'profile-1', tabId?: string)
 
 const CDP = 'wss://browsers.test/browser-1';
 
+// A blank tab of the viewer's own, Alex's, as they are shown it.
+const ownView = (id: string) => ({id, controller: 'person' as const, task: null, reason: null, openedBy: {name: 'Alex'}, drivable: true, url: 'about:blank', title: ''});
+
 // The tabs of the profile's browser, as their rows have them.
 function tabs() {
 	const session = rows.session('profile-1');
@@ -111,9 +107,9 @@ const done = () => remote.state.done;
 
 // A tab of task-1's in the profile's browser, opened by an agent, at `url`: handed to the person with `reason`.
 async function tasksTab(url: string, reason: string | null = null) {
-	profileRow.credential = `enc:${JSON.stringify(SAVED)}`;
+	rows.credentials.set('profile-1', `enc:${JSON.stringify(SAVED)}`);
 	const ref = (await backend!.create({tenant: 'org-1', sessionId: 's-1'})).unwrap();
-	(await rows.module.createBrowserSession({id: 's-1', orgId: 'org-1', connectionId: 'profile-1', backendId: 'fake', backendRef: ref})).unwrap();
+	rows.sessions.set('s-1', {id: 's-1', orgId: 'org-1', connectionId: 'profile-1', backendId: 'fake', backendRef: ref, createdAt: new Date()});
 	const browser = remote.remoteAt(`wss://browsers.test/${ref}`);
 	const [first] = browser.tabs;
 	first!.url = url;
@@ -141,8 +137,6 @@ beforeEach(() => {
 	profileRow.ownerUserId = 'user-1';
 	profileRow.sharedWithEveryone = false;
 	profileRow.shares = [];
-	profileRow.credential = null;
-	profileRow.credentialRejectedAt = null;
 });
 
 describe('making a profile', () => {
@@ -186,14 +180,14 @@ describe('the person’s tabs', () => {
 	test('opens a tab of the person’s own on a blank page, starting the browser for it, its first tab, going nowhere', async () => {
 		const tab = (await routes.handleOpenTabRoute(request())).unwrap();
 
-		expect(tab).toEqual({id: 'tab-1', controller: 'person', task: null, reason: null, openedBy: {userId: 'user-1', name: 'Alex'}, url: 'about:blank', title: ''});
+		expect(tab).toEqual({id: 'tab-1'});
 		expect(backend?.running()).toEqual(['browser-1']);
 		expect(rows.session('profile-1')).toMatchObject({orgId: 'org-1', backendId: 'fake', backendRef: 'browser-1'});
 		expect(tabs()).toEqual([expect.objectContaining({targetId: 'T1-0', heldByTaskId: null, openedByUserId: 'user-1', controller: 'person'})]);
 		expect(done()).toEqual([]);
 		expect(remote.state.connectedTo.every((url) => url === CDP)).toBe(true);
 		expect(remote.state.disconnected).toBe(remote.state.connectedTo.length);
-		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({tabs: [tab]});
+		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({tabs: [ownView(tab.id)]});
 	});
 
 	test('another opens another tab of the same browser', async () => {
@@ -201,13 +195,13 @@ describe('the person’s tabs', () => {
 		const second = (await routes.handleOpenTabRoute(request())).unwrap();
 
 		expect(backend?.running()).toEqual(['browser-1']);
-		expect(second).toMatchObject({id: 'tab-2', controller: 'person'});
+		expect(second).toEqual({id: 'tab-2'});
 		expect(tabs().map((tab) => tab.targetId)).toEqual(['T1-0', 'T1-1']);
 		expect(done()).toEqual(['open T1-1']);
 	});
 
 	test('a new browser has what was kept restored into it, the cookies and each origin’s storage from a page that loads nothing', async () => {
-		profileRow.credential = `enc:${JSON.stringify(SAVED)}`;
+		rows.credentials.set('profile-1', `enc:${JSON.stringify(SAVED)}`);
 		await routes.handleOpenTabRoute(request());
 
 		expect(done()).toEqual(['cookies session', 'open T1-1', 'T1-1 route **/*', 'T1-1 goto https://shop.example.com', 'T1-1 set device=d-1', 'T1-1 close']);
@@ -215,7 +209,7 @@ describe('the person’s tabs', () => {
 	});
 
 	test('a profile whose sign-ins can’t be read any more opens empty', async () => {
-		profileRow.credential = 'enc:not json';
+		rows.credentials.set('profile-1', 'enc:not json');
 		expect((await routes.handleOpenTabRoute(request())).isOk()).toBe(true);
 		expect(done()).toEqual([]);
 	});
@@ -230,7 +224,7 @@ describe('the person’s tabs', () => {
 	});
 
 	test('a browser that can’t be reached is closed, and the tab reported out of reach', async () => {
-		profileRow.credential = `enc:${JSON.stringify(SAVED)}`;
+		rows.credentials.set('profile-1', `enc:${JSON.stringify(SAVED)}`);
 		remote.state.reachable = false;
 		expect((await routes.handleOpenTabRoute(request())).unwrapErr()).toMatchObject({kind: 'provider_unreachable'});
 		expect(backend?.running()).toEqual([]);
@@ -238,14 +232,12 @@ describe('the person’s tabs', () => {
 	});
 
 	test('Done saves what the browser holds as the connection’s credential, encrypted, closes the tab, and the browser with no tabs left', async () => {
-		profileRow.credential = `enc:${JSON.stringify(SAVED)}`;
-		profileRow.credentialRejectedAt = new Date('2026-11-10T00:00:00Z');
+		rows.credentials.set('profile-1', `enc:${JSON.stringify(SAVED)}`);
 		const tab = (await routes.handleOpenTabRoute(request())).unwrap();
 		remote.remoteAt(CDP).cookies = SAVED.cookies;
-		const connection = (await routes.handleFinishTabRoute(request({}, 'profile-1', tab.id))).unwrap();
+		(await routes.handleFinishTabRoute(request({}, 'profile-1', tab.id))).unwrap();
 
-		expect(updateConnectionCredential).toHaveBeenCalledWith({connectionId: 'profile-1', credential: `enc:${JSON.stringify(SAVED)}`});
-		expect(connection).toMatchObject({id: 'profile-1', signInNeeded: false});
+		expect(rows.saved).toEqual([`enc:${JSON.stringify(SAVED)}`]);
 		expect(done()).toContain('close T1-0');
 		expect(backend?.running()).toEqual([]);
 		expect(rows.sessions.size).toBe(0);
@@ -253,13 +245,16 @@ describe('the person’s tabs', () => {
 	});
 
 	test('Done reads each open page’s own localStorage, keeps partitioned cookies, and keeps what was saved of origins no page is open on', async () => {
-		profileRow.credential = `enc:${JSON.stringify({
-			cookies: [],
-			origins: [
-				{origin: 'https://shop.example.com', localStorage: [{name: 'device', value: 'd-0'}]},
-				{origin: 'https://help.shop.example.com', localStorage: [{name: 'seen', value: 'h-1'}]},
-			],
-		})}`;
+		rows.credentials.set(
+			'profile-1',
+			`enc:${JSON.stringify({
+				cookies: [],
+				origins: [
+					{origin: 'https://shop.example.com', localStorage: [{name: 'device', value: 'd-0'}]},
+					{origin: 'https://help.shop.example.com', localStorage: [{name: 'seen', value: 'h-1'}]},
+				],
+			})}`,
+		);
 		const chips = {
 			name: 'embed',
 			value: 'e-1',
@@ -282,30 +277,26 @@ describe('the person’s tabs', () => {
 		];
 		(await routes.handleFinishTabRoute(request({}, 'profile-1', tab.id))).unwrap();
 
-		expect(updateConnectionCredential).toHaveBeenCalledWith({
-			connectionId: 'profile-1',
-			credential: `enc:${JSON.stringify({
+		expect(rows.saved).toEqual([
+			`enc:${JSON.stringify({
 				cookies: [...SAVED.cookies, chips],
 				origins: [
 					{origin: 'https://shop.example.com', localStorage: [{name: 'device', value: 'd-1'}]},
 					{origin: 'https://help.shop.example.com', localStorage: [{name: 'seen', value: 'h-1'}]},
 				],
 			})}`,
-		});
+		]);
 	});
 
 	test('an origin a page is open on with nothing in its localStorage is saved as empty, not as it was', async () => {
-		profileRow.credential = `enc:${JSON.stringify(SAVED)}`;
+		rows.credentials.set('profile-1', `enc:${JSON.stringify(SAVED)}`);
 		const tab = (await routes.handleOpenTabRoute(request())).unwrap();
 		const browser = remote.remoteAt(CDP);
 		browser.cookies = SAVED.cookies;
 		browser.tabs[0]!.url = 'https://shop.example.com/';
 		(await routes.handleFinishTabRoute(request({}, 'profile-1', tab.id))).unwrap();
 
-		expect(updateConnectionCredential).toHaveBeenCalledWith({
-			connectionId: 'profile-1',
-			credential: `enc:${JSON.stringify({cookies: SAVED.cookies, origins: [{origin: 'https://shop.example.com', localStorage: []}]})}`,
-		});
+		expect(rows.saved).toEqual([`enc:${JSON.stringify({cookies: SAVED.cookies, origins: [{origin: 'https://shop.example.com', localStorage: []}]})}`]);
 	});
 
 	test('Done closes the popups the tab opened with it, as a sign-in’s, and leaves the tabs tasks browse in, and their browser', async () => {
@@ -320,30 +311,35 @@ describe('the person’s tabs', () => {
 		expect(tabs()).toEqual([expect.objectContaining({targetId: 'T1-0', heldByTaskId: 'task-1'})]);
 	});
 
-	test('Done with no browser open, or with its tab or browser closed meanwhile, saves nothing', async () => {
-		expect((await routes.handleFinishTabRoute(request({}, 'profile-1', 'tab-1'))).unwrapErr()).toMatchObject({kind: 'conflict'});
+	test('Done with no browser open, or with its browser closed meanwhile, saves nothing', async () => {
+		expect((await routes.handleFinishTabRoute(request({}, 'profile-1', 'tab-1'))).unwrapErr()).toMatchObject({kind: 'conflict', message: 'The tab was closed.'});
 
 		const tab = (await routes.handleOpenTabRoute(request())).unwrap();
-		await routes.handleOpenTabRoute(request());
-		remote.remoteAt(CDP).tabs = remote.remoteAt(CDP).tabs.filter((each) => each.targetId !== 'T1-0');
-		expect((await routes.handleFinishTabRoute(request({}, 'profile-1', tab.id))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('Open another')});
-
 		await backend?.destroy('browser-1');
-		expect((await routes.handleFinishTabRoute(request({}, 'profile-1', 'tab-2'))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('Open a tab again')});
-		expect(updateConnectionCredential).not.toHaveBeenCalled();
+		expect((await routes.handleFinishTabRoute(request({}, 'profile-1', tab.id))).unwrapErr()).toMatchObject({kind: 'conflict', message: 'The tab was closed.'});
+		expect(rows.saved).toEqual([]);
 		expect(rows.sessions.size).toBe(0);
 	});
 
-	test('closing a tab of the person’s saves what the browser holds, as every close does; one closed already is closed', async () => {
-		profileRow.credential = `enc:${JSON.stringify(SAVED)}`;
+	test('Done with a tab its page closed meanwhile saves what the browser holds, and drops its row', async () => {
+		const tab = (await routes.handleOpenTabRoute(request())).unwrap();
+		await routes.handleOpenTabRoute(request());
+		remote.remoteAt(CDP).tabs = remote.remoteAt(CDP).tabs.filter((each) => each.targetId !== 'T1-0');
+		(await routes.handleFinishTabRoute(request({}, 'profile-1', tab.id))).unwrap();
+		expect(rows.saved).toHaveLength(1);
+		expect(tabs().map((each) => each.targetId)).toEqual(['T1-1']);
+	});
+
+	test('closing a tab of the person’s saves what the browser holds, as every close does; one closed already is said to be', async () => {
+		rows.credentials.set('profile-1', `enc:${JSON.stringify(SAVED)}`);
 		const tab = (await routes.handleOpenTabRoute(request())).unwrap();
 		remote.remoteAt(CDP).cookies = SAVED.cookies;
 		(await routes.handleCloseTabRoute(request({}, 'profile-1', tab.id))).unwrap();
 
-		expect(updateConnectionCredential).toHaveBeenCalledWith({connectionId: 'profile-1', credential: `enc:${JSON.stringify(SAVED)}`});
+		expect(rows.saved).toEqual([`enc:${JSON.stringify(SAVED)}`]);
 		expect(backend?.running()).toEqual([]);
 		expect(rows.sessions.size).toBe(0);
-		expect((await routes.handleCloseTabRoute(request({}, 'profile-1', tab.id))).isOk()).toBe(true);
+		expect((await routes.handleCloseTabRoute(request({}, 'profile-1', tab.id))).unwrapErr()).toMatchObject({kind: 'conflict', message: 'The tab was closed.'});
 	});
 
 	test('a tab a task browses in is shown as in use, its task named, and is not the person’s to finish or close', async () => {
@@ -351,11 +347,14 @@ describe('the person’s tabs', () => {
 		const own = (await routes.handleOpenTabRoute(request())).unwrap();
 
 		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({
-			tabs: [{id: agents.id, controller: 'agent', task: 'Order the blue socks', reason: null, openedBy: null, url: 'https://shop.example.com/cart', title: 'Your cart'}, own],
+			tabs: [
+				{id: agents.id, controller: 'agent', task: 'Order the blue socks', reason: null, openedBy: null, drivable: false, url: 'https://shop.example.com/cart', title: 'Your cart'},
+				ownView(own.id),
+			],
 		});
 		expect((await routes.handleFinishTabRoute(request({}, 'profile-1', agents.id))).unwrapErr()).toMatchObject({kind: 'conflict'});
 		expect((await routes.handleCloseTabRoute(request({}, 'profile-1', agents.id))).unwrapErr()).toMatchObject({kind: 'conflict'});
-		expect(updateConnectionCredential).not.toHaveBeenCalled();
+		expect(rows.saved).toEqual([]);
 		expect(tabs()).toHaveLength(2);
 	});
 
@@ -387,14 +386,13 @@ describe('a profile shared with other members', () => {
 	test('everyone it is shared with opens a tab of their own, sees its tabs, and finishes and closes their own, as its owner does', async () => {
 		sharedByDana();
 		const own = (await routes.handleOpenTabRoute(request())).unwrap();
-		expect(own).toMatchObject({controller: 'person', openedBy: {userId: 'user-1', name: 'Alex'}});
 		expect(tabs()).toEqual([expect.objectContaining({openedByUserId: 'user-1', heldByTaskId: null})]);
-		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({tabs: [own]});
+		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({tabs: [ownView(own.id)]});
 
 		const another = (await routes.handleOpenTabRoute(request())).unwrap();
 		(await routes.handleCloseTabRoute(request({}, 'profile-1', another.id))).unwrap();
-		expect((await routes.handleFinishTabRoute(request({}, 'profile-1', own.id))).unwrap()).toMatchObject({id: 'profile-1', ownerUserId: 'user-2'});
-		expect(updateConnectionCredential).toHaveBeenCalledTimes(2);
+		(await routes.handleFinishTabRoute(request({}, 'profile-1', own.id))).unwrap();
+		expect(rows.saved).toHaveLength(2);
 		expect(backend?.running()).toEqual([]);
 
 		sharedByDana(true);
@@ -411,12 +409,12 @@ describe('a profile shared with other members', () => {
 		as('user-1');
 		const alexs = (await routes.handleOpenTabRoute(request())).unwrap();
 		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({
-			tabs: [{id: danas.id, controller: 'person', task: null, reason: null, openedBy: {userId: 'user-2', name: 'Dana'}, url: '', title: ''}, alexs],
+			tabs: [{id: danas.id, controller: 'person', task: null, reason: null, openedBy: {name: 'Dana'}, drivable: false, url: '', title: ''}, ownView(alexs.id)],
 		});
 		expect((await routes.handleFinishTabRoute(request({}, 'profile-1', danas.id))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('another member’s own')});
 		expect((await routes.handleCloseTabRoute(request({}, 'profile-1', danas.id))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('another member’s own')});
 		expect((await sessions.reachPersonsTab('profile-1', danas.id, 'user-1')).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('another member’s own')});
-		expect(updateConnectionCredential).not.toHaveBeenCalled();
+		expect(rows.saved).toEqual([]);
 		expect(tabs()).toHaveLength(2);
 
 		as('user-2');
@@ -433,7 +431,7 @@ describe('a profile shared with other members', () => {
 		expect((await sessions.reachPersonsTab('profile-1', tab.id, 'user-1')).isOk()).toBe(true);
 		expect((await sessions.reachPersonsTab('profile-1', tab.id, 'user-2')).isOk()).toBe(true);
 		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({
-			tabs: [{id: tab.id, controller: 'person', task: 'Order the blue socks', reason: REASON, openedBy: null, url: 'https://shop.example.com/cart', title: 'Your cart'}],
+			tabs: [{id: tab.id, controller: 'person', task: 'Order the blue socks', reason: REASON, openedBy: null, drivable: true, url: 'https://shop.example.com/cart', title: 'Your cart'}],
 		});
 
 		(await routes.handleFinishTabRoute(request({}, 'profile-1', tab.id))).unwrap();
@@ -465,7 +463,7 @@ describe('closing what was left open', () => {
 	});
 
 	test('the sweeper closes a tab the person left for half an hour, saving what the browser holds, and leaves a newer one', async () => {
-		profileRow.credential = `enc:${JSON.stringify(SAVED)}`;
+		rows.credentials.set('profile-1', `enc:${JSON.stringify(SAVED)}`);
 		await routes.handleOpenTabRoute(request());
 		remote.remoteAt(CDP).cookies = SAVED.cookies;
 		await sweepIdleBrowsers(new Date(Date.now() + 29 * 60_000));
@@ -474,28 +472,20 @@ describe('closing what was left open', () => {
 		await sweepIdleBrowsers(new Date(Date.now() + 31 * 60_000));
 		expect(backend?.running()).toEqual([]);
 		expect(rows.sessions.size).toBe(0);
-		expect(updateConnectionCredential).toHaveBeenCalledWith({connectionId: 'profile-1', credential: `enc:${JSON.stringify(SAVED)}`});
+		expect(rows.saved).toEqual([`enc:${JSON.stringify(SAVED)}`]);
 	});
 });
 
 describe('a tab an agent handed to the person', () => {
 	const REASON = 'The cart holds 2 items, $34.10 in all: place the order.';
 
-	test('is shown with the task that handed it over, by its title, and why', async () => {
-		const tab = await tasksTab('https://shop.example.com/cart', REASON);
-		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({
-			tabs: [{id: tab.id, controller: 'person', task: 'Order the blue socks', reason: REASON, openedBy: null, url: 'https://shop.example.com/cart', title: 'Your cart'}],
-		});
-	});
-
 	test('Done saves what the browser holds and gives the tab back to the agent, open as the person left it', async () => {
 		const tab = await tasksTab('https://shop.example.com/cart', REASON);
 		const renewed = [{...SAVED.cookies[0]!, value: 'renewed'}];
 		remote.remoteAt(CDP).cookies = renewed;
-		const connection = (await routes.handleFinishTabRoute(request({}, 'profile-1', tab.id))).unwrap();
+		(await routes.handleFinishTabRoute(request({}, 'profile-1', tab.id))).unwrap();
 
-		expect(updateConnectionCredential).toHaveBeenCalledWith({connectionId: 'profile-1', credential: `enc:${JSON.stringify({cookies: renewed, origins: SAVED.origins})}`});
-		expect(connection).toMatchObject({id: 'profile-1', signInNeeded: false});
+		expect(rows.saved).toEqual([`enc:${JSON.stringify({cookies: renewed, origins: SAVED.origins})}`]);
 		expect(rows.tabs.get(tab.id)).toMatchObject({controller: 'agent', reason: null, heldByTaskId: 'task-1'});
 		expect(rows.tabs.get(tab.id)!.lastUsedAt > tab.lastUsedAt).toBe(true);
 		expect(backend?.running()).toEqual(['browser-1']);
@@ -503,24 +493,23 @@ describe('a tab an agent handed to the person', () => {
 		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toMatchObject({tabs: [{controller: 'agent', reason: null}]});
 	});
 
-	test('Done once the tab or the browser was closed saves nothing, and says the agent opens another', async () => {
+	test('given back by one member as another closes it, it is one or the other, never closed under the agent', async () => {
+		profileRow.ownerUserId = 'user-2';
+		profileRow.shares = [{userId: 'user-1'}];
 		const tab = await tasksTab('https://shop.example.com/cart', REASON);
-		remote.remoteAt(CDP).tabs = [];
-		expect((await routes.handleFinishTabRoute(request({}, 'profile-1', tab.id))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('the agent opens another')});
+		const [givenBack, closed] = await Promise.all([routes.handleFinishTabRoute(request({}, 'profile-1', tab.id)), routes.handleCloseTabRoute(request({}, 'profile-1', tab.id))]);
 
-		rows.clear();
-		const again = await tasksTab('https://shop.example.com/cart', REASON);
-		await backend?.destroy('browser-2');
-		expect((await routes.handleFinishTabRoute(request({}, 'profile-1', again.id))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('opens another when it goes on')});
-		expect(updateConnectionCredential).not.toHaveBeenCalled();
-		expect(rows.sessions.size).toBe(0);
+		expect(givenBack.isOk()).toBe(true);
+		expect(closed.unwrapErr()).toMatchObject({kind: 'conflict', message: 'The agent has the tab again.'});
+		expect(rows.tabs.get(tab.id)).toMatchObject({controller: 'agent'});
+		expect(remote.remoteAt(CDP).tabs.map((each) => each.targetId)).toEqual(['T1-0']);
 	});
 
 	test('closing it saves what the browser holds, as the agent’s own close does, and closes it', async () => {
 		const tab = await tasksTab('https://shop.example.com/cart', REASON);
 		(await routes.handleCloseTabRoute(request({}, 'profile-1', tab.id))).unwrap();
 
-		expect(updateConnectionCredential).toHaveBeenCalledTimes(1);
+		expect(rows.saved).toHaveLength(1);
 		expect(backend?.running()).toEqual([]);
 		expect(rows.sessions.size).toBe(0);
 	});
@@ -531,7 +520,7 @@ describe('a tab an agent handed to the person', () => {
 		expect(backend?.running()).toEqual(['browser-1']);
 
 		await sweepIdleBrowsers(new Date(Date.now() + 30 * 60_000));
-		expect(updateConnectionCredential).toHaveBeenCalledTimes(1);
+		expect(rows.saved).toHaveLength(1);
 		expect(backend?.running()).toEqual([]);
 		expect(rows.sessions.size).toBe(0);
 	});

@@ -6,10 +6,8 @@ import {ApiErr, type ApiError} from '@proxy/utils';
 import {SETTLE_MS} from './page';
 
 /**
- * A picture of the page a task's tab is at, as a PNG: what it shows in the browser's window, or the
- * whole of it, top to bottom. It shows no more than reading it tells (page.ts): none of the frames
- * embedded in it, as a checkout's card fields or an ad, which are blacked out, since only the
- * page's own document is read.
+ * A picture of the page a task's tab is at, as a PNG. It shows no more than reading it tells
+ * (page.ts): frames embedded in it, as a checkout's card fields, are blacked out.
  */
 
 // How long taking the picture may take, a long page's whole included, before it is given up.

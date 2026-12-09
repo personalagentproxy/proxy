@@ -5,24 +5,7 @@ import {Err, Ok, Result} from 'ts-results-es';
 
 import {ApiErr, type ApiError, Do, requirePresent} from '@proxy/utils';
 import type {BrowserBackend} from '@proxy/backends/browser/backend';
-import {
-	createBrowserSession,
-	createBrowserTab,
-	deleteBrowserSession,
-	deleteBrowserSessionWithoutTabs,
-	deleteBrowserTabs,
-	deleteBrowserTabsAsListed,
-	getBrowserSession,
-	getBrowserTab,
-	handBackBrowserTab,
-	handOverBrowserTab,
-	listBrowserTabs,
-	touchBrowserSession,
-	touchBrowserTab,
-	type BrowserSessionRow,
-	type BrowserTabRow,
-} from '@proxy/db/browser-session';
-import {getConnectionWithCredentialById, updateConnectionCredential} from '@proxy/db/connection';
+import {profileRows, touchBrowserTab, withProfileLock, type BrowserSessionRow, type BrowserTabRow, type LeftSince, type NewBrowserTab, type ProfileRows} from '@proxy/db/browser-session';
 import {listMemberNames} from '@proxy/db/organization';
 import {getHoldingTask} from '@proxy/db/task';
 import type {BrowserTabView, BrowserView} from '@proxy/contracts/connections';
@@ -31,596 +14,332 @@ import {browserBackend} from '../../backends/backends';
 import type {StoredConnectionRow} from '../../connections/managed';
 import {log, serializeError} from '../../observability/log';
 import {isHeldFor} from '../lease';
-import {inBrowser} from './cdp';
+import {inBrowser, unreachable} from './cdp';
 import {decryptSnapshot, encryptSnapshot, restoreSnapshot, takeSnapshot, type Snapshot} from './snapshot';
 import {closeTargets, listTargets, openedBy, openPage, pageOf, targetIdOf, type Target} from './targets';
 
 /**
- * A browser profile's browser (schema.prisma BrowserSession), at most one a profile, as the backend
- * runs it and the rows record it, and its tabs (BrowserTab), which share its one cookie store, as a
- * browser's tabs do, so many tasks browse a profile at once and every sign-in made in one is the
- * others' too. A task browses in a tab of its own, its newest, opened by its first call, with the
- * browser started where none runs, the sign-ins kept so far restored into it; a tab a page of its
- * opens, as a sign-in's popup or a link to a new tab, is the task's too, recorded by the step that
- * opened it, or found on the task's next call where the page opened it on its own. A tab is the
- * task's where it or a task above it, still under way, holds it (../lease.ts), though only the task
- * holding it closes it; a finished task's tabs are never taken up again: they are closed, and the
- * next task opens its own. An agent
- * that reaches a step only the person can do, a sign-in, a code a site asks for or a CAPTCHA, hands
- * its tab over with why: it is then the people's the profile is shared with, the person among them,
- * any of whom takes it on the connection's page and gives it back, while its task keeps holding it,
- * and nothing is done in that task's tabs until it is given back, other tasks going on in theirs.
- * Each of them opens tabs of their own too, on a blank page, to sign in anywhere with the live
- * view's address bar: a member's own tab is theirs alone to see, drive and close, shown to the
- * others as in use by them. What the browser holds is saved as the connection's credential
- * whenever a tab closes, is given back or the browser closes, since a site may have renewed a
- * sign-in or someone signed in somewhere; the browser closes once it has no tabs left, and a call
- * opening a tab in one on its way out starts another. Every step reaches the browser anew, so
- * either api instance serves it, and several drive it at once.
+ * A browser profile's browser (schema.prisma BrowserSession), at most one a profile, and its tabs
+ * (BrowserTab), sharing its one cookie store, so many tasks browse a profile at once. A task browses
+ * in its newest tab, or one a task above it still under way holds (../lease.ts), opened by its first
+ * call, the browser started where none runs with the sign-ins kept restored; a tab its pages open
+ * is the task's too. An agent hands its tab over for a step only a person can do, the task's tools
+ * refused until one of the people the profile is shared with gives it back; each of them opens tabs
+ * of their own too. What the browser holds is saved as the connection's credential whenever a tab
+ * closes or is given back, and the browser closes once it has no tabs left. Each change to the
+ * browser holds the profile's lease (`withProfileLock`); using a tab doesn't, so tasks browse at
+ * once. Every call reaches the browser anew, so either api instance serves it.
  */
 
 const NOT_SET_UP = 'Browser profiles are not set up on this server: there is no browser backend.';
+const TAB_CLOSED = 'The tab was closed.';
+const AGENTS_AGAIN = 'The agent has the tab again.';
+const ANOTHER_MEMBERS = 'This tab is another member’s own: only they see and use it.';
+const BROWSER_CLOSED = 'The browser closed just now. Try again.';
 
 async function requireBackend(): Promise<Result<BrowserBackend, ApiError>> {
 	const backend = await browserBackend();
-	if (backend === null) {
-		return Err(ApiErr.unavailable(NOT_SET_UP));
-	}
-	return Ok(backend);
+	return backend === null ? Err(ApiErr.unavailable(NOT_SET_UP)) : Ok(backend);
 }
 
-// The backend that made the session's browser, where it is this server's.
-async function backendOf(session: BrowserSessionRow): Promise<BrowserBackend | null> {
-	const backend = await browserBackend();
-	return backend?.id === session.backendId ? backend : null;
-}
-
-// The backend that made the session's browser, or unavailable where this server hasn't got it.
-async function requireBackendOf(session: BrowserSessionRow): Promise<Result<BrowserBackend, ApiError>> {
-	const backend = await backendOf(session);
-	if (backend === null) {
-		return Err(ApiErr.unavailable(NOT_SET_UP));
-	}
-	return Ok(backend);
-}
-
-// Closes the session's browser and removes its row, its tabs' with it; a browser the backend no
-// longer knows is closed already. One made by a backend this server no longer has can't be asked
-// to close: its row goes, and the service that ran it closes it on its own time limit.
-function closeBrowserSession(session: BrowserSessionRow): Promise<Result<void, ApiError>> {
-	return Do(async ($) => {
-		const backend = await backendOf(session);
-		const closed = backend === null ? Ok(undefined) : await backend.destroy(session.backendRef);
-		if (closed.isErr() && closed.error.kind !== 'not_found') {
-			return $(closed);
-		}
-		$(await deleteBrowserSession(session.id));
-	});
-}
-
-// Closes a session on the way out of something that failed, which is what is reported.
-async function closeQuietly(session: BrowserSessionRow): Promise<void> {
-	const closed = await closeBrowserSession(session);
-	if (closed.isErr()) {
-		log.warn('A browser could not be closed', {sessionId: session.id, ...serializeError(closed.error)});
-	}
-}
-
-/** The profile's browser, reached: its row, where it is, and whether the call reaching it started it. */
+/** The profile's browser, reached, and whether the call reaching it started it. */
 type Reached = {session: BrowserSessionRow; cdpUrl: string; started: boolean};
 
-// The session's browser, reached; null where it is gone, as when its service closed it, whose row
-// then goes too, with its tabs'.
-function reachSession(session: BrowserSessionRow): Promise<Result<Reached | null, ApiError>> {
+// The profile's browser, reached; null where none runs. One its backend no longer has, as it ends
+// each at the end of its lifetime (an hour), or that this server's backend didn't make, is gone:
+// its rows go, and the next call starts another, the sign-ins last saved restored into it.
+function reachBrowser(rows: ProfileRows): Promise<Result<Reached | null, ApiError>> {
 	return Do(async ($) => {
-		const backend = $(await requireBackendOf(session));
-		const reached = await backend.reach(session.backendRef);
+		const session = $(await rows.session());
+		if (session === null) {
+			return null;
+		}
+		const backend = $(await requireBackend());
+		const reached = backend.id === session.backendId ? await backend.reach(session.backendRef) : Err(ApiErr.notFound('browser', session.backendRef));
 		if (reached.isErr() && reached.error.kind === 'not_found') {
-			$(await deleteBrowserSession(session.id));
+			$(await rows.endSession(session.id));
 			return null;
 		}
 		return {session, cdpUrl: $(reached).cdpUrl, started: false};
 	});
 }
 
-// The connection's browser, reached; null where none runs.
-function reachBrowser(connectionId: string): Promise<Result<Reached | null, ApiError>> {
+// Under the lease: closes the browser for good, its rows going. One that won't close is closed by
+// its backend at the end of its lifetime.
+function closeSession(rows: ProfileRows, session: BrowserSessionRow): Promise<Result<void, ApiError>> {
 	return Do(async ($) => {
-		const session = $(await getBrowserSession(connectionId));
-		if (session === null) {
-			return null;
+		const backend = await browserBackend();
+		const closed = backend?.id === session.backendId ? await backend.destroy(session.backendRef) : Ok(undefined);
+		if (closed.isErr() && closed.error.kind !== 'not_found') {
+			log.warn('A browser could not be closed', {sessionId: session.id, ...serializeError(closed.error)});
 		}
-		return $(await reachSession(session));
+		$(await rows.endSession(session.id));
 	});
 }
 
-// The sign-ins kept so far, to restore; none for a profile never used, or one whose credential
-// can't be read any more, as under another encryption key, which the next save replaces: its
-// browser starts empty, signed in nowhere.
-function keptSignIns(connection: {id: string; credential: string | null}): Snapshot | null {
-	if (connection.credential === null) {
+// The sign-ins kept so far; none for a profile never used, or one whose credential can't be read
+// any more, as under another encryption key, which the next save replaces.
+function keptSignIns(connectionId: string, credential: string | null): Snapshot | null {
+	if (credential === null) {
 		return null;
 	}
-	const snapshot = decryptSnapshot(connection.credential);
+	const snapshot = decryptSnapshot(credential);
 	if (snapshot.isErr()) {
-		log.warn('A browser profile’s sign-ins could not be read; its browser starts empty', {connectionId: connection.id, kind: snapshot.error.kind});
+		log.warn('A browser profile’s sign-ins could not be read; its browser starts empty', {connectionId, kind: snapshot.error.kind});
 		return null;
 	}
 	return snapshot.value;
 }
 
-// The new session's browser with the sign-ins put into it, where there are any.
-function restoreInto(backend: BrowserBackend, session: BrowserSessionRow, snapshot: Snapshot | null): Promise<Result<Reached, ApiError>> {
+// What the browser holds saved as the profile's credential, encrypted, with what was saved before
+// of origins no page is open on.
+function saveSignIns(rows: ProfileRows, session: BrowserSessionRow, context: BrowserContext): Promise<Result<void, ApiError>> {
 	return Do(async ($) => {
-		const {cdpUrl} = $(await backend.reach(session.backendRef));
-		if (snapshot !== null) {
-			$(await inBrowser(cdpUrl, async (context) => Ok(await restoreSnapshot(context, snapshot))));
-		}
-		return {session, cdpUrl, started: true};
+		const kept = keptSignIns(session.connectionId, $(await rows.credential()));
+		const taken = await Result.wrapAsync(() => takeSnapshot(context, kept));
+		const snapshot = $(taken.mapErr(unreachable));
+		$(await rows.saveCredential($(encryptSnapshot(snapshot))));
 	});
 }
 
-// A new browser for the profile, with its sign-ins restored, empty for one never used; the one
-// another request started meanwhile, where one did.
-function startBrowser(connection: StoredConnectionRow): Promise<Result<Reached, ApiError>> {
+// Under the lease: the profile's browser, the one running, or a new one with the sign-ins kept so
+// far restored into it; one not recorded or restored is not left behind.
+function runBrowser(rows: ProfileRows, orgId: string): Promise<Result<Reached, ApiError>> {
 	return Do(async ($) => {
-		const backend = $(await requireBackend());
-		const id = randomBytes(10).toString('hex');
-		const ref = $(await backend.create({tenant: connection.orgId, sessionId: id}));
-		const made = await createBrowserSession({id, orgId: connection.orgId, connectionId: connection.id, backendId: backend.id, backendRef: ref});
-		if (made.isErr() || made.value === null) {
-			// Not kept, or another request started one meanwhile: the browser is not left behind.
-			await backend.destroy(ref);
-		}
-		const session = $(made);
-		if (session === null) {
-			const other = $(await reachBrowser(connection.id));
-			return $(requirePresent(other, ApiErr.conflict('This profile’s browser was opened and closed meanwhile. Try again.')));
-		}
-		const restored = await restoreInto(backend, session, keptSignIns(connection));
-		if (restored.isErr()) {
-			await closeQuietly(session);
-		}
-		return $(restored);
-	});
-}
-
-// The profile's browser, the one running, or a new one where none does.
-function runBrowser(connection: StoredConnectionRow): Promise<Result<Reached, ApiError>> {
-	return Do(async ($) => {
-		const running = $(await reachBrowser(connection.id));
+		const running = $(await reachBrowser(rows));
 		if (running !== null) {
 			return running;
 		}
-		return $(await startBrowser(connection));
+		const backend = $(await requireBackend());
+		const id = randomBytes(10).toString('hex');
+		const backendRef = $(await backend.create({tenant: orgId, sessionId: id}));
+		const started = await Do<Reached, ApiError>(async ($$) => {
+			const session = $$(await rows.startSession({id, orgId, backendId: backend.id, backendRef}));
+			const {cdpUrl} = $$(await backend.reach(backendRef));
+			const snapshot = keptSignIns(session.connectionId, $$(await rows.credential()));
+			if (snapshot !== null) {
+				$$(await inBrowser(cdpUrl, async (context) => Ok(await restoreSnapshot(context, snapshot))));
+			}
+			return {session, cdpUrl, started: true};
+		});
+		if (started.isErr()) {
+			await backend.destroy(backendRef);
+			await rows.endSession(id);
+		}
+		return $(started);
 	});
 }
 
-/** What is open in the browser: its tabs as it has them, and the rows of those it still has. */
+/** What is open in the browser: its tabs as it has them, and the rows of those it has. */
 type Open = {targets: Target[]; tabs: BrowserTabRow[]};
 
-// The browser's tabs and their rows, the rows of tabs it no longer has removed, as one a site or
-// the person closed. The rows are read first: a tab's row is recorded only once it is open, so one
-// recorded by another call meanwhile is never taken for closed.
-function readOpen(session: BrowserSessionRow, browser: Browser): Promise<Result<Open, ApiError>> {
+// The rows of tabs the browser no longer has, as one a site closed, go. The rows are read first:
+// one is recorded only once its tab is open, so a tab recorded meanwhile is never taken for gone.
+function readOpen(rows: ProfileRows, session: BrowserSessionRow, browser: Browser): Promise<Result<Open, ApiError>> {
 	return Do(async ($) => {
-		const rows = $(await listBrowserTabs(session.id));
+		const all = $(await rows.tabs(session.id));
 		const targets = $(await listTargets(browser));
 		const live = new Set(targets.map((target) => target.targetId));
-		const gone = rows.filter((tab) => !live.has(tab.targetId));
-		if (gone.length > 0) {
-			$(await deleteBrowserTabs(gone.map((tab) => tab.id)));
-		}
-		return {targets, tabs: rows.filter((tab) => live.has(tab.targetId))};
+		$(await rows.deleteTabs(all.filter((tab) => !live.has(tab.targetId)).map((tab) => tab.id)));
+		return {targets, tabs: all.filter((tab) => live.has(tab.targetId))};
 	});
 }
 
-/** A tab with its page, as Playwright drives it. */
-type Shown = {tab: BrowserTabRow; page: Page};
-
-// A tab of no one's yet: on a browser this call just started, the blank one it opens with.
-async function firstPage(context: BrowserContext, reached: Reached, open: Open): Promise<{page: Page; targetId: string} | null> {
-	const page = context.pages()[0];
-	if (!reached.started || page === undefined) {
-		return null;
-	}
-	const targetId = await targetIdOf(context, page);
-	if (targetId.isErr() || open.tabs.some((tab) => tab.targetId === targetId.value)) {
-		return null;
-	}
-	return {page, targetId: targetId.value};
-}
-
-// A new tab on a blank page, the task's or a member's own; `closed` where the browser's row went
-// meanwhile, its last tab closed by another call, so the browser is on its way out: the call starts
-// another (againIfClosed).
-function openTab(context: BrowserContext, reached: Reached, open: Open, whose: Pick<BrowserTabRow, 'heldByTaskId' | 'openedByUserId' | 'controller'>): Promise<Result<Shown | 'closed', ApiError>> {
+// Under the lease, in the browser `reached`: a tab whose `whose` says, on a blank page: on a browser
+// just started, the one it opened with. For a task, the tab another call of it opened meanwhile,
+// where one did. Refused where the browser closed meanwhile.
+function openTab(rows: ProfileRows, reached: Reached, context: BrowserContext, browser: Browser, whose: Omit<NewBrowserTab, 'targetId'>): Promise<Result<BrowserTabRow, ApiError>> {
 	return Do(async ($) => {
-		const opened = (await firstPage(context, reached, open)) ?? $(await openPage(context));
-		const tab = $(await createBrowserTab({sessionId: reached.session.id, targetId: opened.targetId, ...whose}));
-		if (tab === 'closed') {
-			return tab;
+		const session = $(await rows.session());
+		if (session?.id !== reached.session.id) {
+			return $(Err(ApiErr.conflict(BROWSER_CLOSED)));
 		}
-		if (tab === 'taken') {
-			return $(Err(ApiErr.conflict('A tab was opened in this profile’s browser at the same moment. Try again.')));
+		const open = $(await readOpen(rows, session, browser));
+		const tasks = whose.heldByTaskId === null ? undefined : open.tabs.findLast((each) => each.heldByTaskId === whose.heldByTaskId && each.controller === 'agent');
+		if (tasks !== undefined) {
+			return tasks;
 		}
-		return {tab, page: opened.page};
+		const first = reached.started ? open.targets.find((target) => !open.tabs.some((tab) => tab.targetId === target.targetId)) : undefined;
+		const targetId = first?.targetId ?? $(await openPage(context));
+		const [recorded] = $(await rows.recordTabs(session.id, [{...whose, targetId}]));
+		return $(requirePresent(recorded, ApiErr.conflict(BROWSER_CLOSED)));
 	});
 }
 
-const CLOSED_MEANWHILE = 'This profile’s browser was closed as a tab was opened in it. Try again.';
-
-// What `attempt` came to, made once more where the browser closed as it opened a tab, the next
-// attempt starting another.
-async function againIfClosed<T extends object | null>(attempt: () => Promise<Result<T | 'closed', ApiError>>): Promise<Result<T, ApiError>> {
-	const first = await attempt();
-	const tried = first.isOk() && first.value === 'closed' ? await attempt() : first;
-	return tried.andThen((done) => (done === 'closed' ? Err(ApiErr.conflict(CLOSED_MEANWHILE)) : Ok(done)));
+// The profile's browser reached, started holding the lease where none runs.
+function startedBrowser(connection: StoredConnectionRow, running: Reached | null): Promise<Result<Reached, ApiError>> {
+	return running === null ? withProfileLock(connection.id, (rows) => runBrowser(rows, connection.orgId)) : Promise.resolve(Ok(running));
 }
 
-// Closes the tabs, with the tabs they opened that no one has, as a popup of a sign-in.
-function closeTabTargets(browser: Browser, open: Open, closing: BrowserTabRow[]): Promise<Result<void, ApiError>> {
-	const ids = closing.map((tab) => tab.targetId);
-	const opened = openedBy(
-		open.targets,
-		ids,
-		open.tabs.map((tab) => tab.targetId),
-	);
-	return closeTargets(browser, [...ids, ...opened.map((target) => target.targetId)]);
-}
-
-// Closes the tabs, with those they opened that no one has, and removes their rows.
-function closeTabs(browser: Browser, open: Open, closing: BrowserTabRow[]): Promise<Result<void, ApiError>> {
+// Under the lease: what the browser holds saved, then the tabs `pick` chooses closed, with the popups
+// they opened that no row has, and the browser once it has no tabs left; how many, null where no
+// browser runs. With `since`, the sweeper's, only those still left once saved, not one used meanwhile.
+function closeTabs(rows: ProfileRows, pick: (open: Open) => BrowserTabRow[], since?: LeftSince): Promise<Result<number | null, ApiError>> {
 	return Do(async ($) => {
-		$(await closeTabTargets(browser, open, closing));
-		$(await deleteBrowserTabs(closing.map((tab) => tab.id)));
-	});
-}
-
-/**
- * Closes the browser where it has no tabs left, as once its last closed; one a tab was recorded in
- * meanwhile is kept. Its row is held while it is looked at and removed, as recording a tab holds
- * it, so no tab is recorded in a browser on its way out: a call opening one then finds it closed
- * and starts another. One that won't close is closed by its service on its own time limit.
- */
-function closeIfEmpty(session: BrowserSessionRow): Promise<Result<void, ApiError>> {
-	return Do(async ($) => {
-		if (!$(await deleteBrowserSessionWithoutTabs(session.id))) {
-			return;
-		}
-		const backend = await backendOf(session);
-		const closed = backend === null ? Ok(undefined) : await backend.destroy(session.backendRef);
-		if (closed.isErr() && closed.error.kind !== 'not_found') {
-			log.warn('A browser with no tabs left could not be closed', {sessionId: session.id, ...serializeError(closed.error)});
-		}
-	});
-}
-
-// What the browser holds saved as the connection's credential, with what was kept of origins no
-// page is open on, encrypted; the credential saved. The credential is read again just before, so
-// what another save kept of origins no page is open on meanwhile is kept too.
-function saveSignIns(context: BrowserContext, connectionId: string): Promise<Result<string, ApiError>> {
-	return Do(async ($) => {
-		const now = $(await getConnectionWithCredentialById(connectionId));
-		const kept = now === null ? null : keptSignIns(now);
-		const taken = await Result.wrapAsync(() => takeSnapshot(context, kept));
-		const snapshot = $(taken.mapErr((cause) => ApiErr.providerUnreachable(cause, 'The browser could not be reached. Try again in a moment.')));
-		const credential = $(encryptSnapshot(snapshot));
-		$(await updateConnectionCredential({connectionId, credential}));
-		return credential;
-	});
-}
-
-// Whether the tab is a task's handed over: the people's the profile is shared with to drive, its
-// task still holding it.
-function isHandedOver(tab: BrowserTabRow): boolean {
-	return tab.controller === 'person' && tab.heldByTaskId !== null;
-}
-
-// Whether the member may see and drive the tab: one handed over, or their own.
-function drivenBy(tab: BrowserTabRow, userId: string): boolean {
-	return tab.controller === 'person' && (tab.heldByTaskId !== null || tab.openedByUserId === userId);
-}
-
-// The title of the task whose tab it is, none for one a member opened or a task since deleted;
-// each task asked for once.
-function taskTitle(orgId: string, taskId: string | null, asked: Map<string, string | null>): Promise<Result<string | null, ApiError>> {
-	return Do(async ($) => {
-		if (taskId === null) {
+		const reached = $(await reachBrowser(rows));
+		if (reached === null) {
 			return null;
 		}
-		const known = asked.get(taskId);
-		if (known !== undefined) {
-			return known;
-		}
-		const title = $(await getHoldingTask(orgId, taskId))?.title ?? null;
-		asked.set(taskId, title);
-		return title;
-	});
-}
-
-// What the members whose own tabs these are are called, by their id; one no longer a member isn't there.
-function openersNames(orgId: string, tabs: BrowserTabRow[]): Promise<Result<Map<string, string>, ApiError>> {
-	return Do(async ($) => {
-		const userIds = new Set(tabs.flatMap((tab) => (tab.openedByUserId === null ? [] : [tab.openedByUserId])));
-		const names = $(await listMemberNames([...userIds].map((userId) => ({orgId, userId}))));
-		return new Map(names.map((member) => [member.userId, member.name]));
-	});
-}
-
-/**
- * The tabs open in the connection's browser, as the member is shown them: whose, for which task and
- * why, and where each is; but where another member's own tab is, which is theirs alone.
- */
-export function browserView(connectionId: string, userId: string): Promise<Result<BrowserView, ApiError>> {
-	return Do(async ($) => {
-		const reached = $(await reachBrowser(connectionId));
-		if (reached === null) {
-			return {tabs: []};
-		}
 		const {session} = reached;
-		return $(
-			await inBrowser(reached.cdpUrl, (_context, browser) =>
+		const {closed, left} = $(
+			await inBrowser(reached.cdpUrl, (context, browser) =>
 				Do(async ($$) => {
-					const open = $$(await readOpen(session, browser));
-					const titles = new Map<string, string | null>();
-					const names = $$(await openersNames(session.orgId, open.tabs));
-					const tabs: BrowserTabView[] = [];
-					for (const tab of open.tabs) {
-						const target = open.targets.find((each) => each.targetId === tab.targetId);
-						const task = $$(await taskTitle(session.orgId, tab.heldByTaskId, titles));
-						const openedBy = tab.openedByUserId === null ? null : {userId: tab.openedByUserId, name: names.get(tab.openedByUserId) ?? null};
-						const others = openedBy !== null && openedBy.userId !== userId;
-						tabs.push({id: tab.id, controller: tab.controller, task, reason: tab.reason, openedBy, url: others ? '' : (target?.url ?? ''), title: others ? '' : (target?.title ?? '')});
-					}
-					return {tabs};
+					const open = $$(await readOpen(rows, session, browser));
+					const picked = pick(open).map((tab) => tab.id);
+					$$(await saveSignIns(rows, session, context));
+					const deleted = new Set($$(await rows.deleteTabs(picked, since)));
+					const ids = open.tabs.filter((tab) => deleted.has(tab.id)).map((tab) => tab.targetId);
+					const known = open.tabs.map((tab) => tab.targetId);
+					$$(await closeTargets(browser, [...ids, ...openedBy(open.targets, ids, known).map((target) => target.targetId)]));
+					return {closed: ids.length, left: open.tabs.length - ids.length};
 				}),
 			),
 		);
+		if (left === 0) {
+			$(await closeSession(rows, session));
+		}
+		return closed;
 	});
 }
 
+// Whether the member drives the tab: one handed over, or their own.
+function drivable(tab: BrowserTabRow, userId: string): boolean {
+	return tab.controller === 'person' && (tab.heldByTaskId !== null || tab.openedByUserId === userId);
+}
+
+// Why the member doesn't drive the tab: closed, an agent's, or another member's own; null where they do.
+function notPersons(tab: BrowserTabRow | null, userId: string): string | null {
+	if (tab === null) {
+		return TAB_CLOSED;
+	}
+	if (tab.controller !== 'person') {
+		return AGENTS_AGAIN;
+	}
+	return drivable(tab, userId) ? null : ANOTHER_MEMBERS;
+}
+
+// The tab of the profile's browser the member drives, their own or one handed over.
+function personsTab(rows: ProfileRows, tabId: string, userId: string): Promise<Result<BrowserTabRow, ApiError>> {
+	return Do(async ($) => {
+		const tab = $(await rows.tab(tabId));
+		const why = notPersons(tab, userId);
+		return why === null && tab !== null ? tab : $(Err(ApiErr.conflict(why ?? TAB_CLOSED)));
+	});
+}
+
+/** The tabs open in the profile's browser as the member is shown them; where another member's own is, not. */
+export function browserView(connectionId: string, userId: string): Promise<Result<BrowserView, ApiError>> {
+	return Do(async ($) => {
+		const rows = profileRows(connectionId);
+		const reached = $(await reachBrowser(rows));
+		if (reached === null) {
+			return {tabs: []};
+		}
+		const {orgId} = reached.session;
+		const open = $(await inBrowser(reached.cdpUrl, (_context, browser) => readOpen(rows, reached.session, browser)));
+		const openers = new Set(open.tabs.flatMap((tab) => tab.openedByUserId ?? []));
+		const names = new Map($(await listMemberNames([...openers].map((opener) => ({orgId, userId: opener})))).map((member) => [member.userId, member.name]));
+		const titles = new Map<string, string>();
+		for (const taskId of new Set(open.tabs.flatMap((tab) => tab.heldByTaskId ?? []))) {
+			const task = $(await getHoldingTask(orgId, taskId));
+			if (task !== null) {
+				titles.set(taskId, task.title);
+			}
+		}
+		const tabs = open.tabs.map((tab): BrowserTabView => {
+			const target = open.targets.find((each) => each.targetId === tab.targetId);
+			const others = tab.openedByUserId !== null && tab.openedByUserId !== userId;
+			return {
+				id: tab.id,
+				controller: tab.controller,
+				task: tab.heldByTaskId === null ? null : (titles.get(tab.heldByTaskId) ?? null),
+				reason: tab.reason,
+				openedBy: tab.openedByUserId === null ? null : {name: names.get(tab.openedByUserId) ?? null},
+				drivable: drivable(tab, userId),
+				url: others ? '' : (target?.url ?? ''),
+				title: others ? '' : (target?.title ?? ''),
+			};
+		});
+		return {tabs};
+	});
+}
+
+/** A tab of the member's own in the profile's browser, on a blank page, to sign in to sites in through its live view; the browser started where none runs. */
+export function openTabForPerson(connection: StoredConnectionRow, userId: string): Promise<Result<{id: string}, ApiError>> {
+	return Do(async ($) => {
+		const reached = $(await startedBrowser(connection, $(await reachBrowser(profileRows(connection.id)))));
+		const whose = {heldByTaskId: null, openedByUserId: userId, controller: 'person' as const};
+		const tab = $(await inBrowser(reached.cdpUrl, (context, browser) => withProfileLock(connection.id, (rows) => openTab(rows, reached, context, browser, whose))));
+		return {id: tab.id};
+	});
+}
+
+/** The tab of the profile's browser the member drives, and where its browser is reached, for its live view; conflict where they don't, or it is closed. */
+export function reachPersonsTab(connectionId: string, tabId: string, userId: string): Promise<Result<{tab: BrowserTabRow; cdpUrl: string}, ApiError>> {
+	return Do(async ($) => {
+		const rows = profileRows(connectionId);
+		const tab = $(await personsTab(rows, tabId, userId));
+		const reached = $(await reachBrowser(rows));
+		return {tab, cdpUrl: $(requirePresent(reached, ApiErr.conflict(TAB_CLOSED))).cdpUrl};
+	});
+}
+
+/** Why the member no longer drives the tab, closed or an agent's again; null while they do. */
+export function noLongerPersons(connectionId: string, tabId: string, userId: string): Promise<Result<string | null, ApiError>> {
+	return Do(async ($) => notPersons($(await profileRows(connectionId).tab(tabId)), userId));
+}
+
 /**
- * A tab of the member's own in the profile's browser, on a blank page, for them to sign in to sites
- * in through its live view, with the sign-ins kept so far; the browser started where none runs.
+ * The member done with a tab they drive: what the browser holds saved, as they may have signed in;
+ * then, `giveBack`, a tab handed over is the agent's again as they left it, and any other is closed,
+ * as is the browser with no tabs left. Holding the lease, so one closed or given back meanwhile isn't again.
  */
-export function openTabForPerson(connection: StoredConnectionRow, userId: string): Promise<Result<BrowserTabView, ApiError>> {
-	return againIfClosed(() =>
+export function finishPersonsTab(connection: StoredConnectionRow, tabId: string, userId: string, giveBack: boolean): Promise<Result<void, ApiError>> {
+	return withProfileLock(connection.id, (rows) =>
 		Do(async ($) => {
-			const reached = $(await runBrowser(connection));
-			return $(
-				await inBrowser(reached.cdpUrl, (context, browser) =>
-					Do(async ($$): Promise<BrowserTabView | 'closed'> => {
-						const open = $$(await readOpen(reached.session, browser));
-						const shown = $$(await openTab(context, reached, open, {heldByTaskId: null, openedByUserId: userId, controller: 'person'}));
-						if (shown === 'closed') {
-							return shown;
-						}
-						const {tab, page} = shown;
-						const name = $$(await openersNames(reached.session.orgId, [tab])).get(userId) ?? null;
-						return {id: tab.id, controller: tab.controller, task: null, reason: null, openedBy: {userId, name}, url: page.url(), title: ''};
-					}),
-				),
-			);
+			const tab = $(await personsTab(rows, tabId, userId));
+			if (!giveBack || tab.heldByTaskId === null) {
+				const closed = $(await closeTabs(rows, (open) => open.tabs.filter((each) => each.id === tab.id)));
+				return closed === null ? $(Err(ApiErr.conflict(TAB_CLOSED))) : undefined;
+			}
+			const reached = $(requirePresent($(await reachBrowser(rows)), ApiErr.conflict(TAB_CLOSED)));
+			$(await inBrowser(reached.cdpUrl, (context) => saveSignIns(rows, reached.session, context)));
+			$(await rows.handBack(tab.id));
 		}),
 	);
 }
 
-const TAB_CLOSED = 'The tab was closed.';
-const AGENTS_AGAIN = 'The agent has the tab again.';
-const ANOTHER_MEMBERS = 'This tab is another member’s own: only they see and use it.';
-
-// A tab the member drives, and where its browser is reached, for its live view.
-type PersonsTab = {tab: BrowserTabRow; cdpUrl: string};
-
-// The tab of the browser the member drives, their own or one handed over; none open, an agent's or
-// another member's own is not theirs.
-function requirePersonsTab(session: BrowserSessionRow, tabId: string, userId: string): Promise<Result<BrowserTabRow, ApiError>> {
-	return Do(async ($) => {
-		const tab = $(await getBrowserTab(session.id, tabId));
-		if (tab === null) {
-			return $(Err(ApiErr.conflict(TAB_CLOSED)));
-		}
-		if (tab.controller !== 'person') {
-			return $(Err(ApiErr.conflict(AGENTS_AGAIN)));
-		}
-		if (!drivenBy(tab, userId)) {
-			return $(Err(ApiErr.conflict(ANOTHER_MEMBERS)));
-		}
-		return tab;
-	});
-}
-
-/**
- * The tab of the connection's browser the member drives, their own or one handed over, for its live
- * view; conflict where it is closed, an agent's, another member's own, or its browser is gone, whose
- * rows then go too.
- */
-export function reachPersonsTab(connectionId: string, tabId: string, userId: string): Promise<Result<PersonsTab, ApiError>> {
-	return Do(async ($) => {
-		const reached = $(await reachBrowser(connectionId));
-		if (reached === null) {
-			return $(Err(ApiErr.conflict(TAB_CLOSED)));
-		}
-		return {tab: $(await requirePersonsTab(reached.session, tabId, userId)), cdpUrl: reached.cdpUrl};
-	});
-}
-
-/** Why a tab people drive is no longer to be seen by them, closed or an agent's again; null while it is. */
-export function noLongerPersons(tab: BrowserTabRow): Promise<Result<string | null, ApiError>> {
-	return Do(async ($) => {
-		const now = $(await getBrowserTab(tab.sessionId, tab.id));
-		if (now === null) {
-			return TAB_CLOSED;
-		}
-		if (now.controller !== 'person') {
-			return AGENTS_AGAIN;
-		}
-		return null;
-	});
-}
-
-/**
- * The member is done with a tab they drive: what the browser holds of every site's sign-in is saved
- * as the connection's credential, encrypted, since they may just have signed in somewhere; then a
- * tab of their own is closed, and one an agent handed over is the agent's again, open on the page
- * as they left it. The credential saved, answered with.
- */
-export function finishPersonsTab(connection: StoredConnectionRow, tabId: string, userId: string): Promise<Result<string, ApiError>> {
-	return Do(async ($) => {
-		const reached = $(await reachBrowser(connection.id));
-		if (reached === null) {
-			return $(Err(ApiErr.conflict('The browser was closed before you were done, so nothing was saved. Open a tab again to sign in; an agent that handed you its tab opens another when it goes on.')));
-		}
-		const tab = $(await requirePersonsTab(reached.session, tabId, userId));
-		const finished = $(
-			await inBrowser(reached.cdpUrl, (context, browser) =>
-				Do(async ($$): Promise<{credential: string; closed: boolean}> => {
-					const open = $$(await readOpen(reached.session, browser));
-					if (!open.tabs.some((each) => each.id === tab.id)) {
-						const lost = isHandedOver(tab) ? 'The tab closed before you were done; the agent opens another when it goes on.' : 'The tab closed before what it held was saved. Open another to sign in.';
-						return $$(Err(ApiErr.conflict(lost)));
-					}
-					const credential = $$(await saveSignIns(context, connection.id));
-					if (isHandedOver(tab)) {
-						// Closed meanwhile, as by the sweeper, or given back by another member, it is given back to no one again.
-						$$(await handBackBrowserTab(tab.id));
-						return {credential, closed: false};
-					}
-					$$(await closeTabs(browser, open, [tab]));
-					return {credential, closed: true};
-				}),
-			),
-		);
-		if (finished.closed) {
-			$(await closeIfEmpty(reached.session));
-		}
-		return finished.credential;
-	});
-}
-
-/**
- * The member closing a tab they drive, their own or one handed over, saving what the browser holds
- * first, as every close does, and the browser once it has no tabs left; a tab closed already is
- * closed. A task's tab its agent is in, or another member's own, is not theirs to close.
- */
-export function closePersonsTab(connection: StoredConnectionRow, tabId: string, userId: string): Promise<Result<void, ApiError>> {
-	return Do(async ($) => {
-		const reached = $(await reachBrowser(connection.id));
-		const tab = reached === null ? null : $(await getBrowserTab(reached.session.id, tabId));
-		if (reached === null || tab === null) {
-			return;
-		}
-		if (tab.controller !== 'person') {
-			return $(Err(ApiErr.conflict('An agent is using this tab: only tabs of yours, and those handed over, are closed here.')));
-		}
-		if (!drivenBy(tab, userId)) {
-			return $(Err(ApiErr.conflict(ANOTHER_MEMBERS)));
-		}
-		const closed = $(
-			await inBrowser(reached.cdpUrl, (context, browser) =>
-				Do(async ($$) => {
-					const open = $$(await readOpen(reached.session, browser));
-					if (!open.tabs.some((each) => each.id === tab.id)) {
-						return false;
-					}
-					$$(await saveSignIns(context, connection.id));
-					$$(await closeTabs(browser, open, [tab]));
-					return true;
-				}),
-			),
-		);
-		if (closed) {
-			$(await closeIfEmpty(reached.session));
-		}
-	});
-}
-
-/** The connection's browser closed, saving nothing, where one is open: the connection deleted. */
+/** The connection's browser closed, every tab of it, saving nothing, where one is open: the connection deleted. */
 export function closeBrowser(connectionId: string): Promise<Result<void, ApiError>> {
-	return Do(async ($) => {
-		const session = $(await getBrowserSession(connectionId));
-		if (session === null) {
-			return;
-		}
-		$(await closeBrowserSession(session));
-	});
-}
-
-/**
- * What the browser holds saved as the connection's credential, then the browser closed, every tab
- * of it: as a profile moving to another organization closes it. A browser the backend no longer
- * knows, or one made by a backend this server no longer has, can't be read: its rows just go.
- */
-function saveAndClose(session: BrowserSessionRow, connection: StoredConnectionRow): Promise<Result<void, ApiError>> {
-	return Do(async ($) => {
-		const backend = await backendOf(session);
-		const reached = backend === null ? null : await backend.reach(session.backendRef);
-		if (reached === null || (reached.isErr() && reached.error.kind === 'not_found')) {
-			$(await closeBrowserSession(session));
-			return;
-		}
-		$(await inBrowser($(reached).cdpUrl, (context) => saveSignIns(context, connection.id)));
-		$(await closeBrowserSession(session));
-	});
+	return withProfileLock(connectionId, (rows) =>
+		Do(async ($) => {
+			const session = $(await rows.session());
+			if (session !== null) {
+				$(await closeSession(rows, session));
+			}
+		}),
+	);
 }
 
 /**
  * Closes the connection's browser before it moves to another organization, saving what it holds
- * first; one that won't close is left to close on its own, its rows moving with the connection, so
- * the move goes ahead.
+ * first; one that won't close is left to close on its own, its rows moving with the connection.
  */
 export async function closeBeforeMove(connection: StoredConnectionRow): Promise<void> {
-	const session = await getBrowserSession(connection.id);
-	if (session.isErr() || session.value === null) {
-		return;
-	}
-	const open = session.value;
-	const closed = await saveAndClose(open, connection);
+	const closed = await withProfileLock(connection.id, (rows) => closeTabs(rows, (open) => open.tabs));
 	if (closed.isErr()) {
-		log.warn('A browser could not be closed before its connection moved', {sessionId: open.id, ...serializeError(closed.error)});
+		log.warn('A browser could not be closed before its connection moved', {connectionId: connection.id, ...serializeError(closed.error)});
 	}
 }
 
 /**
- * Closes the tabs the sweeper found left, those still as it found them, saving what the browser
- * holds first, and the browser once it has none left; one with no tabs, left so a while, is saved
- * and closed too. A tab's row goes only as it was found, and only a tab whose row went is closed,
- * so one used, handed over or given back since is kept. A connection gone has nothing to save
- * into, and a browser made by a backend this server no longer has can't be reached: its rows just
- * go.
+ * Closes the tabs of the profile's browser left as `since` says, saving what the browser holds
+ * first, and the browser once it has no tabs left, as one with none since `since.emptyBrowser`.
+ * What is left is read again as they close, so a tab used, handed over or given back since is kept.
  */
-export function closeLeftTabs(session: BrowserSessionRow, connection: StoredConnectionRow | null, left: BrowserTabRow[]): Promise<Result<void, ApiError>> {
+export function sweepProfile(connectionId: string, since: LeftSince): Promise<Result<void, ApiError>> {
 	return Do(async ($) => {
-		if (connection === null || (await backendOf(session)) === null) {
-			return $(await closeBrowserSession(session));
-		}
-		const reached = $(await reachSession(session));
-		if (reached === null) {
-			return;
-		}
-		$(
-			await inBrowser(reached.cdpUrl, (context, browser) =>
-				Do(async ($$) => {
-					const open = $$(await readOpen(session, browser));
-					const asFound = left.filter((was) => open.tabs.some((tab) => was.id === tab.id && was.controller === tab.controller && was.lastUsedAt.getTime() === tab.lastUsedAt.getTime()));
-					// Nothing to close in a browser others still use; one with no tabs at all is saved, to be closed.
-					if (asFound.length === 0 && open.tabs.length > 0) {
-						return;
-					}
-					$$(await saveSignIns(context, connection.id));
-					const gone = $$(await deleteBrowserTabsAsListed(asFound));
-					$$(
-						await closeTabTargets(
-							browser,
-							open,
-							open.tabs.filter((tab) => gone.includes(tab.id)),
-						),
-					);
-				}),
-			),
-		);
-		$(await closeIfEmpty(session));
+		$(await withProfileLock(connectionId, (rows) => closeTabs(rows, (open) => open.tabs, since)));
 	});
 }
 
@@ -629,12 +348,12 @@ export function isShared(connection: Pick<StoredConnectionRow, 'sharedWithEveryo
 	return connection.sharedWithEveryone || connection.shares.length > 0;
 }
 
-// The refusal of a task's tools while a tab of its is handed over: the task that handed it over
-// named, with whom to and why, so the agent waits for them.
-function handedOverError(connection: StoredConnectionRow, session: BrowserSessionRow, tab: BrowserTabRow): Promise<Result<ApiError, ApiError>> {
+// The refusal of a task's tools while a tab of its is handed over, naming the task, whom to and
+// why, so the agent waits for them.
+function handedOverError(connection: StoredConnectionRow, tab: BrowserTabRow): Promise<Result<ApiError, ApiError>> {
 	return Do(async ($) => {
-		const title = $(await taskTitle(session.orgId, tab.heldByTaskId, new Map()));
-		const by = title === null ? '' : ` by the task “${title}”`;
+		const task = tab.heldByTaskId === null ? null : $(await getHoldingTask(connection.orgId, tab.heldByTaskId));
+		const by = task === null ? '' : ` by the task “${task.title}”`;
 		const whom = isShared(connection) ? 'the people this profile is shared with, the person among them' : 'the person';
 		const reason = tab.reason ?? '';
 		// The reason is the agent's own words: a sentence of its own, ended where it isn't.
@@ -645,217 +364,131 @@ function handedOverError(connection: StoredConnectionRow, session: BrowserSessio
 	});
 }
 
-// Which of the tabs are the task's: held by it, or by a task above it still under way; each
-// holder asked about once.
-function heldFor(orgId: string, tabs: BrowserTabRow[], taskId: string): Promise<Result<BrowserTabRow[], ApiError>> {
+// Holding the lease, the tabs recorded in the session's browser, where it is still open.
+function recordTabs(connectionId: string, sessionId: string, tabs: NewBrowserTab[]): Promise<Result<BrowserTabRow[], ApiError>> {
+	return withProfileLock(connectionId, (rows) => rows.recordTabs(sessionId, tabs));
+}
+
+// The browser's tabs, and those of them that are the task's, the newest last: held by it, or by a
+// task above it still under way, each holder asked about once; refused while one is handed over.
+function tasksTabs(connection: StoredConnectionRow, session: BrowserSessionRow, browser: Browser, taskId: string): Promise<Result<{open: Open; held: BrowserTabRow[]}, ApiError>> {
 	return Do(async ($) => {
-		const answers = new Map<string, boolean>();
-		const held: BrowserTabRow[] = [];
-		for (const tab of tabs) {
-			const holder = tab.heldByTaskId;
-			if (holder === null) {
-				continue;
-			}
-			const known = answers.get(holder);
-			const isHeld = known ?? $(await isHeldFor({id: tab.id, orgId, heldByTaskId: holder}, taskId));
-			answers.set(holder, isHeld);
-			if (isHeld) {
-				held.push(tab);
+		const open = $(await readOpen(profileRows(connection.id), session, browser));
+		const ours = new Set<string>();
+		for (const holder of new Set(open.tabs.flatMap((tab) => tab.heldByTaskId ?? []))) {
+			if ($(await isHeldFor({id: holder, orgId: connection.orgId, heldByTaskId: holder}, taskId))) {
+				ours.add(holder);
 			}
 		}
-		return held;
+		const held = open.tabs.filter((tab) => tab.heldByTaskId !== null && ours.has(tab.heldByTaskId));
+		const handed = held.find((tab) => tab.controller === 'person');
+		if (handed !== undefined) {
+			return $(Err($(await handedOverError(connection, handed))));
+		}
+		return {open, held};
 	});
 }
 
-// The tabs the task's tabs opened that no row has, as a sign-in's popup or a link opening a new
-// tab, a page opening them on its own: the task's from now on, each held by the task holding the
-// tab that opened it. One another call found first is that call's.
-function adoptOpened(session: BrowserSessionRow, open: Open, held: BrowserTabRow[]): Promise<Result<BrowserTabRow[], ApiError>> {
+// The task's newest tab, of those it holds and those their pages opened that no row has, as a
+// sign-in's popup a page opened on its own, each recorded the task's holding the tab that opened it.
+function newestOf(connectionId: string, session: BrowserSessionRow, {open, held}: {open: Open; held: BrowserTabRow[]}): Promise<Result<BrowserTabRow | undefined, ApiError>> {
 	return Do(async ($) => {
 		const holders = new Map(held.map((tab) => [tab.targetId, tab.heldByTaskId]));
-		const opened = openedBy(
-			open.targets,
-			holders.keys(),
-			open.tabs.map((tab) => tab.targetId),
-		);
-		const adopted: BrowserTabRow[] = [];
-		for (const target of opened) {
+		const known = open.tabs.map((tab) => tab.targetId);
+		const opened = openedBy(open.targets, holders.keys(), known);
+		if (opened.length === 0) {
+			return held.at(-1);
+		}
+		const adopting = opened.map((target): NewBrowserTab => {
 			const holder = holders.get(target.openerId ?? '') ?? null;
 			holders.set(target.targetId, holder);
-			const tab = $(await createBrowserTab({sessionId: session.id, targetId: target.targetId, heldByTaskId: holder, openedByUserId: null, controller: 'agent'}));
-			if (typeof tab !== 'string') {
-				adopted.push(tab);
-			}
-		}
-		return adopted;
+			return {targetId: target.targetId, heldByTaskId: holder, openedByUserId: null, controller: 'agent'};
+		});
+		return [...held, ...$(await recordTabs(connectionId, session.id, adopting))].at(-1);
 	});
 }
 
-/** The tabs of the profile's browser held for the task, by it or a task above it, as a call of the task finds them, the newest last. */
-type TasksTabs = {reached: Reached; context: BrowserContext; browser: Browser; open: Open; held: BrowserTabRow[]};
+/** A task's tab, with its page as Playwright drives it. */
+export type TaskTab = {tab: BrowserTabRow; page: Page};
 
-/**
- * What `use` came to on the task's tabs in the profile's browser; the browser started where
- * `starting` and none runs, null where none runs otherwise. Refused while one of the task's tabs is
- * handed over.
- */
-function withTasksTabs<T>(connection: StoredConnectionRow, taskId: string, starting: boolean, use: (tabs: TasksTabs) => Promise<Result<T, ApiError>>): Promise<Result<T | null, ApiError>> {
-	return Do(async ($) => {
-		const reached = starting ? $(await runBrowser(connection)) : $(await reachBrowser(connection.id));
-		if (reached === null) {
-			return null;
-		}
-		const {session} = reached;
-		return $(
-			await inBrowser(reached.cdpUrl, (context, browser) =>
-				Do(async ($$) => {
-					const open = $$(await readOpen(session, browser));
-					const held = $$(await heldFor(session.orgId, open.tabs, taskId));
-					const handed = held.find((tab) => tab.controller === 'person');
-					if (handed !== undefined) {
-						return $$(Err($$(await handedOverError(connection, session, handed))));
-					}
-					return $$(await use({reached, context, browser, open, held}));
-				}),
-			),
-		);
-	});
-}
-
-/** The tab a tool works in, the task's newest, with its page. */
-export type TaskTab = Shown;
-
-// What `use` came to in the task's newest tab, with the tabs their pages opened since; `closed`
-// where the browser closed as the tab was being opened.
-function tryTasksTab<T>(
-	connection: StoredConnectionRow,
-	taskId: string,
-	opening: boolean,
-	use: (tab: TaskTab) => Promise<Result<T, ApiError>>,
-): Promise<Result<{answer: T} | null | 'closed', ApiError>> {
-	return Do(async ($) => {
-		const used = $(
-			await withTasksTabs(connection, taskId, opening, (tabs) =>
-				Do(async ($$): Promise<{answer: T} | null | 'closed'> => {
-					const mine = [...tabs.held, ...$$(await adoptOpened(tabs.reached.session, tabs.open, tabs.held))];
-					const newest = mine.at(-1);
-					if (newest === undefined && !opening) {
-						return null;
-					}
-					const shown = newest === undefined ? $$(await openTasksTab(tabs, taskId)) : $$(await shownTab(tabs.context, newest));
-					if (shown === 'closed') {
-						return shown;
-					}
-					$$(await touchBrowserTab(shown.tab.id));
-					$$(await touchBrowserSession(tabs.reached.session.id));
-					return {answer: $$(await use(shown))};
-				}),
-			),
-		);
-		return used ?? null;
-	});
-}
-
-/**
- * What `use` came to in the task's newest tab of the profile's browser, with the tabs their pages
- * opened since: one opened for it where it has none and `opening`, with the browser started where
- * none runs, or started again where it closed meanwhile; null where it has none otherwise. Refused
- * while one of the task's tabs is handed over.
- */
-export function inTasksTab<T>(connection: StoredConnectionRow, taskId: string, opening: boolean, use: (tab: TaskTab) => Promise<Result<T, ApiError>>): Promise<Result<T | null, ApiError>> {
-	return Do(async ($) => {
-		const used = $(await againIfClosed(() => tryTasksTab(connection, taskId, opening, use)));
-		return used === null ? null : used.answer;
-	});
-}
-
-// A tab for the task, which has none. Where another call of the task opened one at the same moment,
-// the first recorded is the task's and this call's is closed, once its page is reached here; till
-// then both are kept, the one not used closed as it is left.
-function openTasksTab({reached, context, browser, open}: TasksTabs, taskId: string): Promise<Result<Shown | 'closed', ApiError>> {
-	return Do(async ($) => {
-		const opened = $(await openTab(context, reached, open, {heldByTaskId: taskId, openedByUserId: null, controller: 'agent'}));
-		if (opened === 'closed') {
-			return opened;
-		}
-		const first = $(await listBrowserTabs(reached.session.id)).find((tab) => tab.heldByTaskId === taskId);
-		const page = first === undefined || first.id === opened.tab.id ? null : await pageOf(context, first.targetId);
-		if (first === undefined || page === null) {
-			return opened;
-		}
-		$(await closeTargets(browser, [opened.tab.targetId]));
-		$(await deleteBrowserTabs([opened.tab.id]));
-		return {tab: first, page};
-	});
-}
-
-// The tab with its page; one closed since the browser was asked, its row gone too, is to be tried again.
-function shownTab(context: BrowserContext, tab: BrowserTabRow): Promise<Result<Shown, ApiError>> {
+// What `use` came to in the tab, its use noted for the sweeper.
+function useTab<T>(context: BrowserContext, tab: BrowserTabRow, use: (tab: TaskTab) => Promise<Result<T, ApiError>>): Promise<Result<T, ApiError>> {
 	return Do(async ($) => {
 		const page = await pageOf(context, tab.targetId);
 		if (page === null) {
-			$(await deleteBrowserTabs([tab.id]));
 			return $(Err(ApiErr.conflict('This task’s tab closed just now. Try again.')));
 		}
-		return {tab, page};
+		$(await touchBrowserTab(tab.id));
+		return $(await use({tab, page}));
 	});
 }
 
 /**
- * Records the tab a step in the task's tab opened, as a sign-in's popup, held by the task holding
- * that tab, as the step is done: it is the task's newest, gone on in, even once the tab that opened
- * it closes, after which the browser no longer says what opened it. One another call recorded
- * first is that call's.
+ * What `use` came to in the task's newest tab of the profile's browser: one opened for it where it
+ * has none and `opening`, with the browser started where none runs; null where it has none
+ * otherwise. Refused while one of the task's tabs is handed over.
  */
-export function keepOpened(tab: BrowserTabRow, page: Page): Promise<Result<void, ApiError>> {
+export function inTasksTab<T>(connection: StoredConnectionRow, taskId: string, opening: boolean, use: (tab: TaskTab) => Promise<Result<T, ApiError>>): Promise<Result<T | null, ApiError>> {
+	return Do(async ($) => {
+		const running = $(await reachBrowser(profileRows(connection.id)));
+		if (running === null && !opening) {
+			return null;
+		}
+		const reached = $(await startedBrowser(connection, running));
+		const whose = {heldByTaskId: taskId, openedByUserId: null, controller: 'agent' as const};
+		return $(
+			await inBrowser(reached.cdpUrl, (context, browser) =>
+				Do(async ($$) => {
+					const tabs = $$(await tasksTabs(connection, reached.session, browser, taskId));
+					const newest = $$(await newestOf(connection.id, reached.session, tabs));
+					if (newest === undefined && !opening) {
+						return null;
+					}
+					const tab = newest ?? $$(await withProfileLock(connection.id, (rows) => openTab(rows, reached, context, browser, whose)));
+					return $$(await useTab(context, tab, use));
+				}),
+			),
+		);
+	});
+}
+
+/**
+ * Records the tab a step in the task's tab opened, as a sign-in's popup, as the task's, at once: the
+ * browser no longer says what opened it once the tab that did closes.
+ */
+export function keepOpened(connectionId: string, tab: BrowserTabRow, page: Page): Promise<Result<void, ApiError>> {
 	return Do(async ($) => {
 		const targetId = $(await targetIdOf(page.context(), page));
-		$(await createBrowserTab({sessionId: tab.sessionId, targetId, heldByTaskId: tab.heldByTaskId, openedByUserId: null, controller: 'agent'}));
+		$(await recordTabs(connectionId, tab.sessionId, [{targetId, heldByTaskId: tab.heldByTaskId, openedByUserId: null, controller: 'agent'}]));
 	});
 }
 
-/**
- * Hands the task's tab over, with why, on the page it is at, to the person, or everyone a shared
- * profile is shared with; the task keeps holding it, and nothing is done in its tabs until one of
- * them gives it back.
- */
-export function handOverTab(tab: BrowserTabRow, reason: string): Promise<Result<void, ApiError>> {
+/** Hands the task's tab over, with why, to the people the profile is shared with; the task keeps holding it. */
+export function handOverTab(connectionId: string, tab: BrowserTabRow, reason: string): Promise<Result<void, ApiError>> {
 	return Do(async ($) => {
-		const handed = tab.heldByTaskId !== null && $(await handOverBrowserTab(tab.id, tab.heldByTaskId, reason));
+		const taskId = tab.heldByTaskId;
+		const handed = taskId !== null && $(await withProfileLock(connectionId, (rows) => rows.handOver(tab.id, taskId, reason)));
 		if (!handed) {
 			return $(Err(ApiErr.conflict('This task’s tab was closed or handed over meanwhile, so nothing was handed over. Open the page again with browser_open.')));
 		}
 	});
 }
 
-/** What closing a task's tabs came to: how many were closed, and how many it works in that a task above it holds, left to that task. */
-export type TasksClose = {closed: number; ofTasksAbove: number};
-
 /**
  * Closes the tabs the task itself holds, with those their pages opened that no one has, saving
- * what the browser holds first, and the browser once it has no tabs left. A sub-task working in a
- * tab of a task above it leaves it to that task.
+ * what the browser holds first, and the browser once it has no tabs left; how many, and how many it
+ * works in that a task above it holds, left to that task.
  */
-export function closeForTask(connection: StoredConnectionRow, taskId: string): Promise<Result<TasksClose, ApiError>> {
+export function closeForTask(connection: StoredConnectionRow, taskId: string): Promise<Result<{closed: number; ofTasksAbove: number}, ApiError>> {
 	return Do(async ($) => {
-		const done = $(
-			await withTasksTabs(connection, taskId, false, ({reached, context, browser, open, held}) =>
-				Do(async ($$) => {
-					const own = held.filter((tab) => tab.heldByTaskId === taskId);
-					if (own.length > 0) {
-						$$(await saveSignIns(context, connection.id));
-						$$(await closeTabs(browser, open, own));
-					}
-					return {session: reached.session, closed: own.length, ofTasksAbove: held.length - own.length};
-				}),
-			),
-		);
-		if (done === null) {
+		const reached = $(await reachBrowser(profileRows(connection.id)));
+		if (reached === null) {
 			return {closed: 0, ofTasksAbove: 0};
 		}
-		if (done.closed > 0) {
-			$(await closeIfEmpty(done.session));
-		}
-		return {closed: done.closed, ofTasksAbove: done.ofTasksAbove};
+		const {held} = $(await inBrowser(reached.cdpUrl, (_context, browser) => tasksTabs(connection, reached.session, browser, taskId)));
+		const own = new Set(held.filter((tab) => tab.heldByTaskId === taskId).map((tab) => tab.id));
+		const closing = (open: Open) => open.tabs.filter((tab) => own.has(tab.id) && tab.controller === 'agent');
+		const closed = own.size === 0 ? 0 : ($(await withProfileLock(connection.id, (rows) => closeTabs(rows, closing))) ?? 0);
+		return {closed, ofTasksAbove: held.length - own.size};
 	});
 }

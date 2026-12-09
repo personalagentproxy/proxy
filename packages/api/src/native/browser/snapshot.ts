@@ -6,18 +6,14 @@ import type {ApiError} from '@proxy/utils';
 
 import {encryptSecret} from '../../utils/secret-crypto';
 import {readStoredJson} from '../../utils/stored-json';
+import {bounded} from './cdp';
 
 /**
- * What is kept of a browser profile's sign-ins: the browser's cookies, httpOnly and partitioned
- * ones included, and each origin's localStorage. It is the profile's credential, encrypted, read
- * from a browser as it closes, whoever has it, or as the person gives one back to an agent, and
- * restored into each new browser of the profile. IndexedDB and sessionStorage are not kept.
- *
- * localStorage is read from the browser's open pages, each its own origin's, rather than from
- * Playwright's storage state: on a connection just made, as each use of the browser is, that knows
- * no origin at all, the pages having been opened before it connected. An origin no page is open
- * on is not read, so what was kept of it before, restored into this browser and seen by no one
- * since, is kept again.
+ * What is kept of a browser profile's sign-ins, encrypted as its credential: the browser's cookies,
+ * httpOnly and partitioned ones included, and each origin's localStorage (not IndexedDB nor
+ * sessionStorage), read as a browser closes and restored into each new one. localStorage is read
+ * from the open pages, since Playwright's storage state knows no origin on a fresh connection; an
+ * origin no page is open on keeps what was kept of it before.
  */
 
 const cookieSchema = z.object({
@@ -36,10 +32,7 @@ const cookieSchema = z.object({
 
 const originSchema = z.object({origin: z.string(), localStorage: z.array(z.object({name: z.string(), value: z.string()}))});
 
-const snapshotSchema = z.object({
-	cookies: z.array(cookieSchema),
-	origins: z.array(originSchema),
-});
+const snapshotSchema = z.object({cookies: z.array(cookieSchema), origins: z.array(originSchema)});
 
 export type Snapshot = z.infer<typeof snapshotSchema>;
 
@@ -49,41 +42,22 @@ type StoredOrigin = z.infer<typeof originSchema>;
 // is never loaded, so none of its scripts run, and nothing is asked of the site.
 const BLANK_PAGE = {status: 200, contentType: 'text/html', body: '<!doctype html><title></title>'};
 
-// The origin of a page on the web; none for one that isn't, such as a blank page.
-function webOrigin(url: string): string | null {
-	if (!URL.canParse(url)) {
-		return null;
-	}
-	const {protocol, origin} = new URL(url);
-	return protocol === 'https:' || protocol === 'http:' ? origin : null;
-}
-
 // The page's own origin's localStorage, read in the page; none for a page not on the web, or one
-// that can't be read just now, as one in the middle of going somewhere.
+// that can't be read just now, as one in the middle of going somewhere or held up by a dialog.
 async function readOrigin(page: Page): Promise<StoredOrigin | null> {
-	const origin = webOrigin(page.url());
-	if (origin === null) {
+	const url = URL.canParse(page.url()) ? new URL(page.url()) : null;
+	if (url === null || (url.protocol !== 'https:' && url.protocol !== 'http:')) {
 		return null;
 	}
 	const items = await Result.wrapAsync(() =>
-		page.evaluate(() => {
-			const entries: Array<{name: string; value: string}> = [];
-			for (let index = 0; index < window.localStorage.length; index++) {
-				const name = window.localStorage.key(index);
-				if (name !== null) {
-					entries.push({name, value: window.localStorage.getItem(name) ?? ''});
-				}
-			}
-			return entries;
-		}),
+		bounded(
+			page.evaluate(() => {
+				const names = Array.from({length: window.localStorage.length}, (_, index) => window.localStorage.key(index));
+				return names.flatMap((name) => (name === null ? [] : [{name, value: window.localStorage.getItem(name) ?? ''}]));
+			}),
+		),
 	);
-	return items.isOk() ? {origin, localStorage: items.value} : null;
-}
-
-// The origins read this time, each once, and those kept before that weren't read, as they were.
-function mergeOrigins(read: StoredOrigin[], kept: StoredOrigin[]): StoredOrigin[] {
-	const seen = new Map(read.map((origin) => [origin.origin, origin]));
-	return [...seen.values(), ...kept.filter((origin) => !seen.has(origin.origin))];
+	return items.isOk() ? {origin: url.origin, localStorage: items.value} : null;
 }
 
 /**
@@ -91,22 +65,23 @@ function mergeOrigins(read: StoredOrigin[], kept: StoredOrigin[]): StoredOrigin[
  * localStorage of each origin a page is open on, beside what `kept` had of the others.
  */
 export async function takeSnapshot(context: BrowserContext, kept: Snapshot | null): Promise<Snapshot> {
-	const cookies = await context.cookies();
-	const read = await Promise.all(context.pages().map(readOrigin));
-	return {
-		cookies,
-		origins: mergeOrigins(
-			read.flatMap((origin) => (origin === null ? [] : [origin])),
-			kept?.origins ?? [],
-		),
-	};
+	const cookies = await bounded(context.cookies());
+	const read = (await Promise.all(context.pages().map(readOrigin))).filter((origin) => origin !== null);
+	// Each origin read once, the last read winning, and those kept before that weren't read, as they were.
+	const seen = new Map(read.map((origin) => [origin.origin, origin]));
+	return {cookies, origins: [...seen.values(), ...(kept?.origins ?? []).filter((origin) => !seen.has(origin.origin))]};
 }
 
 /**
  * Puts a snapshot into the browser: its cookies, and each origin's localStorage, set from a page on
- * the origin that loads nothing of the site's, as Playwright's own restore does, and closed after.
+ * the origin that loads nothing of the site's, as Playwright's own restore does, and closed after;
+ * given up on after half a minute.
  */
-export async function restoreSnapshot(context: BrowserContext, snapshot: Snapshot): Promise<void> {
+export function restoreSnapshot(context: BrowserContext, snapshot: Snapshot): Promise<void> {
+	return bounded(restoreInto(context, snapshot), 30_000);
+}
+
+async function restoreInto(context: BrowserContext, snapshot: Snapshot): Promise<void> {
 	await context.addCookies(snapshot.cookies);
 	const stored = snapshot.origins.filter((origin) => origin.localStorage.length > 0);
 	if (stored.length === 0) {

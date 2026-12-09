@@ -861,9 +861,8 @@ model BrowserSession {
   // Which backend made it, so one backend is never asked for another's, and its ref there.
   backendId    String
   backendRef   String
-  // When it was opened or last used: what the sweeper reads of one left without tabs.
-  lastUsedAt   DateTime     @default(now())
 
+  // When it was opened: what the sweeper reads of one left without tabs.
   createdAt DateTime @default(now())
 
   org        Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
@@ -871,7 +870,6 @@ model BrowserSession {
   tabs       BrowserTab[]
 
   @@index([orgId])
-  @@index([lastUsedAt])
 }
 
 // A tab of a profile's browser, by the id the browser gives it over the Chrome DevTools Protocol
@@ -901,6 +899,15 @@ model BrowserTab {
   @@unique([sessionId, targetId])
   @@index([heldByTaskId])
   @@index([controller, lastUsedAt])
+}
+
+// Who is changing a profile's browser, starting or closing it, or opening, closing or handing over
+// a tab, until when: one at a time, the next waiting. Deleted as they finish; one whose holder died
+// lapses at `heldUntil`.
+model BrowserProfileLock {
+  connectionId String   @id
+  holder       String
+  heldUntil    DateTime
 }
 
 // A member's chat with a persona, or a thread of it. The chat, of which there is one per member and

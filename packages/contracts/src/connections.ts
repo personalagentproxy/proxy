@@ -284,13 +284,18 @@ export const browserTabViewSchema = z.object({
 	// Why the agent handed it over, in the agent's words; none but for one handed over.
 	reason: z.string().nullable(),
 	// The member whose own tab it is, by name while they are a member; none for a task's.
-	openedBy: z.object({userId: z.string(), name: z.string().nullable()}).nullable(),
+	openedBy: z.object({name: z.string().nullable()}).nullable(),
+	// Whether the member shown it drives it: their own, or one handed over.
+	drivable: z.boolean(),
 	// Where it is, and its page's title, as the browser says; empty for another member's own.
 	url: z.string(),
 	title: z.string(),
 });
 
 export type BrowserTabView = z.infer<typeof browserTabViewSchema>;
+
+/** `POST connections/:id/browser/tabs`: the tab of the member's own just opened. */
+export const browserTabOpenedSchema = browserTabViewSchema.pick({id: true});
 
 /**
  * `connections/:id/browser`: the tabs open in a browser profile's browser, the first opened first;

@@ -1,5 +1,5 @@
 import {
-	browserTabViewSchema,
+	browserTabOpenedSchema,
 	browserViewSchema,
 	type connectDatabaseBodySchema,
 	type connectEmailBodySchema,
@@ -227,17 +227,13 @@ export function openBrowserTab(org: string, connectionId: string) {
 	return apiRequest(
 		'POST',
 		`${orgApi(org)}/connections/${connectionId}/browser/tabs`,
-		browserTabViewSchema,
+		browserTabOpenedSchema,
 	);
 }
 
-/** Saves what the browser holds as the profile's and closes the person's tab, or gives one an agent handed over back: the connection. */
+/** Saves what the browser holds as the profile's and closes the person's tab, or gives one an agent handed over back. */
 export function finishBrowserTab(org: string, connectionId: string, tabId: string) {
-	return apiRequest(
-		'POST',
-		`${orgApi(org)}/connections/${connectionId}/browser/tabs/${tabId}/done`,
-		connectionSchema,
-	);
+	return apiSend('POST', `${orgApi(org)}/connections/${connectionId}/browser/tabs/${tabId}/done`);
 }
 
 /** Closes a tab of the person's, saving what the browser holds first, as every close does. */

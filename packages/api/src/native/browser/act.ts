@@ -8,23 +8,17 @@ import type {AxNode} from './outline';
 import {NAVIGATION_MS, readPage, SETTLE_MS} from './page';
 
 /**
- * An agent acting on the page it read: a click, typing into a field, a choice in a list, each on an
- * element by its ref, the `backendDOMNodeId` the outline printed (outline.ts), over CDP on the
- * task's tab's page, in its own frame only, as reading is. As a person would: an element is
- * scrolled into view and clicked in its middle with the mouse, a field focused, emptied and typed
- * into, a list's option chosen with the events a choice fires; nothing is added to the site's page.
- * The answer is the page after, as reading answers it, once a page the step opened, in the tab or a
- * new one, has its document: the new tab's, which is the task's newest tab from then on.
+ * An agent acting on the page it read, on an element by its ref (outline.ts), over CDP in the page's
+ * own frame only, as a person would: clicked in its middle with the mouse, a field emptied and typed
+ * into, a list's option chosen with the events a choice fires. The answer is the page after, the
+ * new tab's where the step opened one.
  */
 
 /** What an agent does on the page: a click, typing (pressing Enter after with `submit`), a choice. */
 export type Step = {kind: 'click'; ref: number} | {kind: 'type'; ref: number; text: string; submit: boolean} | {kind: 'select'; ref: number; option: string};
 
-// How long a step is watched for opening a page, in its tab or a new one, which is also the moment
-// a page is given to react to it where it opens none.
+// How long a step is watched for opening a page, also the moment a page is given to react to it.
 const REACT_MS = 1_000;
-
-const STOPPED = 'The browser stopped answering in the middle of it. Read the page with browser_read to see where it is.';
 
 // The page's own script, run on an element: each a function of its own, named, `this` the element.
 
@@ -141,9 +135,8 @@ function disabled(ref: number): ApiError {
 	return ApiErr.validationError(`[ref=${ref}] is disabled: the page doesn’t let it be used yet, which may need something else filled in or chosen first.`);
 }
 
-// What a step that went wrong in the browser's middle is answered with.
 function stopped(cause: unknown): ApiError {
-	return ApiErr.providerUnreachable(cause, STOPPED);
+	return ApiErr.providerUnreachable(cause, 'The browser stopped answering in the middle of it. Read the page with browser_read to see where it is.');
 }
 
 // What the browser answered, or `error`, where it failed: the element gone, or not shown.
@@ -174,10 +167,7 @@ type Element = {objectId: string; described: Described};
 function elementOf(cdp: CDPSession, ref: number): Promise<Result<Element, ApiError>> {
 	return Do(async ($) => {
 		const {object} = $(await sent(() => cdp.send('DOM.resolveNode', {backendNodeId: ref}), gone(ref)));
-		if (object.objectId === undefined) {
-			return $(Err(gone(ref)));
-		}
-		const {objectId} = object;
+		const objectId = $(requirePresent(object.objectId, gone(ref)));
 		const described = $(await run(cdp, objectId, DESCRIBE, describedSchema));
 		if (described.kind === 'none' || !described.connected || !described.topFrame) {
 			return $(Err(gone(ref)));
@@ -196,15 +186,11 @@ function middleOf(cdp: CDPSession, ref: number): Promise<Result<Spot, ApiError>>
 		$(await sent(() => cdp.send('DOM.scrollIntoViewIfNeeded', {backendNodeId: ref}), hidden(ref)));
 		const {quads} = $(await sent(() => cdp.send('DOM.getContentQuads', {backendNodeId: ref}), hidden(ref)));
 		const {cssLayoutViewport} = $(await sent(() => cdp.send('Page.getLayoutMetrics')));
+		const {clientWidth, clientHeight} = cssLayoutViewport;
 		const boxes = quads.map((quad) => {
 			const xs = [quad[0] ?? 0, quad[2] ?? 0, quad[4] ?? 0, quad[6] ?? 0];
 			const ys = [quad[1] ?? 0, quad[3] ?? 0, quad[5] ?? 0, quad[7] ?? 0];
-			return {
-				left: Math.max(Math.min(...xs), 0),
-				right: Math.min(Math.max(...xs), cssLayoutViewport.clientWidth),
-				top: Math.max(Math.min(...ys), 0),
-				bottom: Math.min(Math.max(...ys), cssLayoutViewport.clientHeight),
-			};
+			return {left: Math.max(Math.min(...xs), 0), right: Math.min(Math.max(...xs), clientWidth), top: Math.max(Math.min(...ys), 0), bottom: Math.min(Math.max(...ys), clientHeight)};
 		});
 		const box = boxes.find((found) => found.right - found.left >= 1 && found.bottom - found.top >= 1);
 		if (box === undefined) {
@@ -212,14 +198,6 @@ function middleOf(cdp: CDPSession, ref: number): Promise<Result<Spot, ApiError>>
 		}
 		// Whole pixels, which hit-testing takes.
 		return {x: Math.floor((box.left + box.right) / 2), y: Math.floor((box.top + box.bottom) / 2), scrolled: {x: cssLayoutViewport.pageX, y: cssLayoutViewport.pageY}};
-	});
-}
-
-// The accessibility tree's line of the element and what it is in.
-function namesAround(cdp: CDPSession, backendNodeId: number): Promise<Result<AxNode[], ApiError>> {
-	return Do(async ($) => {
-		const {nodes} = $(await sent(() => cdp.send('Accessibility.getPartialAXTree', {backendNodeId, fetchRelatives: true})));
-		return nodes;
 	});
 }
 
@@ -259,35 +237,18 @@ function landedOn(cdp: CDPSession, at: Spot): Promise<Result<{objectId: string; 
 // What a step started: a page in its tab, a new tab, or neither.
 type Started = {kind: 'navigation'} | {kind: 'tab'; page: Page} | {kind: 'none'};
 
-// Whichever the page started first in the moment it is watched: a page in its tab, or a new tab.
-function firstStarted(navigation: Promise<unknown>, tab: Promise<Page>): Promise<Started> {
-	return new Promise((resolve) => {
-		let missed = 0;
-		const miss = () => {
-			missed += 1;
-			if (missed === 2) {
-				resolve({kind: 'none'});
-			}
-		};
-		navigation.then(() => resolve({kind: 'navigation'}), miss);
-		tab.then((page) => resolve({kind: 'tab', page}), miss);
-	});
-}
-
 /**
- * Does `press` on the page and waits for what it started: a page it opened in its tab, or in a new
- * one, to have its document and then a moment, as going somewhere does (page.ts); else only the
- * moment it was watched in. The page the step left the agent on, the new tab where it opened one.
+ * Does `press` on the page and waits for what it started first, a page in its tab or a new tab, to
+ * have its document and then a moment, as going somewhere does (page.ts); else only the moment it
+ * was watched in. The page the step left the agent on, the new tab where it opened one.
  */
 async function pressAndSettle(page: Page, press: () => Promise<Result<void, ApiError>>): Promise<Result<Page, ApiError>> {
 	// Watched from before the press, and handled at once, so that neither is left failing unheard.
 	// A new tab is this page's own, never one another task's tab opened meanwhile.
 	const navigation = page.waitForEvent('request', {predicate: (request) => request.isNavigationRequest() && request.frame() === page.mainFrame(), timeout: REACT_MS});
-	const started = firstStarted(navigation, page.waitForEvent('popup', {timeout: REACT_MS}));
-	const loaded = page.waitForEvent('domcontentloaded', {timeout: NAVIGATION_MS}).then(
-		() => undefined,
-		() => undefined,
-	);
+	const popup = page.waitForEvent('popup', {timeout: REACT_MS});
+	const started = Promise.any<Started>([navigation.then(() => ({kind: 'navigation'})), popup.then((tab) => ({kind: 'tab', page: tab}))]).catch((): Started => ({kind: 'none'}));
+	const loaded = page.waitForEvent('domcontentloaded', {timeout: NAVIGATION_MS}).catch(() => undefined);
 	const pressed = await press();
 	if (pressed.isErr()) {
 		return pressed;
@@ -297,12 +258,7 @@ async function pressAndSettle(page: Page, press: () => Promise<Result<void, ApiE
 		return Ok(page);
 	}
 	const opened = what.kind === 'tab' ? what.page : page;
-	if (what.kind === 'tab') {
-		await Result.wrapAsync(() => opened.waitForLoadState('domcontentloaded', {timeout: NAVIGATION_MS}));
-	}
-	if (what.kind === 'navigation') {
-		await loaded;
-	}
+	await (what.kind === 'tab' ? Result.wrapAsync(() => opened.waitForLoadState('domcontentloaded', {timeout: NAVIGATION_MS})) : loaded);
 	await Result.wrapAsync(() => opened.waitForLoadState('networkidle', {timeout: SETTLE_MS}));
 	return Ok(opened);
 }
@@ -335,7 +291,7 @@ function click(cdp: CDPSession, page: Page, ref: number): Promise<Result<Page, A
 		}
 		const at = $(await middleOf(cdp, ref));
 		const landed = $(await landedOn(cdp, at));
-		const nodes = $(await namesAround(cdp, landed.backendNodeId));
+		const {nodes} = $(await sent(() => cdp.send('Accessibility.getPartialAXTree', {backendNodeId: landed.backendNodeId, fetchRelatives: true})));
 		// What another frame's document holds can't be handed to the page's own script.
 		const where = await run(cdp, objectId, WHERE_HIT, whereHitSchema, [{objectId: landed.objectId}]);
 		if (where.isErr() || where.value === 'frame') {
@@ -377,45 +333,36 @@ function type(cdp: CDPSession, page: Page, step: {ref: number; text: string; sub
 	});
 }
 
-// Why the option couldn't be chosen, where it wasn't; none where it was.
-function notChosen(answer: z.infer<typeof chosenSchema>, step: {ref: number; option: string}): ApiError | null {
+// Why the option couldn't be chosen, where it wasn't.
+function chosen(answer: z.infer<typeof chosenSchema>, step: {ref: number; option: string}): Result<void, ApiError> {
 	const {ref, option} = step;
 	if (answer.kind === 'notList') {
-		return ApiErr.validationError(`[ref=${ref}] is not a list of options: for a menu the site draws itself, browser_click it, then browser_click the option in the page that answers.`);
+		return Err(ApiErr.validationError(`[ref=${ref}] is not a list of options: for a menu the site draws itself, browser_click it, then browser_click the option in the page that answers.`));
 	}
 	if (answer.kind === 'disabled') {
-		return disabled(ref);
+		return Err(disabled(ref));
 	}
 	if (answer.kind === 'hidden') {
-		return hidden(ref);
+		return Err(hidden(ref));
 	}
 	if (answer.kind === 'missing') {
-		return ApiErr.validationError(`[ref=${ref}] has no option “${option}”: its options are ${answer.options.map((label) => `“${label}”`).join(', ')}.`);
+		return Err(ApiErr.validationError(`[ref=${ref}] has no option “${option}”: its options are ${answer.options.map((label) => `“${label}”`).join(', ')}.`));
 	}
 	if (answer.kind === 'optionDisabled') {
-		return ApiErr.validationError(`The option “${answer.label}” of [ref=${ref}] is disabled: the page doesn’t let it be chosen.`);
+		return Err(ApiErr.validationError(`The option “${answer.label}” of [ref=${ref}] is disabled: the page doesn’t let it be chosen.`));
 	}
-	return null;
+	return Ok(undefined);
 }
 
 // Chooses the option of the list by its label or value, saying what is wrong where it can't.
 function select(cdp: CDPSession, page: Page, step: {ref: number; option: string}): Promise<Result<Page, ApiError>> {
 	return Do(async ($) => {
 		const {objectId} = $(await elementOf(cdp, step.ref));
-		const choose = async () => {
-			const answer = await run(cdp, objectId, CHOOSE, chosenSchema, [{value: step.option}]);
-			const wrong = answer.isOk() ? notChosen(answer.value, step) : null;
-			return wrong === null ? answer.map(() => undefined) : Err(wrong);
-		};
-		return $(await pressAndSettle(page, choose));
+		return $(await pressAndSettle(page, async () => (await run(cdp, objectId, CHOOSE, chosenSchema, [{value: step.option}])).andThen((answer) => chosen(answer, step))));
 	});
 }
 
-/**
- * Does the step on the tab's page and answers with the page after (page.ts readPage), the new
- * tab's where the step opened one, which `keep` records first as the task's, or an error an agent
- * can act on where it can't be done.
- */
+/** Does the step and answers with the page after, the new tab's where it opened one, which `keep` records first as the task's. */
 export async function act(page: Page, step: Step, keep: (opened: Page) => Promise<Result<void, ApiError>>): Promise<Result<string, ApiError>> {
 	await Result.wrapAsync(() => page.waitForLoadState('domcontentloaded', {timeout: SETTLE_MS}));
 	const cdp = await page.context().newCDPSession(page);

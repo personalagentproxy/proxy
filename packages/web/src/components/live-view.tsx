@@ -12,7 +12,6 @@ import {
 	useEffect,
 	useRef,
 	useState,
-	type ClipboardEvent,
 	type FormEvent,
 	type KeyboardEvent,
 	type PointerEvent,
@@ -23,11 +22,10 @@ import {IconButton} from '@/components/icon-button';
 type Props = {
 	org: string;
 	connectionId: string;
-	// The tab of the profile's browser shown.
 	tabId: string;
 	// What the view is, to a screen reader.
 	title: string;
-	// The view ended, as the tab closing or being given back, or couldn't be opened.
+	// The view ended, as the tab closed or was given back, or couldn't be opened.
 	onEnded: () => void;
 };
 
@@ -38,22 +36,23 @@ type Viewport = {width: number; height: number};
 
 // The browser's size until it says: the size the browser service opens them at.
 const DEFAULT_VIEWPORT: Viewport = {width: 1280, height: 720};
-
 // Sockets that never opened, in a row, before the view gives up; and the longest wait between them.
 const MAX_FAILURES = 5;
 const MAX_RETRY_MS = 10_000;
-
 // How close in time and place presses are to count as one double or triple click.
 const MULTI_CLICK_MS = 500;
 const MULTI_CLICK_PX = 4;
-
-// What a wheel's line and page are in pixels, where it counts in those.
+// A wheel's line in pixels, where it counts in lines.
 const LINE_PX = 40;
-
 // What one paste may be, as the api takes it.
 const MAX_PASTE = 10_000;
 
 const BUTTONS = ['left', 'middle', 'right'] as const;
+const HISTORY = [
+	{action: 'back', label: 'Back', Icon: ArrowLeftIcon},
+	{action: 'forward', label: 'Forward', Icon: ArrowRightIcon},
+	{action: 'reload', label: 'Reload', Icon: RotateCwIcon},
+] as const;
 
 type Modifiers = {altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean};
 
@@ -65,16 +64,7 @@ function modifiersOf({altKey, ctrlKey, metaKey, shiftKey}: Modifiers): number {
 
 // The button held during a move, as the protocol has one.
 function heldButton(buttons: number): 'none' | 'left' | 'middle' | 'right' {
-	if (buttons & 1) {
-		return 'left';
-	}
-	if (buttons & 2) {
-		return 'right';
-	}
-	if (buttons & 4) {
-		return 'middle';
-	}
-	return 'none';
+	return buttons & 1 ? 'left' : buttons & 2 ? 'right' : buttons & 4 ? 'middle' : 'none';
 }
 
 // A point on the canvas in the browser's pixels.
@@ -90,46 +80,10 @@ function pointOn(
 	};
 }
 
-function readEvent(data: string): LiveViewEvent | null {
-	const parsed = Result.wrap((): unknown => JSON.parse(data));
-	if (parsed.isErr()) {
-		return null;
-	}
-	const event = liveViewEventSchema.safeParse(parsed.value);
-	return event.success ? event.data : null;
-}
-
-// Whether a key pressed with Control or Command is a paste, which the paste event then brings.
-function isPaste(event: KeyboardEvent): boolean {
-	return (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'v';
-}
-
-// Whether a key is part of composing text, with an input method or a dead key, whose text comes
-// once composed.
-function isComposing(event: KeyboardEvent): boolean {
-	return event.nativeEvent.isComposing || event.key === 'Process' || event.key === 'Dead';
-}
-
-// What pressing a key types, where it types something: a character, with Shift at most, or with
-// Control and Alt together, which is AltGr on Windows; Enter's carriage return.
-function typedBy(event: KeyboardEvent): string | undefined {
-	const altGr = event.ctrlKey && event.altKey && !event.metaKey;
-	if (event.key.length === 1 && (!(event.ctrlKey || event.metaKey) || altGr)) {
-		return event.key;
-	}
-	if (event.key === 'Enter') {
-		return '\r';
-	}
-	return undefined;
-}
-
-// A tab of a browser profile's browser as the api streams it (`@proxy/contracts/live-view`), and the
-// popups it opens, as a sign-in's, in its place until they close: its pictures drawn
-// on a canvas at the browser's own size, scaled to the page's width, with what the person does on
-// it, pointer, wheel and keys, sent back at the browser's pixels, and pasting and composed text
-// put in whole. Keys go to a hidden text area that the view focuses when clicked, so typing reaches
-// the browser and not this page. A socket lost on the way is opened again; one that won't open,
-// or ends, says why and lets the page load the browser's state again.
+// A tab of a browser profile's browser as the api streams it (`@proxy/contracts/live-view`), its
+// popups in its place until they close: drawn on a canvas, with the person's pointer, wheel and keys
+// sent back at the browser's pixels. Keys go to a hidden text area focused on click, so typing
+// reaches the browser and not this page. A lost socket is opened again; one that won't open says so.
 export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 	const canvas = useRef<HTMLCanvasElement>(null);
 	const keys = useRef<HTMLTextAreaElement>(null);
@@ -145,6 +99,12 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 	const [address, setAddress] = useState('');
 	// Opening the view again after it ended or failed, by the person's asking.
 	const [attempt, setAttempt] = useState(0);
+	// The last press, to count a double or triple click by.
+	const lastPress = useRef({at: 0, x: 0, y: 0, clicks: 0});
+	// A move waiting for the next frame, so moves go at most once a frame.
+	const move = useRef<LiveViewInput | null>(null);
+	// Whether an input method is composing text, which comes whole once it ends.
+	const composing = useRef(false);
 
 	const send = useCallback((input: LiveViewInput) => {
 		if (socket.current?.readyState !== WebSocket.OPEN) {
@@ -220,9 +180,11 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 					}
 					return;
 				}
-				const event = readEvent(message.data);
-				if (event !== null) {
-					onEvent(event);
+				const text = message.data;
+				const parsed = Result.wrap((): unknown => JSON.parse(text));
+				const event = liveViewEventSchema.safeParse(parsed.unwrapOr(null));
+				if (event.success) {
+					onEvent(event.data);
 				}
 			};
 			opened.onclose = () => {
@@ -291,14 +253,20 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 		};
 	}, [send]);
 
-	// The last press, to count a double or triple click by.
-	const lastPress = useRef({at: 0, x: 0, y: 0, clicks: 0});
-	// A move waiting for the next frame, so moves go at most once a frame.
-	const move = useRef<LiveViewInput | null>(null);
-
-	const onPointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
+	// A press or release of a pointer's button, with the clicks of the last press.
+	const sendPress = (event: PointerEvent<HTMLCanvasElement>, action: 'down' | 'up') => {
 		const button = BUTTONS[event.button];
 		if (button === undefined) {
+			return;
+		}
+		const {x, y} = pointOn(event.currentTarget, event, viewportRef.current);
+		const {clicks} = lastPress.current;
+		const modifiers = modifiersOf(event);
+		send({type: 'mouse', action, x, y, button, buttons: event.buttons, clicks, modifiers});
+	};
+
+	const onPointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
+		if (BUTTONS[event.button] === undefined) {
 			return;
 		}
 		event.preventDefault();
@@ -312,35 +280,20 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 			Math.abs(y - last.y) <= MULTI_CLICK_PX;
 		const clicks = again ? Math.min(last.clicks + 1, 3) : 1;
 		lastPress.current = {at: event.timeStamp, x, y, clicks};
-		const modifiers = modifiersOf(event);
-		send({type: 'mouse', action: 'down', x, y, button, buttons: event.buttons, clicks, modifiers});
-	};
-
-	const onPointerUp = (event: PointerEvent<HTMLCanvasElement>) => {
-		const button = BUTTONS[event.button];
-		if (button === undefined) {
-			return;
-		}
-		const {x, y} = pointOn(event.currentTarget, event, viewportRef.current);
-		const {clicks} = lastPress.current;
-		const modifiers = modifiersOf(event);
-		send({type: 'mouse', action: 'up', x, y, button, buttons: event.buttons, clicks, modifiers});
+		sendPress(event, 'down');
 	};
 
 	const onPointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
-		const {x, y} = pointOn(event.currentTarget, event, viewportRef.current);
-		const input: LiveViewInput = {
+		const waiting = move.current !== null;
+		move.current = {
 			type: 'mouse',
 			action: 'move',
-			x,
-			y,
+			...pointOn(event.currentTarget, event, viewportRef.current),
 			button: heldButton(event.buttons),
 			buttons: event.buttons,
 			clicks: 0,
 			modifiers: modifiersOf(event),
 		};
-		const waiting = move.current !== null;
-		move.current = input;
 		if (waiting) {
 			return;
 		}
@@ -352,43 +305,35 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 		});
 	};
 
-	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-		if (isComposing(event) || isPaste(event)) {
+	const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+		const command = event.ctrlKey || event.metaKey;
+		const paste = command && !event.altKey && event.key.toLowerCase() === 'v';
+		// Composed text and pastes come whole, with the composition and paste events.
+		if (event.nativeEvent.isComposing || event.key === 'Process' || event.key === 'Dead' || paste) {
 			return;
 		}
 		// Kept from this page, Tab included, so the key reaches the browser alone.
 		event.preventDefault();
-		const text = typedBy(event);
+		// What the key types: a character, with Shift at most, or with Control and Alt together, which
+		// is AltGr on Windows; Enter's carriage return.
+		const altGr = event.ctrlKey && event.altKey && !event.metaKey;
+		const typed = event.key.length === 1 && (!command || altGr) ? event.key : undefined;
+		const text = typed ?? (event.key === 'Enter' ? '\r' : undefined);
+		const down = event.type === 'keydown';
 		send({
 			type: 'key',
-			action: 'down',
+			action: down ? 'down' : 'up',
 			key: event.key,
 			code: event.code,
 			// The key code the browser's protocol still identifies keys by.
 			keyCode: event.keyCode,
-			text,
+			text: down ? text : undefined,
 			// A character typed is that character: the keys that made it aren't held for the page.
 			modifiers: text === undefined ? modifiersOf(event) : event.shiftKey ? 8 : 0,
 		});
 	};
 
-	const onKeyUp = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-		if (isComposing(event) || isPaste(event)) {
-			return;
-		}
-		event.preventDefault();
-		const modifiers = typedBy(event) === undefined ? modifiersOf(event) : event.shiftKey ? 8 : 0;
-		send({
-			type: 'key',
-			action: 'up',
-			key: event.key,
-			code: event.code,
-			keyCode: event.keyCode,
-			modifiers,
-		});
-	};
-
-	// Text the text area got whole, composed or from a dead key, put into the browser and cleared.
+	// Text the text area got whole, composed or pasted, put into the browser and cleared.
 	const putText = (text: string) => {
 		if (keys.current !== null) {
 			keys.current.value = '';
@@ -396,21 +341,6 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 		if (text !== '') {
 			send({type: 'text', text});
 		}
-	};
-
-	// Whether an input method is composing text, which comes whole once it ends.
-	const composing = useRef(false);
-
-	const onInput = (event: FormEvent<HTMLTextAreaElement>) => {
-		if (composing.current) {
-			return;
-		}
-		putText(event.currentTarget.value);
-	};
-
-	const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-		event.preventDefault();
-		putText(event.clipboardData.getData('text/plain').slice(0, MAX_PASTE));
 	};
 
 	const go = (event: FormEvent<HTMLFormElement>) => {
@@ -428,27 +358,16 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 		<div className="page-column relative left-1/2 w-[100cqw] -translate-x-1/2">
 			<div className="mx-auto w-full max-w-[calc(1280px+2px)] overflow-hidden rounded-xl border border-border bg-muted focus-within:border-ring">
 				<div className="flex items-center gap-1 border-b border-border bg-background px-2 py-1">
-					<IconButton
-						label="Back"
-						disabled={!open}
-						onClick={() => send({type: 'history', action: 'back'})}
-					>
-						<ArrowLeftIcon className="size-4" />
-					</IconButton>
-					<IconButton
-						label="Forward"
-						disabled={!open}
-						onClick={() => send({type: 'history', action: 'forward'})}
-					>
-						<ArrowRightIcon className="size-4" />
-					</IconButton>
-					<IconButton
-						label="Reload"
-						disabled={!open}
-						onClick={() => send({type: 'history', action: 'reload'})}
-					>
-						<RotateCwIcon className="size-4" />
-					</IconButton>
+					{HISTORY.map(({action, label, Icon}) => (
+						<IconButton
+							key={action}
+							label={label}
+							disabled={!open}
+							onClick={() => send({type: 'history', action})}
+						>
+							<Icon className="size-4" />
+						</IconButton>
+					))}
 					<form className="min-w-0 flex-1" onSubmit={go}>
 						<Input
 							aria-label="Address"
@@ -476,7 +395,7 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 						className="block w-full touch-none select-none"
 						style={{aspectRatio: `${viewport.width} / ${viewport.height}`}}
 						onPointerDown={onPointerDown}
-						onPointerUp={onPointerUp}
+						onPointerUp={(event) => sendPress(event, 'up')}
 						onPointerMove={onPointerMove}
 						onContextMenu={(event) => event.preventDefault()}
 					/>
@@ -488,9 +407,13 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 						autoComplete="off"
 						autoCorrect="off"
 						spellCheck={false}
-						onKeyDown={onKeyDown}
-						onKeyUp={onKeyUp}
-						onInput={onInput}
+						onKeyDown={onKey}
+						onKeyUp={onKey}
+						onInput={(event) => {
+							if (!composing.current) {
+								putText(event.currentTarget.value);
+							}
+						}}
 						onCompositionStart={() => {
 							composing.current = true;
 						}}
@@ -498,11 +421,20 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 							composing.current = false;
 							putText(event.data);
 						}}
-						onPaste={onPaste}
+						onPaste={(event) => {
+							event.preventDefault();
+							putText(event.clipboardData.getData('text/plain').slice(0, MAX_PASTE));
+						}}
 					/>
 					{!open && (
 						<div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-muted/80 p-4 text-center text-sm text-muted-foreground">
-							<p>{statusLine(status)}</p>
+							<p>
+								{status.kind === 'ended'
+									? status.message
+									: status.kind === 'failed'
+										? 'The browser’s view could not be opened. Try again in a moment.'
+										: 'Connecting to the browser…'}
+							</p>
 							{status.kind !== 'connecting' && (
 								<PillButton
 									variant="ghost"
@@ -520,14 +452,4 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 			</div>
 		</div>
 	);
-}
-
-function statusLine(status: Status): string {
-	if (status.kind === 'ended') {
-		return status.message;
-	}
-	if (status.kind === 'failed') {
-		return 'The browser’s view could not be opened. Try again in a moment.';
-	}
-	return 'Connecting to the browser…';
 }

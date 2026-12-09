@@ -805,7 +805,8 @@ describe('ConnectionPage', () => {
 		controller: 'person' as const,
 		task: null,
 		reason: null,
-		openedBy: {userId: 'user-1', name: 'Alex'},
+		openedBy: {name: 'Alex'},
+		drivable: true,
 		url: 'https://accounts.example.org/sign-in',
 		title: 'Sign in',
 	};
@@ -815,6 +816,7 @@ describe('ConnectionPage', () => {
 		task: 'Order the blue socks',
 		reason: 'The cart holds 2 items, $34.10 in all: place the order.',
 		openedBy: null,
+		drivable: true,
 		url: 'https://shop.example.com/checkout',
 		title: 'Checkout',
 	};
@@ -824,6 +826,7 @@ describe('ConnectionPage', () => {
 		task: 'Check the account',
 		reason: null,
 		openedBy: null,
+		drivable: false,
 		url: 'https://bank.example.org/',
 		title: '',
 	};
@@ -858,9 +861,7 @@ describe('ConnectionPage', () => {
 		]);
 		expect(
 			await requests(() => fireEvent.click(screen.getByRole('button', {name: 'Open a tab'})), {
-				...ownTab,
-				url: 'about:blank',
-				title: '',
+				id: 'tab-1',
 			}),
 		).toContainEqual(['/api/orgs/acme/connections/conn-1/browser/tabs', 'POST']);
 		fireEvent.click(tab('Permissions'));
@@ -939,7 +940,8 @@ describe('ConnectionPage', () => {
 		controller: 'person' as const,
 		task: null,
 		reason: null,
-		openedBy: {userId: 'user-2', name: 'Dana'},
+		openedBy: {name: 'Dana'},
+		drivable: false,
 		url: '',
 		title: '',
 	};
@@ -953,9 +955,7 @@ describe('ConnectionPage', () => {
 		).toBeDefined();
 		expect(
 			await requests(() => fireEvent.click(screen.getByRole('button', {name: 'Open a tab'})), {
-				...ownTab,
-				url: 'about:blank',
-				title: '',
+				id: 'tab-1',
 			}),
 		).toContainEqual(['/api/orgs/acme/connections/conn-1/browser/tabs', 'POST']);
 	});
@@ -978,7 +978,7 @@ describe('ConnectionPage', () => {
 
 	test('of a shared profile, another member’s own tab alone is listed as in use, by name, or as another member’s where the name is gone, with no live view', async () => {
 		renderProfile(
-			{tabs: [danasTab, {...danasTab, id: 'tab-5', openedBy: {userId: 'user-3', name: null}}]},
+			{tabs: [danasTab, {...danasTab, id: 'tab-5', openedBy: {name: null}}]},
 			danasProfile,
 		);
 		expect(await screen.findByText('In use by Dana')).toBeDefined();

@@ -14,18 +14,12 @@ import {screenshotPage} from './screenshot';
 import {closeForTask, handOverTab, inTasksTab, isShared, keepOpened, type TaskTab} from './sessions';
 
 /**
- * A browser profile's tools, each run for the caller's task in its own tab of the profile's
- * browser, its newest (sessions.ts), beside other tasks' tabs, which share its sign-ins:
- * `browser_open` opens the tab, starting the browser where none runs, with the sign-ins restored,
- * or goes on in it, to any page; `browser_read` reads the page it is at again, or the next part of
- * a long one; `browser_screenshot` makes a picture of it a blob (blobs/blobs.ts), for a drive or an
- * email; `browser_close` saves what the browser holds and closes the tabs the task holds, a sub-task
- * leaving the tab of the task above it to that task. `browser_click`,
- * `browser_type` and `browser_select` act on the page it is at, by an element's ref (act.ts);
- * `browser_hand_over` gives the tab to the person, and anyone else the profile is shared with, for a
- * step only a person can do, until one of them gives it back.
- * Each answers with text, the page as an outline (page.ts), and reaches the browser anew, so either
- * api instance serves it.
+ * A browser profile's tools, each run in the caller's task's newest tab of the profile's browser
+ * (sessions.ts): `browser_open` opens it, or goes on in it, to any page; `browser_read` reads the
+ * page again; `browser_screenshot` makes a picture of it a blob; `browser_click`, `browser_type` and
+ * `browser_select` act on it by an element's ref (act.ts); `browser_hand_over` gives the tab to the
+ * people the profile is shared with for a step only a person can do; `browser_close` closes the
+ * task's tabs. Each answers with text, the page as an outline (page.ts).
  */
 
 const openSchema = z.object({url: z.string().optional()});
@@ -113,7 +107,7 @@ export const runBrowserScreenshot: NativeToolRunner = ({caller, connection, para
 
 // The step done on the page the task's tab is at, and the page after.
 function actOnPage(connection: StoredConnectionRow, taskId: string, step: Step): Promise<Result<string, ApiError>> {
-	return inOpenTab(connection, taskId, ({tab, page}) => act(page, step, (opened) => keepOpened(tab, opened)));
+	return inOpenTab(connection, taskId, ({tab, page}) => act(page, step, (opened) => keepOpened(connection.id, tab, opened)));
 }
 
 /** `browser_click {ref}`: the element clicked, and the page after. */
@@ -154,7 +148,7 @@ function handedTo(connection: StoredConnectionRow): string {
 export const runBrowserHandOver: NativeToolRunner = ({caller, connection, params}) =>
 	Do(async ($) => {
 		const {reason} = $(readParams('browser_hand_over', 'reason', handOverSchema, params));
-		$(await inOpenTab(connection, caller.taskId, ({tab}) => handOverTab(tab, reason)));
+		$(await inOpenTab(connection, caller.taskId, ({tab}) => handOverTab(connection.id, tab, reason)));
 		const page = connectionPage(caller.agent.orgSlug, connection.id);
 		const where = page === null ? `Tell them to open “${profileTitle(connection)}” among their connections in Personal Agent Proxy` : `Send them this link, the profile’s page: ${page}`;
 		return `${handedTo(connection)} ${where}, where they see what you asked and do it in the tab. Nothing can be done in this task’s tabs until it is given back, and one left unused for 30 minutes is closed, the sign-ins kept; other tasks go on in theirs meanwhile. Once they say they are done, read the page with browser_read and go on from it as they left it.`;

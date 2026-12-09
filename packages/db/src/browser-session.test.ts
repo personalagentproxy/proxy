@@ -1,27 +1,15 @@
 import {afterAll, beforeAll, describe, expect, test} from 'bun:test';
-import type {Result} from 'ts-results-es';
+import {Err, Ok, type Result} from 'ts-results-es';
 
-import type {ApiError} from '@proxy/utils';
+import {ApiErr, type ApiError} from '@proxy/utils';
 
 import {db} from '.';
 import {
-	createBrowserSession,
-	createBrowserTab,
-	deleteBrowserSession,
-	deleteBrowserSessionWithoutTabs,
-	deleteBrowserTabs,
-	deleteBrowserTabsAsListed,
-	getBrowserSession,
-	getBrowserTab,
-	handBackBrowserTab,
-	handOverBrowserTab,
-	listBrowserSessionsWithoutTabs,
-	listBrowserTabs,
-	listBrowserTabsOfFinishedTasks,
-	listIdleBrowserTabs,
+	listProfilesToSweep,
+	profileRows,
 	touchBrowserTab,
-	type BrowserTabRow,
-	type RecordedTab,
+	withProfileLock,
+	type NewBrowserTab,
 } from './browser-session';
 
 // A browser profile's browser and its tabs, against the local database: run with it up (`bun run
@@ -35,15 +23,6 @@ function unwrap<T>(result: Result<T, ApiError>): T {
 		throw new Error(JSON.stringify(result.error));
 	}
 	return result.value;
-}
-
-// The tab recorded, where it was.
-function recorded(result: Result<RecordedTab, ApiError>): BrowserTabRow {
-	const tab = unwrap(result);
-	if (typeof tab === 'string') {
-		throw new Error(`The tab was not recorded: ${tab}`);
-	}
-	return tab;
 }
 
 describe.skipIf(!databaseUrl)('browser sessions and their tabs, against the database', () => {
@@ -100,201 +79,178 @@ describe.skipIf(!databaseUrl)('browser sessions and their tabs, against the data
 			})
 		).id;
 
+	const rows = () => profileRows(connectionId);
 	const open = async (id: string) =>
-		unwrap(
-			await createBrowserSession({
-				id,
-				orgId,
-				connectionId,
-				backendId: 'fake',
-				backendRef: `ref-${id}`,
-			}),
-		);
+		unwrap(await rows().startSession({id, orgId, backendId: 'fake', backendRef: `ref-${id}`}));
+	const tab = (targetId: string, heldByTaskId: string | null): NewBrowserTab => ({
+		targetId,
+		heldByTaskId,
+		openedByUserId: heldByTaskId === null ? userId : null,
+		controller: heldByTaskId === null ? 'person' : 'agent',
+	});
+	const record = async (sessionId: string, ...tabs: NewBrowserTab[]) =>
+		unwrap(await rows().recordTabs(sessionId, tabs));
 
-	test('a connection has one browser, however many open one at once, and its tabs go with it', async () => {
-		const opened = await Promise.all(['b-1', 'b-2', 'b-3'].map((id) => open(`${stamp}-${id}`)));
-		const kept = opened.filter((session) => session !== null);
-		expect(kept).toHaveLength(1);
-		const session = kept[0]!;
-		expect(unwrap(await getBrowserSession(connectionId))?.id).toBe(session.id);
+	test('a connection has one browser, and its tabs go with it', async () => {
+		const session = await open(`${stamp}-one`);
+		expect(
+			(
+				await rows().startSession({id: `${stamp}-two`, orgId, backendId: 'fake', backendRef: 'ref'})
+			).isErr(),
+		).toBe(true);
+		expect(unwrap(await rows().session())?.id).toBe(session.id);
 
-		recorded(
-			await createBrowserTab({
-				sessionId: session.id,
-				targetId: 'T-1',
-				heldByTaskId: null,
-				openedByUserId: userId,
-				controller: 'person',
-			}),
-		);
-		expect(unwrap(await deleteBrowserSessionWithoutTabs(session.id))).toBe(false);
-		expect(unwrap(await deleteBrowserSession(session.id))).toBe(true);
-		expect(unwrap(await getBrowserSession(connectionId))).toBeNull();
+		await record(session.id, tab('T-1', null));
+		unwrap(await rows().endSession(session.id));
+		expect(unwrap(await rows().session())).toBeNull();
 		expect(await db.browserTab.count({where: {sessionId: session.id}})).toBe(0);
-		expect(unwrap(await deleteBrowserSession(session.id))).toBe(false);
+		expect(await record(session.id, tab('T-2', null))).toEqual([]);
 	});
 
-	test('a tab of the browser is recorded once, however many find it at once, the first opened first', async () => {
-		const session = (await open(`${stamp}-tabs`))!;
+	test('a tab is recorded once, however many record it, the first opened first, and found by the connection alone', async () => {
+		const session = await open(`${stamp}-tabs`);
 		const taskId = await task(false);
-		const found = await Promise.all(
-			Array.from({length: 4}, () =>
-				createBrowserTab({
-					sessionId: session.id,
-					targetId: 'POPUP',
-					heldByTaskId: taskId,
-					openedByUserId: null,
-					controller: 'agent',
-				}),
-			),
-		);
-		expect(found.map(unwrap).filter((tab) => typeof tab !== 'string')).toHaveLength(1);
-		expect(found.map(unwrap).filter((tab) => tab === 'taken')).toHaveLength(3);
-		const other = recorded(
-			await createBrowserTab({
-				sessionId: session.id,
-				targetId: 'OTHER',
-				heldByTaskId: null,
-				openedByUserId: userId,
-				controller: 'person',
-			}),
-		);
-		expect(unwrap(await listBrowserTabs(session.id)).map((tab) => tab.targetId)).toEqual([
+		const [popup] = await record(session.id, tab('POPUP', taskId));
+		expect(await record(session.id, tab('POPUP', null), tab('OTHER', null))).toEqual([
+			popup,
+			expect.objectContaining({targetId: 'OTHER', openedByUserId: userId}),
+		]);
+		expect(unwrap(await rows().tabs(session.id)).map((each) => each.targetId)).toEqual([
 			'POPUP',
 			'OTHER',
 		]);
-		expect(unwrap(await getBrowserTab(session.id, other.id))?.targetId).toBe('OTHER');
-		expect(unwrap(await getBrowserTab('another-session', other.id))).toBeNull();
+		expect(unwrap(await rows().tab(popup!.id))?.heldByTaskId).toBe(taskId);
+		expect(unwrap(await profileRows('another-connection').tab(popup!.id))).toBeNull();
 
-		unwrap(await deleteBrowserTabs(unwrap(await listBrowserTabs(session.id)).map((tab) => tab.id)));
-		expect(unwrap(await listBrowserTabs(session.id))).toEqual([]);
-		expect(unwrap(await deleteBrowserSessionWithoutTabs(session.id))).toBe(true);
+		unwrap(await rows().deleteTabs([popup!.id]));
+		expect(unwrap(await rows().tabs(session.id)).map((each) => each.targetId)).toEqual(['OTHER']);
+		unwrap(await rows().endSession(session.id));
 	});
 
 	test('a task’s tab is handed over by that task alone, and given back once', async () => {
-		const session = (await open(`${stamp}-hand`))!;
+		const session = await open(`${stamp}-hand`);
 		const taskId = await task(false);
-		const tab = recorded(
-			await createBrowserTab({
-				sessionId: session.id,
-				targetId: 'T-1',
-				heldByTaskId: taskId,
-				openedByUserId: null,
-				controller: 'agent',
-			}),
-		);
+		const [handed] = await record(session.id, tab('T-1', taskId));
 
-		expect(unwrap(await handOverBrowserTab(tab.id, 'another-task', 'Sign in.'))).toBe(false);
-		expect(unwrap(await handOverBrowserTab(tab.id, taskId, 'Sign in.'))).toBe(true);
-		expect(unwrap(await handOverBrowserTab(tab.id, taskId, 'Again.'))).toBe(false);
-		expect(unwrap(await getBrowserTab(session.id, tab.id))).toMatchObject({
+		expect(unwrap(await rows().handOver(handed!.id, 'another-task', 'Sign in.'))).toBe(false);
+		expect(unwrap(await rows().handOver(handed!.id, taskId, 'Sign in.'))).toBe(true);
+		expect(unwrap(await rows().handOver(handed!.id, taskId, 'Again.'))).toBe(false);
+		expect(unwrap(await rows().tab(handed!.id))).toMatchObject({
 			controller: 'person',
 			reason: 'Sign in.',
 			heldByTaskId: taskId,
 		});
-		expect(unwrap(await handBackBrowserTab(tab.id))).toBe(true);
-		expect(unwrap(await handBackBrowserTab(tab.id))).toBe(false);
-		expect(unwrap(await getBrowserTab(session.id, tab.id))).toMatchObject({
-			controller: 'agent',
-			reason: null,
-		});
-		unwrap(await deleteBrowserSession(session.id));
+		expect(unwrap(await rows().handBack(handed!.id))).toBe(true);
+		expect(unwrap(await rows().handBack(handed!.id))).toBe(false);
+		expect(unwrap(await rows().tab(handed!.id))).toMatchObject({controller: 'agent', reason: null});
+		unwrap(await rows().endSession(session.id));
 	});
 
-	test('a member’s own tab says whose it is, and a use of it, as their input in its live view, keeps it from the sweeper', async () => {
-		const session = (await open(`${stamp}-touch`))!;
-		const mine = recorded(
-			await createBrowserTab({
-				sessionId: session.id,
-				targetId: 'MINE',
-				heldByTaskId: null,
-				openedByUserId: userId,
-				controller: 'person',
-			}),
+	test('the sweeper finds tabs left unused, a finished task’s, and browsers with none; a use keeps a tab', async () => {
+		const session = await open(`${stamp}-sweep`);
+		const [done, going, mine] = await record(
+			session.id,
+			tab('DONE', await task(true)),
+			tab('GOING', await task(false)),
+			tab('MINE', null),
 		);
-		expect(unwrap(await getBrowserTab(session.id, mine.id))).toMatchObject({
-			openedByUserId: userId,
-			heldByTaskId: null,
+		const at = (minutes: number) => new Date(Date.now() + minutes * 60_000);
+		const since = (agents: number, persons: number) => ({
+			agentsTab: at(agents),
+			personsTab: at(persons),
+			emptyBrowser: at(-1),
 		});
-		await db.browserTab.update({
-			where: {id: mine.id},
-			data: {lastUsedAt: new Date(Date.now() - 31 * 60_000)},
-		});
-		const idleSince = new Date(Date.now() - 30 * 60_000);
-		const listed = unwrap(await listIdleBrowserTabs('person', idleSince, 50)).filter(
-			(each) => each.id === mine.id,
-		);
-		expect(listed).toHaveLength(1);
+		// The tabs the sweeper would close, found by deleting them all as it does, put back after.
+		const left = async (agents: number, persons: number) => {
+			const all = await db.browserTab.findMany({where: {sessionId: session.id}});
+			const ids = all.map((each) => each.id);
+			const deleted = unwrap(await rows().deleteTabs(ids, since(agents, persons)));
+			await db.browserTab.createMany({data: all.filter((each) => deleted.includes(each.id))});
+			return deleted.toSorted();
+		};
+		const listed = async (agents: number, persons: number) =>
+			unwrap(await listProfilesToSweep(since(agents, persons), 1000)).includes(connectionId);
 
-		unwrap(await touchBrowserTab(mine.id));
-		expect(
-			unwrap(await listIdleBrowserTabs('person', idleSince, 50)).map((each) => each.id),
-		).not.toContain(mine.id);
-		expect(unwrap(await deleteBrowserTabsAsListed(listed))).toEqual([]);
-		expect(unwrap(await listBrowserTabs(session.id)).map((each) => each.id)).toEqual([mine.id]);
-		unwrap(await deleteBrowserSession(session.id));
+		expect(await left(-1, -1)).toEqual([done!.id]);
+		expect(await left(1, -1)).toEqual([done!.id, going!.id].toSorted());
+		expect(await left(-1, 1)).toEqual([done!.id, mine!.id].toSorted());
+		expect(await listed(-1, -1)).toBe(true);
+
+		await db.browserTab.update({where: {id: mine!.id}, data: {lastUsedAt: at(-31)}});
+		expect(await left(-60, -30)).toEqual([done!.id, mine!.id].toSorted());
+		unwrap(await touchBrowserTab(mine!.id));
+		expect(await left(-60, -30)).toEqual([done!.id]);
+
+		expect(unwrap(await rows().deleteTabs([done!.id]))).toEqual([done!.id]);
+		expect(await listed(-60, -30)).toBe(false);
+		unwrap(await rows().deleteTabs([going!.id, mine!.id]));
+		expect(await listed(-60, -30)).toBe(false);
+		await db.browserSession.update({where: {id: session.id}, data: {createdAt: at(-2)}});
+		expect(await listed(-60, -30)).toBe(true);
+		unwrap(await rows().endSession(session.id));
 	});
 
-	test('the sweeper finds tabs left unused, a finished task’s, and browsers with none', async () => {
-		const session = (await open(`${stamp}-sweep`))!;
-		const finished = await task(true);
-		const going = await task(false);
-		const tab = (targetId: string, heldByTaskId: string | null) =>
-			createBrowserTab({
-				sessionId: session.id,
-				targetId,
-				heldByTaskId,
-				openedByUserId: heldByTaskId === null ? userId : null,
-				controller: heldByTaskId === null ? 'person' : 'agent',
-			});
-		const done = recorded(await tab('DONE', finished));
-		const under = recorded(await tab('GOING', going));
-		const persons = recorded(await tab('MINE', null));
-		const later = new Date(Date.now() + 60_000);
-
-		const idle = unwrap(await listIdleBrowserTabs('agent', later, 50)).map((each) => each.id);
-		expect(idle).toEqual(expect.arrayContaining([done.id, under.id]));
-		expect(idle).not.toContain(persons.id);
-		expect(unwrap(await listIdleBrowserTabs('agent', new Date(0), 50))).toEqual([]);
-		const ofFinished = unwrap(await listBrowserTabsOfFinishedTasks(50)).map((each) => each.id);
-		expect(ofFinished).toContain(done.id);
-		expect(ofFinished).not.toContain(under.id);
-
-		const without = unwrap(await listBrowserSessionsWithoutTabs(later, 50)).map((each) => each.id);
-		expect(without).not.toContain(session.id);
-		unwrap(await handOverBrowserTab(under.id, going, 'Sign in.'));
-		const removed = unwrap(await deleteBrowserTabsAsListed([done, under, persons]));
-		expect(removed.toSorted()).toEqual([done.id, persons.id].toSorted());
-		expect(unwrap(await listBrowserTabs(session.id)).map((each) => each.id)).toEqual([under.id]);
-		unwrap(await deleteBrowserTabs([under.id]));
-		const now = unwrap(await listBrowserSessionsWithoutTabs(later, 50)).map((each) => each.id);
-		expect(now).toContain(session.id);
-		unwrap(await deleteBrowserSession(session.id));
-	});
-
-	test('a tab is never recorded in a browser removed as its last tab closed, nor the browser removed as one is', async () => {
-		for (let round = 0; round < 10; round++) {
-			const session = (await open(`${stamp}-race-${round}`))!;
-			const [tab, removed] = await Promise.all([
-				createBrowserTab({
-					sessionId: session.id,
-					targetId: 'T-1',
-					heldByTaskId: null,
-					openedByUserId: userId,
-					controller: 'person',
+	test('changes to a profile’s browser holding its lease are made one after the other, the lease released however each ends', async () => {
+		const done: string[] = [];
+		let letFirstGo = () => {};
+		const held = new Promise<void>((resolve) => {
+			letFirstGo = resolve;
+		});
+		const first = withProfileLock(connectionId, async (locked) => {
+			done.push('first');
+			await held;
+			unwrap(
+				await locked.startSession({
+					id: `${stamp}-locked`,
+					orgId,
+					backendId: 'fake',
+					backendRef: 'ref',
 				}),
-				deleteBrowserSessionWithoutTabs(session.id),
-			]);
-			const kept = unwrap(await getBrowserSession(connectionId));
-			const tabs = await db.browserTab.count({where: {sessionId: session.id}});
-			if (unwrap(removed)) {
-				expect(unwrap(tab)).toBe('closed');
-				expect({kept, tabs}).toEqual({kept: null, tabs: 0});
-				continue;
-			}
-			expect(unwrap(tab)).toMatchObject({targetId: 'T-1'});
-			expect({kept: kept?.id, tabs}).toEqual({kept: session.id, tabs: 1});
-			unwrap(await deleteBrowserSession(session.id));
-		}
+			);
+			done.push('first done');
+			return Err(ApiErr.conflict('Answered with an error.'));
+		});
+		const second = withProfileLock(connectionId, async (locked) => {
+			done.push('second');
+			return Ok(unwrap(await locked.session())?.id ?? null);
+		});
+		await Bun.sleep(100);
+		expect(done).toEqual(['first']);
+		letFirstGo();
+
+		expect((await first).isErr()).toBe(true);
+		expect(unwrap(await second)).toBe(`${stamp}-locked`);
+		expect(done).toEqual(['first', 'first done', 'second']);
+		unwrap(await rows().endSession(`${stamp}-locked`));
+
+		const thrown = withProfileLock(connectionId, async () => {
+			throw new Error('Thrown.');
+		});
+		await expect(thrown).rejects.toThrow('Thrown.');
+		expect(await db.browserProfileLock.count({where: {connectionId}})).toBe(0);
+	});
+
+	test('a lease whose holder died is taken once it lapses, not before', async () => {
+		const lease = (heldUntil: Date) =>
+			db.browserProfileLock.upsert({
+				where: {connectionId},
+				create: {connectionId, holder: 'gone', heldUntil},
+				update: {holder: 'gone', heldUntil},
+			});
+		await lease(new Date(Date.now() - 1_000));
+		expect(unwrap(await withProfileLock(connectionId, async () => Ok('taken')))).toBe('taken');
+		expect(await db.browserProfileLock.count({where: {connectionId}})).toBe(0);
+
+		await lease(new Date(Date.now() + 60_000));
+		const waiting = withProfileLock(connectionId, async () => Ok('taken'));
+		await Bun.sleep(200);
+		expect(await db.browserProfileLock.findUnique({where: {connectionId}})).toMatchObject({
+			holder: 'gone',
+		});
+		await db.browserProfileLock.update({
+			where: {connectionId},
+			data: {heldUntil: new Date(Date.now() - 1_000)},
+		});
+		expect(unwrap(await waiting)).toBe('taken');
 	});
 });

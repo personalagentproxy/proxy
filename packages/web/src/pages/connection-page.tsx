@@ -291,7 +291,7 @@ function ConnectionDetail() {
 					/>
 				)}
 				{tab === 'browser' && browser !== null && (
-					<BrowserPanel connection={connection} browser={browser} userId={human.user.id} />
+					<BrowserPanel connection={connection} browser={browser} />
 				)}
 				{tab === 'repositories' && github !== null && (
 					<GitHubRepositories

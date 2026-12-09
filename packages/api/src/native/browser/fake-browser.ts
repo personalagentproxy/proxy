@@ -1,6 +1,7 @@
-import {Ok} from 'ts-results-es';
+import {Ok, type Result} from 'ts-results-es';
 
-import type {BrowserSessionRow, BrowserTabRow, RecordedTab} from '@proxy/db/browser-session';
+import type {ApiError} from '@proxy/utils';
+import type {BrowserSessionRow, BrowserTabRow, LeftSince, NewBrowserTab, ProfileRows} from '@proxy/db/browser-session';
 
 /**
  * What the browser module's tests stand in for, kept in memory: the rows of @proxy/db/browser-session,
@@ -9,88 +10,93 @@ import type {BrowserSessionRow, BrowserTabRow, RecordedTab} from '@proxy/db/brow
  * what the module asks of Playwright is there. Never a server's: there is no browser behind it.
  */
 
-/** The rows, by id, and the database module's functions over them; `finished` says which tasks are. */
+/** The rows, each profile's credential, and the database module over them; `finished` says which tasks are. */
 export function fakeBrowserRows(finished: (taskId: string) => boolean = () => false) {
 	const sessions = new Map<string, BrowserSessionRow>();
 	const tabs = new Map<string, BrowserTabRow>();
-	let made = 0;
-	// A call held where it begins, so a test does something else meanwhile, by the function's name:
-	// what it says once one is held, and what it waits for.
-	const paused = new Map<string, {reach: () => void; released: Promise<void>}>();
-	const waitIfPaused = async (name: string) => {
-		const pause = paused.get(name);
-		if (pause === undefined) {
-			return;
-		}
-		paused.delete(name);
-		pause.reach();
-		await pause.released;
+	const credentials = new Map<string, string | null>();
+	// Every credential saved, the first first.
+	const saved: string[] = [];
+	// What a test does as the rows are next read or deleted, as another call would meanwhile.
+	const meanwhile: {tabs?: () => Promise<unknown>; deleteTabs?: () => Promise<unknown>} = {};
+	const happen = async (at: keyof typeof meanwhile) => {
+		const run = meanwhile[at];
+		delete meanwhile[at];
+		await run?.();
 	};
+	let made = 0;
 
 	const sessionOf = (connectionId: string) => [...sessions.values()].find((session) => session.connectionId === connectionId) ?? null;
 	const tabsOf = (sessionId: string) => [...tabs.values()].filter((tab) => tab.sessionId === sessionId);
-	const deleteSession = (sessionId: string) => {
-		for (const tab of tabsOf(sessionId)) {
-			tabs.delete(tab.id);
-		}
-		return sessions.delete(sessionId);
-	};
 	const update = (tabId: string, when: (tab: BrowserTabRow) => boolean, change: Partial<BrowserTabRow>) => {
 		const tab = tabs.get(tabId);
 		if (tab === undefined || !when(tab)) {
-			return false;
+			return Ok(false);
 		}
 		tabs.set(tabId, {...tab, ...change});
-		return true;
+		return Ok(true);
 	};
+	const isLeft = (tab: BrowserTabRow, since: LeftSince) =>
+		tab.controller === 'agent' ? tab.lastUsedAt < since.agentsTab || (tab.heldByTaskId !== null && finished(tab.heldByTaskId)) : tab.lastUsedAt < since.personsTab;
 
-	const module = {
-		getBrowserSession: async (connectionId: string) => Ok(sessionOf(connectionId)),
-		createBrowserSession: async (data: Omit<BrowserSessionRow, 'lastUsedAt' | 'createdAt'>) => {
-			if (sessionOf(data.connectionId) !== null) {
-				return Ok(null);
-			}
-			const row: BrowserSessionRow = {...data, lastUsedAt: new Date(), createdAt: new Date()};
+	const rowsOf = (connectionId: string): ProfileRows => ({
+		session: async () => Ok(sessionOf(connectionId)),
+		startSession: async (data) => {
+			const row = {...data, connectionId, createdAt: new Date()};
 			sessions.set(row.id, row);
 			return Ok(row);
 		},
-		touchBrowserSession: async (sessionId: string) => {
-			const session = sessions.get(sessionId);
-			if (session !== undefined) {
-				sessions.set(sessionId, {...session, lastUsedAt: new Date()});
-			}
+		endSession: async (sessionId) => {
+			tabsOf(sessionId).forEach((tab) => tabs.delete(tab.id));
+			sessions.delete(sessionId);
 			return Ok(undefined);
 		},
-		deleteBrowserSession: async (sessionId: string) => Ok(deleteSession(sessionId)),
-		deleteBrowserSessionWithoutTabs: async (sessionId: string) => {
-			await waitIfPaused('deleteBrowserSessionWithoutTabs');
-			return Ok(tabsOf(sessionId).length === 0 && deleteSession(sessionId));
-		},
-		listBrowserSessionsWithoutTabs: async (before: Date) => Ok([...sessions.values()].filter((session) => session.lastUsedAt < before && tabsOf(session.id).length === 0)),
-		listBrowserSessionsByIds: async (ids: string[]) => Ok([...sessions.values()].filter((session) => ids.includes(session.id))),
-		listBrowserTabs: async (sessionId: string) => {
-			await waitIfPaused('listBrowserTabs');
+		tabs: async (sessionId) => {
+			await happen('tabs');
 			return Ok(tabsOf(sessionId));
 		},
-		getBrowserTab: async (sessionId: string, tabId: string) => Ok(tabsOf(sessionId).find((tab) => tab.id === tabId) ?? null),
-		createBrowserTab: async (data: Pick<BrowserTabRow, 'sessionId' | 'targetId' | 'heldByTaskId' | 'openedByUserId' | 'controller'>) => {
-			await waitIfPaused('createBrowserTab');
-			if (!sessions.has(data.sessionId)) {
-				return Ok<RecordedTab>('closed');
+		tab: async (tabId) => Ok([...tabs.values()].find((tab) => tab.id === tabId && sessions.get(tab.sessionId)?.connectionId === connectionId) ?? null),
+		recordTabs: async (sessionId, recording) => {
+			if (!sessions.has(sessionId)) {
+				return Ok([]);
 			}
-			if (tabsOf(data.sessionId).some((tab) => tab.targetId === data.targetId)) {
-				return Ok<RecordedTab>('taken');
+			for (const each of recording.filter((tab) => !tabsOf(sessionId).some((known) => known.targetId === tab.targetId))) {
+				made += 1;
+				// Each a millisecond after the one before, so the newest is told apart however fast they come.
+				const at = new Date(Date.now() + made);
+				tabs.set(`tab-${made}`, {...each, id: `tab-${made}`, sessionId, reason: null, lastUsedAt: at, createdAt: at});
 			}
-			made += 1;
-			// Each a millisecond after the one before, so the newest is told apart however fast they come.
-			const at = new Date(Date.now() + made);
-			const row: BrowserTabRow = {...data, id: `tab-${made}`, reason: null, lastUsedAt: at, createdAt: at};
-			tabs.set(row.id, row);
-			return Ok<RecordedTab>(row);
+			return Ok(tabsOf(sessionId).filter((tab) => recording.some((each) => each.targetId === tab.targetId)));
 		},
-		handOverBrowserTab: async (tabId: string, taskId: string, reason: string) =>
-			Ok(update(tabId, (tab) => tab.controller === 'agent' && tab.heldByTaskId === taskId, {controller: 'person', reason, lastUsedAt: new Date()})),
-		handBackBrowserTab: async (tabId: string) => Ok(update(tabId, (tab) => tab.controller === 'person' && tab.heldByTaskId !== null, {controller: 'agent', reason: null, lastUsedAt: new Date()})),
+		deleteTabs: async (tabIds, since) => {
+			await happen('deleteTabs');
+			const deleting = tabIds.filter((id) => {
+				const tab = tabs.get(id);
+				return tab !== undefined && (since === undefined || isLeft(tab, since));
+			});
+			deleting.forEach((id) => tabs.delete(id));
+			return Ok(deleting);
+		},
+		handOver: async (tabId, taskId, reason) => update(tabId, (tab) => tab.controller === 'agent' && tab.heldByTaskId === taskId, {controller: 'person', reason, lastUsedAt: new Date()}),
+		handBack: async (tabId) => update(tabId, (tab) => tab.controller === 'person' && tab.heldByTaskId !== null, {controller: 'agent', reason: null, lastUsedAt: new Date()}),
+		credential: async () => Ok(credentials.get(connectionId) ?? null),
+		saveCredential: async (credential) => {
+			credentials.set(connectionId, credential);
+			saved.push(credential);
+			return Ok(undefined);
+		},
+	});
+
+	// Each profile's changes one after the other, as its lease makes them, the next once one ends however it does.
+	const locks = new Map<string, Promise<unknown>>();
+	const module = {
+		profileRows: rowsOf,
+		withProfileLock: <T>(connectionId: string, use: (rows: ProfileRows) => Promise<Result<T, ApiError>>) => {
+			const run = () => use(rowsOf(connectionId));
+			const done = (locks.get(connectionId) ?? Promise.resolve()).then(run, run);
+			locks.set(connectionId, done);
+			return done;
+		},
 		touchBrowserTab: async (tabId: string) => {
 			const tab = tabs.get(tabId);
 			if (tab !== undefined) {
@@ -98,65 +104,40 @@ export function fakeBrowserRows(finished: (taskId: string) => boolean = () => fa
 			}
 			return Ok(undefined);
 		},
-		deleteBrowserTabs: async (tabIds: string[]) => {
-			for (const id of tabIds) {
-				tabs.delete(id);
-			}
-			return Ok(undefined);
-		},
-		deleteBrowserTabsAsListed: async (listed: Array<Pick<BrowserTabRow, 'id' | 'controller' | 'lastUsedAt'>>) => {
-			await waitIfPaused('deleteBrowserTabsAsListed');
-			return Ok(
-				listed.flatMap(({id, controller, lastUsedAt}) => {
-					const tab = tabs.get(id);
-					if (tab === undefined || tab.controller !== controller || tab.lastUsedAt.getTime() !== lastUsedAt.getTime()) {
-						return [];
-					}
-					tabs.delete(id);
-					return [id];
-				}),
-			);
-		},
-		listIdleBrowserTabs: async (controller: BrowserTabRow['controller'], before: Date) => Ok([...tabs.values()].filter((tab) => tab.controller === controller && tab.lastUsedAt < before)),
-		listBrowserTabsOfFinishedTasks: async () => Ok([...tabs.values()].filter((tab) => tab.controller === 'agent' && tab.heldByTaskId !== null && finished(tab.heldByTaskId))),
+		listProfilesToSweep: async (since: LeftSince) =>
+			Ok(
+				[...sessions.values()]
+					.filter((session) => (tabsOf(session.id).length === 0 && session.createdAt < since.emptyBrowser) || tabsOf(session.id).some((tab) => isLeft(tab, since)))
+					.toSorted((one, other) => one.createdAt.getTime() - other.createdAt.getTime())
+					.map((session) => session.connectionId),
+			),
 	};
 
 	return {
 		sessions,
 		tabs,
+		credentials,
+		saved,
+		meanwhile,
 		module,
-		/** The only session, of the connection. */
-		session: (connectionId: string) => sessionOf(connectionId),
+		/** The connection's session. */
+		session: sessionOf,
 		/** The session's tabs, the first opened first. */
 		tabsOf,
 		/** A tab recorded, as a test sets one up. */
-		record: async (data: Pick<BrowserTabRow, 'sessionId' | 'targetId' | 'heldByTaskId' | 'openedByUserId' | 'controller'>): Promise<BrowserTabRow> => {
-			const tab = (await module.createBrowserTab(data)).unwrap();
-			if (typeof tab === 'string') {
-				throw new Error(`The tab was not recorded: ${tab}`);
-			}
-			return tab;
-		},
-		/**
-		 * Holds the next call of the function where it begins: `reached` once one is held there, and
-		 * `release` lets it go on.
-		 */
-		pauseNext: (name: 'listBrowserTabs' | 'createBrowserTab' | 'deleteBrowserSessionWithoutTabs' | 'deleteBrowserTabsAsListed') => {
-			let reach = () => {};
-			let release = () => {};
-			const reached = new Promise<void>((resolve) => {
-				reach = resolve;
-			});
-			const released = new Promise<void>((resolve) => {
-				release = resolve;
-			});
-			paused.set(name, {reach, released});
-			return {reached, release};
+		record: async (data: NewBrowserTab & {sessionId: string}): Promise<BrowserTabRow> => {
+			const session = sessions.get(data.sessionId)!;
+			const [tab] = (await rowsOf(session.connectionId).recordTabs(data.sessionId, [data])).unwrap();
+			return tab!;
 		},
 		clear: () => {
 			sessions.clear();
 			tabs.clear();
-			paused.clear();
+			credentials.clear();
+			saved.length = 0;
+			delete meanwhile.tabs;
+			delete meanwhile.deleteTabs;
+			locks.clear();
 			made = 0;
 		},
 	};

@@ -1,17 +1,13 @@
 /**
- * A page as an agent reads it: its accessibility tree, as Chrome gives it over CDP
- * (`Accessibility.getFullAXTree`), written as an indented outline in the spirit of Playwright's
- * aria snapshot. Each line is a part of the page, its role, name and the states that matter, under
- * what it is in; plain text is a line of its own. What can be acted on (links, buttons, fields,
- * options, anything focusable) carries `[ref=N]`, N the node's `backendDOMNodeId`, which Chrome
- * keeps for as long as the element is in the page, so nothing has to be kept between calls to find
- * it again; a link carries its address too, since an agent that only reads goes on by opening it.
- * What is ignored or says nothing is left out: a container with no name and no role worth saying
- * is not written, its content written in its place. Pure, so it is tested on saved trees.
+ * A page as an agent reads it: its accessibility tree (`Accessibility.getFullAXTree`) as an indented
+ * outline in the spirit of Playwright's aria snapshot, each line a role, name and the states that
+ * matter, plain text a line of its own. What can be acted on carries `[ref=N]`, N the node's
+ * `backendDOMNodeId`, which Chrome keeps while the element is in the page; a link carries its
+ * address too. A container that says nothing is left out, its content written in its place.
  */
 
 /** A value in the tree: a name, a state, a field's value. */
-export type AxValue = {type: string; value?: string | number | boolean};
+type AxValue = {type: string; value?: string | number | boolean};
 
 /** A node of the tree, with what of it the outline reads. */
 export type AxNode = {
@@ -30,61 +26,15 @@ export type AxNode = {
 const SKIPPED = new Set(['InlineTextBox', 'ListMarker', 'LineBreak']);
 
 // Written even with no name, for the shape they give what is in them.
-const STRUCTURE = new Set([
-	'list',
-	'listitem',
-	'table',
-	'grid',
-	'treegrid',
-	'row',
-	'cell',
-	'gridcell',
-	'columnheader',
-	'rowheader',
-	'form',
-	'search',
-	'navigation',
-	'main',
-	'banner',
-	'contentinfo',
-	'complementary',
-	'dialog',
-	'alertdialog',
-	'alert',
-	'menu',
-	'menubar',
-	'tablist',
-	'tabpanel',
-	'tree',
-	'listbox',
-	'paragraph',
-	'article',
-	'blockquote',
-	'figure',
-	'heading',
-]);
+const STRUCTURE = new Set(
+	`list listitem table grid treegrid row cell gridcell columnheader rowheader form search navigation main banner contentinfo complementary
+	dialog alertdialog alert menu menubar tablist tabpanel tree listbox paragraph article blockquote figure heading`.split(/\s+/),
+);
 
-// What can be acted on, focusable or not; anything else focusable is too.
-const ACTIONABLE = new Set([
-	'link',
-	'button',
-	'textbox',
-	'searchbox',
-	'combobox',
-	'checkbox',
-	'radio',
-	'switch',
-	'slider',
-	'spinbutton',
-	'option',
-	'menuitem',
-	'menuitemcheckbox',
-	'menuitemradio',
-	'tab',
-	'treeitem',
-	'listbox',
-	'DisclosureTriangle',
-]);
+// What can be acted on, focusable or not.
+const ACTIONABLE = new Set(
+	'link button textbox searchbox combobox checkbox radio switch slider spinbutton option menuitem menuitemcheckbox menuitemradio tab treeitem listbox DisclosureTriangle'.split(' '),
+);
 
 // Fields whose content is their value: what Chrome puts inside them repeats it.
 const TEXT_FIELDS = new Set(['textbox', 'searchbox', 'spinbutton']);
@@ -98,15 +48,10 @@ const MAX_NAME = 300;
 // role and name alone, nothing to act on, no state, no address: a row of bare cells is one line.
 type Item = {kind: 'text'; text: string} | {kind: 'node'; head: string; role: string; name: string; bare: boolean; children: Item[]};
 
-function squash(text: string): string {
-	return text.replace(/\s+/g, ' ').trim();
-}
-
 function textOf(value: AxValue | undefined): string {
-	if (value?.value === undefined) {
-		return '';
-	}
-	return squash(String(value.value));
+	return String(value?.value ?? '')
+		.replace(/\s+/g, ' ')
+		.trim();
 }
 
 function property(node: AxNode, name: string): string | number | boolean | undefined {
@@ -135,39 +80,20 @@ function addressOf(url: string, pageUrl: string): string | null {
 // The states that matter, as Playwright writes them: a heading's level, checked, disabled,
 // expanded or collapsed, selected, pressed, required.
 function statesOf(node: AxNode, role: string): string[] {
-	const states: string[] = [];
 	const level = property(node, 'level');
-	if (role === 'heading' && level !== undefined) {
-		states.push(`level=${level}`);
-	}
 	const checked = String(property(node, 'checked'));
-	if (checked === 'true') {
-		states.push('checked');
-	}
-	if (checked === 'mixed') {
-		states.push('checked=mixed');
-	}
-	if (property(node, 'disabled') === true) {
-		states.push('disabled');
-	}
 	const expanded = property(node, 'expanded');
-	if (expanded !== undefined) {
-		states.push(expanded === true ? 'expanded' : 'collapsed');
-	}
-	if (property(node, 'selected') === true) {
-		states.push('selected');
-	}
-	if (String(property(node, 'pressed')) === 'true') {
-		states.push('pressed');
-	}
-	if (property(node, 'required') === true) {
-		states.push('required');
-	}
-	return states;
-}
-
-function isActionable(node: AxNode, role: string): boolean {
-	return ACTIONABLE.has(role) || property(node, 'focusable') === true;
+	const states = [
+		role === 'heading' && level !== undefined ? `level=${level}` : '',
+		checked === 'true' ? 'checked' : '',
+		checked === 'mixed' ? 'checked=mixed' : '',
+		property(node, 'disabled') === true ? 'disabled' : '',
+		expanded === undefined ? '' : expanded === true ? 'expanded' : 'collapsed',
+		property(node, 'selected') === true ? 'selected' : '',
+		String(property(node, 'pressed')) === 'true' ? 'pressed' : '',
+		property(node, 'required') === true ? 'required' : '',
+	];
+	return states.filter((state) => state !== '');
 }
 
 // Text beside text is one line: Chrome cuts a sentence wherever its markup changes, as around a
@@ -223,7 +149,8 @@ function itemsOf(tree: Tree, node: AxNode): Item[] {
 		return children;
 	}
 	const name = textOf(node.name);
-	const ref = isActionable(node, role) ? node.backendDOMNodeId : undefined;
+	// What can be acted on: the roles above, and anything focusable.
+	const ref = ACTIONABLE.has(role) || property(node, 'focusable') === true ? node.backendDOMNodeId : undefined;
 	if (name === '' && ref === undefined && !STRUCTURE.has(role)) {
 		return children;
 	}
@@ -283,14 +210,6 @@ export function outlineLines(nodes: AxNode[], pageUrl: string): string[] {
 	return lines;
 }
 
-function piecesOf(line: string, size: number): string[] {
-	const pieces: string[] = [];
-	for (let start = 0; start < line.length; start += size) {
-		pieces.push(line.slice(start, start + size));
-	}
-	return pieces;
-}
-
 /**
  * The lines in parts of at most `size` characters each, cut between lines; a line longer than a
  * part is cut where it has to be. One part, empty, for no lines.
@@ -298,7 +217,7 @@ function piecesOf(line: string, size: number): string[] {
 export function cutIntoParts(lines: string[], size: number): string[] {
 	const parts: string[] = [];
 	let current = '';
-	for (const line of lines.flatMap((whole) => piecesOf(whole, size))) {
+	for (const line of lines.flatMap((whole) => Array.from({length: Math.ceil(whole.length / size)}, (_, at) => whole.slice(at * size, (at + 1) * size)))) {
 		if (current !== '' && current.length + 1 + line.length > size) {
 			parts.push(current);
 			current = '';

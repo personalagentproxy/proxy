@@ -7,12 +7,9 @@ import {BROWSER_PAGE_CHARACTERS} from '@proxy/integrations';
 import {cutIntoParts, describePage, outlineLines} from './outline';
 
 /**
- * A page as an agent's tools see it, in a profile's browser reached anew on each call: "the page"
- * is the task's tab's (sessions.ts), the newest of its own, since sites open new tabs. Going
- * somewhere waits for the document,
- * then a moment for the network to go quiet; reading it is its accessibility tree as an outline
- * (outline.ts). An agent opens any web page, over https or http, by its whole address or a path
- * from the page the tab is at. Acting on the page is act.ts's.
+ * The task's tab's page (sessions.ts) as an agent's tools see it: going to any web page, by its
+ * whole address or a path from the page the tab is at, waits for the document, then a moment for
+ * the network to go quiet; reading it is its accessibility tree as an outline (outline.ts).
  */
 
 // How long going somewhere may take before it is given up, and how long after the document a
@@ -51,14 +48,10 @@ function notWebPageError(asked: string): ApiError {
 // A host and what follows it, written without a scheme (`amazon.com/orders`), as that page over
 // https; null for anything else, as a path (`orders/2`) or an address with a sign-in in it.
 function bareAddress(asked: string): string | null {
-	const whole = `https://${asked}`;
-	if (PATH.test(asked) || !URL.canParse(whole)) {
-		return null;
-	}
-	const url = new URL(whole);
-	const labels = url.hostname.split('.');
+	const url = PATH.test(asked) ? null : URL.parse(`https://${asked}`);
+	const labels = url?.hostname.split('.') ?? [];
 	const named = labels.length > 1 && TOP_LEVEL.test(labels.at(-1) ?? '') && labels.every((label) => LABEL.test(label));
-	if (!named || url.username !== '' || url.password !== '') {
+	if (url === null || !named || url.username !== '' || url.password !== '') {
 		return null;
 	}
 	return url.href;
@@ -106,11 +99,8 @@ export function addressOf(asked: string, current: string | null): Result<string,
 	if (current === null || !fromPage) {
 		return Err(ApiErr.validationError(`${trimmed} is a path, but the tab is at no web page to go on from: give a whole address, such as https://example.org/orders.`));
 	}
-	if (!URL.canParse(trimmed, current)) {
-		return Err(notWebPageError(trimmed));
-	}
-	const address = new URL(trimmed, current);
-	if (!isWebPage(address.href)) {
+	const address = URL.parse(trimmed, current);
+	if (address === null || !isWebPage(address.href)) {
 		return Err(notWebPageError(trimmed));
 	}
 	return Ok(address.href);

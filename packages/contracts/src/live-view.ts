@@ -1,18 +1,12 @@
 import {z} from 'zod';
 
 /**
- * A browser profile's live view: a tab of its browser a person drives, shown in the web app as
- * the api streams it, over a WebSocket at
- * `/api/orgs/:org/connections/:connectionId/browser/tabs/:tabId/live`, open to anyone the
- * connection is shared with, its owner among them, while the tab is one they drive: their own, or
- * one an agent handed over, which several may watch and drive at once, the browser being one. A tab
- * the shown one opens, as a sign-in's popup, is shown in its place until it closes. What the person
- * does counts as a use of the tab, keeping it open. The api sends each picture of the
- * page as a binary message, a JPEG at the browser's own size, and what else changes as JSON
- * (`liveViewEventSchema`); the web app sends what the person does as JSON (`liveViewInputSchema`),
- * in the browser's pixels. The view ends with an `ended` event once the tab is no longer the
- * person's, closed or given back, and the socket closes; a socket closed without one, as the api
- * restarting, is opened again.
+ * A browser profile's live view: a tab a person drives, streamed by the api over a WebSocket at
+ * `liveViewPath`. The api sends each picture of the page as a binary message, a JPEG at the
+ * browser's own size, and what else changes as JSON (`liveViewEventSchema`); the web app sends what
+ * the person does as JSON (`liveViewInputSchema`), in the browser's pixels. The view ends with an
+ * `ended` event and the socket closes; a socket closed without one, as the api restarting, is
+ * opened again.
  */
 
 // The modifier keys held, as the Chrome DevTools Protocol counts them: Alt 1, Control 2, Meta 4, Shift 8.

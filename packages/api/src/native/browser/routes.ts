@@ -3,7 +3,7 @@ import {Err, type Result} from 'ts-results-es';
 import {ApiErr, type ApiError, Do, parseSchema} from '@proxy/utils';
 import {createConnection} from '@proxy/db/connection';
 import {BROWSER_DEFAULT_ACTIONS, BROWSER_INTEGRATION_ID} from '@proxy/integrations';
-import {type BrowserTabView, type BrowserView, type Connection, createProfileBodySchema} from '@proxy/contracts/connections';
+import {type BrowserView, type Connection, createProfileBodySchema} from '@proxy/contracts/connections';
 
 import {respond} from '../../connections/connection-response';
 import {requireConnection, type StoredConnectionRow} from '../../connections/managed';
@@ -11,17 +11,12 @@ import {ownership} from '../../connections/ownership';
 import type {AuthenticatedRequest} from '../../server/middleware/require-auth';
 import {requireViewer, type OrgViewer} from '../../utils/user-org';
 import {browserOffered} from './profiles';
-import {browserView, closePersonsTab, finishPersonsTab, openTabForPerson} from './sessions';
+import {browserView, finishPersonsTab, openTabForPerson} from './sessions';
 
 /**
- * A browser profile's routes: making one beside the member's own, named, as a vault is made, and
- * the tabs of its browser on the connection's page, for everyone the profile is shared with, its
- * owner among them, as they all use it: each opens tabs of their own to sign in to sites in, going
- * wherever they like with the live view's address bar, theirs alone to see and close, and any of
- * them takes the tab an agent hands over for a step only a person can do, and gives it back, while
- * the tabs tasks browse in, and other members' own, are shown as in use. A sign-in made in a tab is
- * the profile's, for agents and every member it is shared with alike. Deleting, renaming, sharing
- * or moving the profile stays its owner's, as any connection's does.
+ * A browser profile's routes: making one, as a vault is made, and the tabs of its browser on the
+ * connection's page, for everyone the profile is shared with (sessions.ts). Deleting, renaming,
+ * sharing or moving it stays its owner's, as any connection's does.
  */
 
 export const NOT_OFFERED = 'Browser profiles are not offered here.';
@@ -71,7 +66,7 @@ export function handleCreateProfileRoute(request: AuthenticatedRequest): Promise
 }
 
 /** `POST …/connections/:connectionId/browser/tabs`: a tab of the member's own in the profile's browser, on a blank page, to sign in to sites in; the browser started where none runs. */
-export function handleOpenTabRoute(request: AuthenticatedRequest): Promise<Result<BrowserTabView, ApiError>> {
+export function handleOpenTabRoute(request: AuthenticatedRequest): Promise<Result<{id: string}, ApiError>> {
 	return Do(async ($) => {
 		const {viewer, connection} = $(await requestedProfile(request));
 		if (!(await browserOffered(viewer))) {
@@ -89,23 +84,19 @@ export function handleGetBrowserRoute(request: AuthenticatedRequest): Promise<Re
 	});
 }
 
-/**
- * `POST …/connections/:connectionId/browser/tabs/:tabId/done`: the member done with a tab they
- * drive, what the browser holds saved as the profile's, and their own tab closed, or one handed
- * over given back to the agent that handed it over; the connection.
- */
-export function handleFinishTabRoute(request: AuthenticatedRequest): Promise<Result<Connection, ApiError>> {
+function finishTab(request: AuthenticatedRequest, giveBack: boolean): Promise<Result<void, ApiError>> {
 	return Do(async ($) => {
 		const {viewer, connection} = $(await requestedProfile(request));
-		const credential = $(await finishPersonsTab(connection, request.params.tabId ?? '', viewer.userId));
-		return $(await respond({...connection, credential, credentialRejectedAt: null}));
+		$(await finishPersonsTab(connection, request.params.tabId ?? '', viewer.userId, giveBack));
 	});
+}
+
+/** `POST …/connections/:connectionId/browser/tabs/:tabId/done`: what the browser holds saved as the profile's, and the member's own tab closed, or one handed over given back to its agent. */
+export function handleFinishTabRoute(request: AuthenticatedRequest): Promise<Result<void, ApiError>> {
+	return finishTab(request, true);
 }
 
 /** `DELETE …/connections/:connectionId/browser/tabs/:tabId`: a tab the member drives closed, their own or one handed over, saving what the browser holds first, as every close does. */
 export function handleCloseTabRoute(request: AuthenticatedRequest): Promise<Result<void, ApiError>> {
-	return Do(async ($) => {
-		const {viewer, connection} = $(await requestedProfile(request));
-		$(await closePersonsTab(connection, request.params.tabId ?? '', viewer.userId));
-	});
+	return finishTab(request, false);
 }

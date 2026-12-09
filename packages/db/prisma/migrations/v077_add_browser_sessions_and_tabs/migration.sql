@@ -12,7 +12,6 @@ CREATE TABLE "BrowserSession" (
     "connectionId" TEXT NOT NULL,
     "backendId" TEXT NOT NULL,
     "backendRef" TEXT NOT NULL,
-    "lastUsedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "BrowserSession_pkey" PRIMARY KEY ("id")
@@ -33,14 +32,20 @@ CREATE TABLE "BrowserTab" (
     CONSTRAINT "BrowserTab_pkey" PRIMARY KEY ("id")
 );
 
+-- CreateTable
+CREATE TABLE "BrowserProfileLock" (
+    "connectionId" TEXT NOT NULL,
+    "holder" TEXT NOT NULL,
+    "heldUntil" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "BrowserProfileLock_pkey" PRIMARY KEY ("connectionId")
+);
+
 -- CreateIndex
 CREATE UNIQUE INDEX "BrowserSession_connectionId_key" ON "BrowserSession"("connectionId");
 
 -- CreateIndex
 CREATE INDEX "BrowserSession_orgId_idx" ON "BrowserSession"("orgId");
-
--- CreateIndex
-CREATE INDEX "BrowserSession_lastUsedAt_idx" ON "BrowserSession"("lastUsedAt");
 
 -- CreateIndex
 CREATE INDEX "BrowserTab_heldByTaskId_idx" ON "BrowserTab"("heldByTaskId");

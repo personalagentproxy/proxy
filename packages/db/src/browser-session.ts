@@ -1,271 +1,190 @@
-import type {BrowserController} from '@prisma/client';
-import type {Result} from 'ts-results-es';
+import {randomUUID} from 'node:crypto';
+import {setTimeout as sleep} from 'node:timers/promises';
 
-import {type ApiError, Do, wrapDb} from '@proxy/utils';
+import {Prisma, type BrowserSession, type BrowserTab} from '@prisma/client';
+import {Err, type Result} from 'ts-results-es';
+
+import {ApiErr, type ApiError, Do, wrapDb} from '@proxy/utils';
 
 import {db} from '.';
 
 /**
- * Browser sessions and their tabs (schema.prisma BrowserSession, BrowserTab): the browser open on
- * a browser profile, at most one a profile, kept as its backend's ref, and its tabs, each a task's
- * or a member's own, by the id the browser gives it. The api's native/browser module reads and
- * writes them. There are no foreign keys: a tab's row is recorded, and a browser's removed as its
- * last tab closed, each holding the browser's row while it does, so a tab is never recorded in a
- * browser on its way out, nor a browser removed as a tab is recorded in it. Opening a browser is
- * fenced on the connection having none, so two requests opening one at once never both keep one;
- * recording a tab, on its browser having no row for it, so a tab two calls find at once is one's.
- * Handing a task's tab over is fenced on the task it is held by, and giving it back on its
- * being handed over, so a tab closed or given back meanwhile is neither; the sweeper removes a tab
- * only as it listed it, so one used since is kept.
+ * A browser profile's browser and its tabs (schema.prisma BrowserSession, BrowserTab): the browser
+ * open on the profile, at most one, kept as its backend's ref, and its tabs, each a task's or a
+ * member's own, by the id the browser gives it. The api's native/browser module reads them as they
+ * are, and changes what the browser is, starting or closing it, opening, closing or handing over a
+ * tab, holding the profile's lease (`withProfileLock`), one change at a time.
  */
 
-export type BrowserSessionRow = {
-	id: string;
-	orgId: string;
-	connectionId: string;
-	backendId: string;
-	backendRef: string;
-	lastUsedAt: Date;
-	createdAt: Date;
-};
+export type BrowserSessionRow = BrowserSession;
 
-export type BrowserTabRow = {
-	id: string;
-	sessionId: string;
-	targetId: string;
-	heldByTaskId: string | null;
-	// The member whose own tab it is; null for a task's.
-	openedByUserId: string | null;
-	controller: BrowserController;
-	reason: string | null;
-	lastUsedAt: Date;
-	createdAt: Date;
-};
+export type BrowserTabRow = BrowserTab;
 
-const browserSessionSelect = {
-	id: true,
-	orgId: true,
-	connectionId: true,
-	backendId: true,
-	backendRef: true,
-	lastUsedAt: true,
-	createdAt: true,
-} as const;
-
-const browserTabSelect = {
-	id: true,
-	sessionId: true,
-	targetId: true,
-	heldByTaskId: true,
-	openedByUserId: true,
-	controller: true,
-	reason: true,
-	lastUsedAt: true,
-	createdAt: true,
-} as const;
-
-/** The connection's session, `Ok(null)` for none. */
-export function getBrowserSession(
-	connectionId: string,
-): Promise<Result<BrowserSessionRow | null, ApiError>> {
-	return wrapDb(() =>
-		db.browserSession.findUnique({where: {connectionId}, select: browserSessionSelect}),
-	);
-}
+export type NewBrowserTab = Pick<
+	BrowserTabRow,
+	'targetId' | 'heldByTaskId' | 'openedByUserId' | 'controller'
+>;
 
 /**
- * The session's row, with the browser the backend made for it under the id it was given;
- * `Ok(null)` where the connection has one already, opened by another request meanwhile.
+ * Since when the sweeper counts what is unused as left: an agent's tab, a person's tab (their own
+ * or one handed over), and a browser with no tabs at all.
  */
-export function createBrowserSession(data: {
-	id: string;
-	orgId: string;
-	connectionId: string;
-	backendId: string;
-	backendRef: string;
-}): Promise<Result<BrowserSessionRow | null, ApiError>> {
-	return Do(async ($) => {
-		const {count} = $(
-			await wrapDb(() => db.browserSession.createMany({data, skipDuplicates: true})),
-		);
-		if (count === 0) {
-			return null;
-		}
-		return $(await getBrowserSession(data.connectionId));
-	});
+export type LeftSince = {agentsTab: Date; personsTab: Date; emptyBrowser: Date};
+
+const firstOpenedFirst = [
+	{createdAt: 'asc'},
+	{id: 'asc'},
+] satisfies Prisma.BrowserTabOrderByWithRelationInput[];
+
+// Whether the tab `t` is left: an agent's unused a while, or whose task is finished, never taken up
+// again; a person's unused for longer.
+function leftTab(since: LeftSince): Prisma.Sql {
+	return Prisma.sql`((t."controller" = 'agent' AND (t."lastUsedAt" < ${since.agentsTab}
+			OR EXISTS (SELECT 1 FROM "AgentTask" k WHERE k."id" = t."heldByTaskId" AND k."finishedAt" IS NOT NULL)))
+		OR (t."controller" = 'person' AND t."lastUsedAt" < ${since.personsTab}))`;
 }
 
-/** Notes a use of the session, for the sweeper. */
-export function touchBrowserSession(sessionId: string): Promise<Result<void, ApiError>> {
-	return wrapDb(async () => {
-		await db.browserSession.updateMany({where: {id: sessionId}, data: {lastUsedAt: new Date()}});
-	});
-}
-
-/**
- * Removes the session's row and its tabs'; `Ok(false)` where it was gone already, closed by
- * another request.
- */
-export function deleteBrowserSession(sessionId: string): Promise<Result<boolean, ApiError>> {
-	return Do(async ($) => {
-		const [, {count}] = $(
-			await wrapDb(() =>
-				db.$transaction([
-					db.browserTab.deleteMany({where: {sessionId}}),
-					db.browserSession.deleteMany({where: {id: sessionId}}),
-				]),
-			),
-		);
-		return count > 0;
-	});
-}
-
-/**
- * Removes the session's row where it has no tabs, as its browser closes once its last tab did,
- * holding it as it looks, as a tab being recorded in it does; `Ok(false)` where it was gone
- * already, or a tab was recorded in it meanwhile, which keeps it.
- */
-export function deleteBrowserSessionWithoutTabs(
-	sessionId: string,
-): Promise<Result<boolean, ApiError>> {
-	return wrapDb(() =>
-		db.$transaction(async (tx) => {
-			const held = await tx.$queryRaw<
-				Array<{id: string}>
-			>`SELECT "id" FROM "BrowserSession" WHERE "id" = ${sessionId} FOR UPDATE`;
-			if (held.length === 0) {
-				return false;
-			}
-			if ((await tx.browserTab.count({where: {sessionId}})) > 0) {
-				return false;
-			}
-			await tx.browserSession.deleteMany({where: {id: sessionId}});
-			return true;
-		}),
-	);
-}
-
-/** The sessions with no tabs and nothing done in them since `before`, oldest first, for the sweeper. */
-export function listBrowserSessionsWithoutTabs(
-	before: Date,
-	limit: number,
-): Promise<Result<BrowserSessionRow[], ApiError>> {
-	return wrapDb(() =>
-		db.browserSession.findMany({
-			where: {lastUsedAt: {lt: before}, tabs: {none: {}}},
-			select: browserSessionSelect,
-			orderBy: {lastUsedAt: 'asc'},
-			take: limit,
-		}),
-	);
-}
-
-/** The sessions of the ids, for the sweeper to close tabs of. */
-export function listBrowserSessionsByIds(
-	sessionIds: string[],
-): Promise<Result<BrowserSessionRow[], ApiError>> {
-	return wrapDb(() =>
-		db.browserSession.findMany({where: {id: {in: sessionIds}}, select: browserSessionSelect}),
-	);
-}
-
-/** The session's tabs, the first opened first. */
-export function listBrowserTabs(sessionId: string): Promise<Result<BrowserTabRow[], ApiError>> {
-	return wrapDb(() =>
-		db.browserTab.findMany({
-			where: {sessionId},
-			select: browserTabSelect,
-			orderBy: [{createdAt: 'asc'}, {id: 'asc'}],
-		}),
-	);
-}
-
-/** The tab of the session by its id, `Ok(null)` for none. */
-export function getBrowserTab(
-	sessionId: string,
-	tabId: string,
-): Promise<Result<BrowserTabRow | null, ApiError>> {
-	return wrapDb(() =>
-		db.browserTab.findFirst({where: {id: tabId, sessionId}, select: browserTabSelect}),
-	);
-}
-
-/**
- * What came of recording a tab: its row; `taken` where the browser's tab has one already, recorded
- * by another request meanwhile; `closed` where the browser's row is gone, its last tab closed
- * meanwhile, so the browser is on its way out.
- */
-export type RecordedTab = BrowserTabRow | 'taken' | 'closed';
-
-/**
- * The row of a tab of the session's browser, a task's or a member's own, recorded holding the
- * browser's row, so it is never removed meanwhile.
- */
-export function createBrowserTab(data: {
-	sessionId: string;
-	targetId: string;
-	heldByTaskId: string | null;
-	openedByUserId: string | null;
-	controller: BrowserController;
-}): Promise<Result<RecordedTab, ApiError>> {
-	return wrapDb(() =>
-		db.$transaction(async (tx): Promise<RecordedTab> => {
-			const held = await tx.$queryRaw<
-				Array<{id: string}>
-			>`SELECT "id" FROM "BrowserSession" WHERE "id" = ${data.sessionId} FOR UPDATE`;
-			if (held.length === 0) {
-				return 'closed';
-			}
-			const {count} = await tx.browserTab.createMany({data, skipDuplicates: true});
-			if (count === 0) {
-				return 'taken';
-			}
-			return tx.browserTab.findUniqueOrThrow({
-				where: {sessionId_targetId: {sessionId: data.sessionId, targetId: data.targetId}},
-				select: browserTabSelect,
-			});
-		}),
-	);
-}
-
-/**
- * Hands a task's tab over to people, the person or everyone the profile is shared with, with why,
- * the task holding it keeping it; `Ok(false)` where it is no longer that task's agent's tab, closed
- * or handed over meanwhile.
- */
-export function handOverBrowserTab(
-	tabId: string,
-	taskId: string,
-	reason: string,
-): Promise<Result<boolean, ApiError>> {
-	return Do(async ($) => {
-		const {count} = $(
-			await wrapDb(() =>
+/** The profile's browser's rows, read and written as they are. */
+export function profileRows(connectionId: string) {
+	return {
+		/** The profile's browser, `Ok(null)` for none. */
+		session: () => wrapDb(() => db.browserSession.findUnique({where: {connectionId}})),
+		/** The row of the browser the backend made under the id given. */
+		startSession: (data: Omit<BrowserSessionRow, 'connectionId' | 'createdAt'>) =>
+			wrapDb(() => db.browserSession.create({data: {...data, connectionId}})),
+		/** Removes the browser's row and its tabs'. */
+		endSession: (sessionId: string) =>
+			wrapDb(async () => {
+				await db.browserTab.deleteMany({where: {sessionId}});
+				await db.browserSession.deleteMany({where: {id: sessionId}});
+			}),
+		/** The browser's tabs, the first opened first. */
+		tabs: (sessionId: string) =>
+			wrapDb(() => db.browserTab.findMany({where: {sessionId}, orderBy: firstOpenedFirst})),
+		/** The tab of the profile's browser by its id, `Ok(null)` for none. */
+		tab: (tabId: string) =>
+			wrapDb(() => db.browserTab.findFirst({where: {id: tabId, session: {connectionId}}})),
+		/**
+		 * The rows of the tabs, recorded where they had none, the first opened first; none where the
+		 * browser's row is gone.
+		 */
+		recordTabs: (sessionId: string, tabs: NewBrowserTab[]) =>
+			wrapDb(async () => {
+				if ((await db.browserSession.count({where: {id: sessionId}})) === 0) {
+					return [];
+				}
+				const data = tabs.map((tab) => ({...tab, sessionId}));
+				await db.browserTab.createMany({data, skipDuplicates: true});
+				return db.browserTab.findMany({
+					where: {sessionId, targetId: {in: tabs.map((tab) => tab.targetId)}},
+					orderBy: firstOpenedFirst,
+				});
+			}),
+		/**
+		 * Deletes the tabs' rows, with `since` only those still left as it says, as one used since
+		 * isn't; the ids of those deleted.
+		 */
+		deleteTabs: (tabIds: string[], since?: LeftSince) =>
+			wrapDb(async () => {
+				if (tabIds.length === 0) {
+					return [];
+				}
+				const left = since === undefined ? Prisma.sql`TRUE` : leftTab(since);
+				const deleted = await db.$queryRaw<Array<{id: string}>>`DELETE FROM "BrowserTab" t
+					WHERE t."id" IN (${Prisma.join(tabIds)}) AND ${left} RETURNING t."id"`;
+				return deleted.map(({id}) => id);
+			}),
+		/** Hands the task's tab to people, with why; `Ok(false)` where it is not that task's agent's. */
+		handOver: (tabId: string, taskId: string, reason: string) =>
+			changed(
 				db.browserTab.updateMany({
 					where: {id: tabId, controller: 'agent', heldByTaskId: taskId},
 					data: {controller: 'person', reason, lastUsedAt: new Date()},
 				}),
 			),
-		);
-		return count > 0;
-	});
-}
-
-/**
- * Gives a tab handed over back to the task that holds it, its use noted as now;
- * `Ok(false)` where it is no longer one handed over, closed or given back meanwhile.
- */
-export function handBackBrowserTab(tabId: string): Promise<Result<boolean, ApiError>> {
-	return Do(async ($) => {
-		const {count} = $(
-			await wrapDb(() =>
+		/** Gives a tab handed over back to its task's agent; `Ok(false)` where it is not one handed over. */
+		handBack: (tabId: string) =>
+			changed(
 				db.browserTab.updateMany({
 					where: {id: tabId, controller: 'person', heldByTaskId: {not: null}},
 					data: {controller: 'agent', reason: null, lastUsedAt: new Date()},
 				}),
 			),
+		/** The profile's credential, what was saved of its sign-ins; null for none. */
+		credential: () =>
+			wrapDb(async () => {
+				const row = await db.connection.findUnique({
+					where: {id: connectionId},
+					select: {credential: true},
+				});
+				return row?.credential ?? null;
+			}),
+		saveCredential: (credential: string) =>
+			wrapDb(async () => {
+				await db.connection.updateMany({
+					where: {id: connectionId},
+					data: {credential, credentialRejectedAt: null},
+				});
+			}),
+	};
+}
+
+function changed(update: Promise<{count: number}>): Promise<Result<boolean, ApiError>> {
+	return Do(async ($) => $(await wrapDb(() => update)).count > 0);
+}
+
+/** A profile's browser's rows. */
+export type ProfileRows = ReturnType<typeof profileRows>;
+
+// How long a change to a profile's browser holds its lease at most, longer than the longest, each of
+// whose steps over the network gives up on its own: starting a browser, reaching one gone, making
+// another and reaching it (30 s each), connecting (15 s), restoring (30 s), disconnecting (10 s), and
+// on failure closing it (30 s), under 3 minutes. A lease whose holder died lapses then.
+const LEASE = Prisma.raw(`interval '5 minutes'`);
+// The database's time, in UTC as Prisma keeps DateTime: one clock for every instance.
+const NOW = Prisma.raw(`(now() AT TIME ZONE 'UTC')`);
+// How long a change waits for the lease another holds before the browser is said to be busy.
+const WAIT_MS = 30_000;
+
+// Takes the profile's lease for `holder` where no one holds it, or whoever did let it lapse.
+function takeLease(connectionId: string, holder: string): Promise<Result<boolean, ApiError>> {
+	return wrapDb(async () => {
+		const taken = await db.$queryRaw<Array<{holder: string}>>`
+			INSERT INTO "BrowserProfileLock" ("connectionId", "holder", "heldUntil") VALUES (${connectionId}, ${holder}, ${NOW} + ${LEASE})
+			ON CONFLICT ("connectionId") DO UPDATE SET "holder" = EXCLUDED."holder", "heldUntil" = EXCLUDED."heldUntil"
+			WHERE "BrowserProfileLock"."heldUntil" < ${NOW}
+			RETURNING "holder"`;
+		return taken.length > 0;
+	});
+}
+
+/**
+ * What `use` came to holding the profile's lease, so changes to its browser are made one after the
+ * other: waited for up to half a minute, then refused as busy; released however `use` ends. Nothing
+ * of the database is held meanwhile, so `use` reaches the browser over the network (LEASE).
+ */
+export function withProfileLock<T>(
+	connectionId: string,
+	use: (rows: ProfileRows) => Promise<Result<T, ApiError>>,
+): Promise<Result<T, ApiError>> {
+	return Do(async ($) => {
+		const holder = randomUUID();
+		const giveUpAt = Date.now() + WAIT_MS;
+		let pause = 25;
+		while (!$(await takeLease(connectionId, holder))) {
+			if (Date.now() > giveUpAt) {
+				return $(Err(ApiErr.conflict('The browser is busy. Try again in a moment.')));
+			}
+			await sleep(pause);
+			pause = Math.min(pause * 2, 1_000);
+		}
+		const release = () =>
+			wrapDb(() => db.browserProfileLock.deleteMany({where: {connectionId, holder}}));
+		return $(
+			await Promise.resolve()
+				.then(() => use(profileRows(connectionId)))
+				.finally(release),
 		);
-		return count > 0;
 	});
 }
 
@@ -276,95 +195,20 @@ export function touchBrowserTab(tabId: string): Promise<Result<void, ApiError>> 
 	});
 }
 
-/** Removes the tabs' rows, those gone already left gone. */
-export function deleteBrowserTabs(tabIds: string[]): Promise<Result<void, ApiError>> {
-	return wrapDb(async () => {
-		await db.browserTab.deleteMany({where: {id: {in: tabIds}}});
-	});
-}
-
 /**
- * Removes the rows of the tabs the sweeper listed, each only as it was listed, driven by the same
- * one and used last when it was; the ids of those removed, the rest used, handed over or given back
- * since, or gone.
+ * The connections whose browser has tabs left, or has had none since it opened before
+ * `since.emptyBrowser`, the oldest browser first, for the sweeper.
  */
-export function deleteBrowserTabsAsListed(
-	listed: Array<Pick<BrowserTabRow, 'id' | 'controller' | 'lastUsedAt'>>,
+export function listProfilesToSweep(
+	since: LeftSince,
+	limit: number,
 ): Promise<Result<string[], ApiError>> {
-	return Do(async ($) => {
-		if (listed.length === 0) {
-			return [];
-		}
-		const deleted = $(
-			await wrapDb(() =>
-				db.$transaction(
-					listed.map(({id, controller, lastUsedAt}) =>
-						db.browserTab.deleteMany({where: {id, controller, lastUsedAt}}),
-					),
-				),
-			),
-		);
-		return listed.filter((_tab, index) => (deleted[index]?.count ?? 0) > 0).map(({id}) => id);
-	});
-}
-
-/** The tabs `controller` drives with nothing done in them since `before`, oldest first, for the sweeper. */
-export function listIdleBrowserTabs(
-	controller: BrowserController,
-	before: Date,
-	limit: number,
-): Promise<Result<BrowserTabRow[], ApiError>> {
-	return wrapDb(() =>
-		db.browserTab.findMany({
-			where: {controller, lastUsedAt: {lt: before}},
-			select: browserTabSelect,
-			orderBy: {lastUsedAt: 'asc'},
-			take: limit,
-		}),
-	);
-}
-
-/**
- * The agents' tabs whose task was finished, for the sweeper: a finished task's tabs are never
- * taken up again, the next task opening its own. Handed over, they wait for the people they were handed to.
- */
-export function listBrowserTabsOfFinishedTasks(
-	limit: number,
-): Promise<Result<BrowserTabRow[], ApiError>> {
-	return Do(async ($) => {
-		const held = $(
-			await wrapDb(() =>
-				db.browserTab.findMany({
-					where: {controller: 'agent', heldByTaskId: {not: null}},
-					select: {heldByTaskId: true},
-					distinct: ['heldByTaskId'],
-				}),
-			),
-		);
-		const taskIds = held.flatMap(({heldByTaskId}) => (heldByTaskId === null ? [] : [heldByTaskId]));
-		if (taskIds.length === 0) {
-			return [];
-		}
-		const finished = $(
-			await wrapDb(() =>
-				db.agentTask.findMany({
-					where: {id: {in: taskIds}, finishedAt: {not: null}},
-					select: {id: true},
-				}),
-			),
-		);
-		if (finished.length === 0) {
-			return [];
-		}
-		return $(
-			await wrapDb(() =>
-				db.browserTab.findMany({
-					where: {controller: 'agent', heldByTaskId: {in: finished.map(({id}) => id)}},
-					select: browserTabSelect,
-					orderBy: {lastUsedAt: 'asc'},
-					take: limit,
-				}),
-			),
-		);
+	return wrapDb(async () => {
+		const found = await db.$queryRaw<Array<{connectionId: string}>>`
+			SELECT s."connectionId" FROM "BrowserSession" s
+			WHERE EXISTS (SELECT 1 FROM "BrowserTab" t WHERE t."sessionId" = s."id" AND ${leftTab(since)})
+				OR (s."createdAt" < ${since.emptyBrowser} AND NOT EXISTS (SELECT 1 FROM "BrowserTab" t WHERE t."sessionId" = s."id"))
+			ORDER BY s."createdAt" LIMIT ${limit}`;
+		return found.map(({connectionId}) => connectionId);
 	});
 }
