@@ -50,7 +50,7 @@ const all = {search: null, page: null, filter: null, parent: null};
 
 const at = (minute: number) => new Date(Date.UTC(2026, 9, 21, 10, minute));
 
-// A thread as a list of the member's has it: stopped, waiting for them, its summary current.
+// A thread as a list of the member's has it, something said in it a moment after it opened.
 function listed(over: Partial<MemberThreadRow> = {}): MemberThreadRow {
 	return {
 		id: 'thread-1',
@@ -58,10 +58,7 @@ function listed(over: Partial<MemberThreadRow> = {}): MemberThreadRow {
 		personaName: 'Finance',
 		title: 'Pricing review with Dana',
 		createdAt: at(0),
-		state: {kind: 'stopped'},
-		standing: {waitingForMember: true, summary: 'Asks which day suits Dana.', summarySeq: 2, archived: false},
-		alerts: 0,
-		last: {seq: 2, pending: false, createdAt: at(2)},
+		last: {createdAt: at(2)},
 		...over,
 	};
 }
@@ -74,12 +71,12 @@ beforeEach(() => {
 });
 
 describe('the Chat connection’s threads', () => {
-	test('are the member’s, whoever reads them through the connection, each with whom it is with, where it stands, its summary and its page in Chat', async () => {
+	test('are the member’s, whoever reads them through the connection, each with whom it is with, when something was last said in it and its page in Chat', async () => {
 		const {threadsConnector} = await import('./connector');
 
 		const page = (await threadsConnector.list(threads, all)).unwrap();
 
-		expect(listMemberThreads).toHaveBeenCalledWith('org-1', 'user-1', {search: null, standing: null, skip: 0, take: 51});
+		expect(listMemberThreads).toHaveBeenCalledWith('org-1', 'user-1', {search: null, skip: 0, take: 51});
 		expect(page).toEqual({
 			records: [
 				{
@@ -87,8 +84,6 @@ describe('the Chat connection’s threads', () => {
 					values: {
 						title: 'Pricing review with Dana',
 						agent: 'Finance',
-						standing: 'Waiting for you',
-						summary: 'Asks which day suits Dana.',
 						lastMessageAt: at(2).toISOString(),
 						messages: '',
 					},
@@ -100,63 +95,30 @@ describe('the Chat connection’s threads', () => {
 		});
 	});
 
-	test('say a thread at work or asleep is in progress, one that stopped archived where the person archived it, else waiting where it waits, watching where alerts come to it, and done otherwise, and give a summary only while nothing was said past it', async () => {
+	test('date one nothing was said in by when it was opened, with no title', async () => {
 		const {threadsConnector} = await import('./connector');
-		listMemberThreads.mockResolvedValue(
-			Ok({
-				orgSlug: 'acme',
-				threads: [
-					listed({id: 'working', state: {kind: 'working'}, last: {seq: 3, pending: false, createdAt: at(3)}}),
-					listed({id: 'asleep', state: {kind: 'asleep', until: at(30)}}),
-					listed({id: 'done', standing: {waitingForMember: false, summary: 'Moved it to Friday.', summarySeq: 2, archived: false}}),
-					listed({id: 'watching', alerts: 2, standing: {waitingForMember: false, summary: 'Watches for the contract.', summarySeq: 2, archived: false}}),
-					listed({id: 'waiting-with-alerts', alerts: 1}),
-					listed({id: 'pending', last: {seq: 2, pending: true, createdAt: at(4)}}),
-					listed({id: 'unread', standing: {waitingForMember: false, summary: null, summarySeq: null, archived: false}}),
-					listed({id: 'empty', title: null, standing: {waitingForMember: false, summary: null, summarySeq: null, archived: false}, last: null}),
-					listed({id: 'archived', standing: {waitingForMember: true, summary: 'Asks which day suits Dana.', summarySeq: 2, archived: true}}),
-					listed({id: 'archived-working', state: {kind: 'working'}, standing: {waitingForMember: false, summary: null, summarySeq: null, archived: true}}),
-				],
-			}),
-		);
+		listMemberThreads.mockResolvedValue(Ok({orgSlug: 'acme', threads: [listed({id: 'empty', title: null, last: null})]}));
 
 		const {records} = (await threadsConnector.list(threads, all)).unwrap();
 
-		expect(records.map(({id, values}) => [id, values.standing, values.summary])).toEqual([
-			['working', 'In progress', ''],
-			['asleep', 'In progress', 'Asks which day suits Dana.'],
-			['done', 'Done', 'Moved it to Friday.'],
-			['watching', 'Watching', 'Watches for the contract.'],
-			['waiting-with-alerts', 'Waiting for you', 'Asks which day suits Dana.'],
-			['pending', 'Waiting for you', ''],
-			['unread', 'Done', ''],
-			['empty', 'Done', ''],
-			['archived', 'Archived', 'Asks which day suits Dana.'],
-			['archived-working', 'In progress', ''],
-		]);
-		// One nothing was said in is dated by when it was opened, and has no title.
-		expect(records.find((record) => record.id === 'empty')?.values).toMatchObject({title: '', lastMessageAt: at(0).toISOString()});
+		expect(records[0]?.values).toMatchObject({title: '', lastMessageAt: at(0).toISOString()});
 	});
 
-	test('are searched and narrowed to a standing by its word, a page at a time', async () => {
+	test('are searched, a page at a time', async () => {
 		const {threadsConnector} = await import('./connector');
 		listMemberThreads.mockResolvedValue(Ok({orgSlug: 'acme', threads: Array.from({length: 51}, (_, index) => listed({id: `thread-${index}`}))}));
 
-		const first = (await threadsConnector.list(threads, {...all, search: 'pricing', filter: 'Waiting for you'})).unwrap();
+		const first = (await threadsConnector.list(threads, {...all, search: 'pricing'})).unwrap();
 
-		expect(listMemberThreads).toHaveBeenCalledWith('org-1', 'user-1', {search: 'pricing', standing: 'waiting', skip: 0, take: 51});
+		expect(listMemberThreads).toHaveBeenCalledWith('org-1', 'user-1', {search: 'pricing', skip: 0, take: 51});
 		expect(first.records).toHaveLength(50);
 		expect(first.nextPage).toBe('50');
 
 		listMemberThreads.mockResolvedValue(Ok({orgSlug: 'acme', threads: [listed()]}));
-		const second = (await threadsConnector.list(threads, {...all, page: '50', filter: 'In progress'})).unwrap();
-		expect(listMemberThreads).toHaveBeenLastCalledWith('org-1', 'user-1', {search: null, standing: 'in_progress', skip: 50, take: 51});
+		const second = (await threadsConnector.list(threads, {...all, page: '50'})).unwrap();
+		expect(listMemberThreads).toHaveBeenLastCalledWith('org-1', 'user-1', {search: null, skip: 50, take: 51});
 		expect(second.nextPage).toBeNull();
 
-		(await threadsConnector.list(threads, {...all, filter: 'Archived'})).unwrap();
-		expect(listMemberThreads).toHaveBeenLastCalledWith('org-1', 'user-1', {search: null, standing: 'archived', skip: 0, take: 51});
-
-		expect((await threadsConnector.list(threads, {...all, filter: 'Stuck'})).unwrapErr().kind).toBe('validation_error');
 		expect((await threadsConnector.list(threads, {...all, page: 'next'})).unwrapErr().kind).toBe('validation_error');
 		// An organization that is gone has none.
 		listMemberThreads.mockResolvedValue(Ok(null));
@@ -179,10 +141,8 @@ describe('the Chat connection’s threads', () => {
 			taskId: 'task-1',
 			harness: null,
 			harnessSession: null,
-			openedByAlert: false,
 			createdAt: at(0),
 			state: {kind: 'stopped'},
-			standing: {waitingForMember: true, summary: 'Asks which day suits Dana.', summarySeq: 2, archived: false},
 			alerts: 0,
 			entries: [entry('e1', 1, 'person', 'Move the pricing review'), entry('e2', 2, 'assistant', 'Which day suits Dana?')],
 			attachments: [],
@@ -199,8 +159,6 @@ describe('the Chat connection’s threads', () => {
 			values: {
 				title: 'Pricing review with Dana',
 				agent: 'Finance',
-				standing: 'Waiting for you',
-				summary: 'Asks which day suits Dana.',
 				lastMessageAt: at(2).toISOString(),
 				messages: 'Person: Move the pricing review\n\nAgent: Which day suits Dana?',
 			},

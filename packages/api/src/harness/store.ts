@@ -99,20 +99,6 @@ export type HarnessStore = {
 	hasChatThread: (chatId: string, threadId: string) => Promise<Result<boolean, ApiError>>;
 	/** The member switches what runs one of their chat's threads, leaving its persona as it is. */
 	setThreadModel: (chatId: string, threadId: string, model: PersonaModel) => Promise<Result<boolean, ApiError>>;
-	/** Where a thread stands as its turn ended, written up to `upToSeq` while nothing came since; whether it waits left as it is where not given. */
-	writeThreadStanding: (threadId: string, standing: {summary: string | null; waitingForMember?: boolean}, upToSeq: number, atWork?: boolean) => Promise<Result<boolean, ApiError>>;
-	/** The member says a thread is done, cancelling the alerts that come to it where they ask to. */
-	markThreadDone: (chatId: string, threadId: string, cancelAlerts?: boolean) => Promise<Result<boolean, ApiError>>;
-	/** The member archives a thread of their chat: its list no longer has it until something more comes into it, and the alerts that come to it are cancelled. */
-	archiveThread: (chatId: string, threadId: string) => Promise<Result<boolean, ApiError>>;
-	listThreadsWithoutSummary: () => Promise<Result<Array<{id: string; chatId: string}>, ApiError>>;
-	/** Whether the thread is a chat's whose title the small model has yet to write. */
-	threadNeedsTitle: (threadId: string) => Promise<Result<boolean, ApiError>>;
-	/** The title the small model gave the thread, written once, its task named the same; `Ok(false)` where it was not written. */
-	writeThreadTitle: (threadId: string, title: string) => Promise<Result<boolean, ApiError>>;
-	/** The member renames a thread of their chat, its task with it; `Ok(false)` for no such thread of the chat. */
-	renameThread: (chatId: string, threadId: string, title: string) => Promise<Result<boolean, ApiError>>;
-	listThreadsWithoutTitle: () => Promise<Result<Array<{id: string}>, ApiError>>;
 	markThreadRead: (chatId: string, entryId: string) => Promise<Result<boolean, ApiError>>;
 	getChatDraft: (chatId: string) => Promise<Result<string | null, ApiError>>;
 	/** What the member typed in one of their chat's threads and hasn't sent, kept in place of what was; null forgets it. False for no such thread. */
@@ -126,8 +112,6 @@ export type HarnessStore = {
 
 	completeSetAlert: (job: {jobId: string; workerId: string; threadId: string; callId: string}, alert: NewAlert, answer: (alert: AlertRow) => string) => Promise<Result<boolean, ApiError>>;
 	setAlertInline: (job: InlineJob, alert: NewAlert) => Promise<Result<AlertRow | null, ApiError>>;
-	/** The agent of a thread an alert opened dismisses it, archived; false where no alert opened it, or the job is no longer the worker's. */
-	dismissThreadInline: (job: InlineJob) => Promise<Result<boolean, ApiError>>;
 	/** The sub-agents the thread's agent started, each with what it is up to. */
 	listSubAgents: (threadId: string, now: Date) => Promise<Result<SubAgentRow[], ApiError>>;
 	/** A sub-agent started mid-turn, its id; null where the job is no longer the worker's. */
@@ -136,7 +120,6 @@ export type HarnessStore = {
 	messageSubAgentInline: (job: InlineJob, subAgentId: string, entry: NewEntry) => Promise<Result<{subAgent: SubAgentRow | null} | null, ApiError>>;
 	/** What a sub-agent says mid-turn to the thread it works for; false where the job is no longer the worker's. */
 	tellParentInline: (job: InlineJob, said: SaidToParent) => Promise<Result<boolean, ApiError>>;
-	completeDismiss: (job: {jobId: string; workerId: string; threadId: string; callId: string}, answer: (dismissed: boolean) => {text: string; isError: boolean}) => Promise<Result<boolean, ApiError>>;
 	/** The member's time zone, an IANA name; null where they have none set. */
 	getUserTimeZone: (userId: string) => Promise<Result<string | null, ApiError>>;
 	deleteAlert: (alertId: string, owner: {orgId: string; userId: string}) => Promise<Result<boolean, ApiError>>;
@@ -200,14 +183,6 @@ export const harnessStore: HarnessStore = {
 	getChatThread: harness.getChatThread,
 	hasChatThread: harness.hasChatThread,
 	setThreadModel: harness.setThreadModel,
-	writeThreadStanding: harness.writeThreadStanding,
-	markThreadDone: harness.markThreadDone,
-	archiveThread: harness.archiveThread,
-	listThreadsWithoutSummary: harness.listThreadsWithoutSummary,
-	threadNeedsTitle: harness.threadNeedsTitle,
-	writeThreadTitle: harness.writeThreadTitle,
-	renameThread: harness.renameThread,
-	listThreadsWithoutTitle: harness.listThreadsWithoutTitle,
 	markThreadRead: harness.markThreadRead,
 	getChatDraft: harness.getChatDraft,
 	getThreadDraft: harness.getThreadDraft,
@@ -219,12 +194,10 @@ export const harnessStore: HarnessStore = {
 
 	completeSetAlert: (job, alert, answer) => alerts.completeSetAlert(job, alert, answer, readyForInference),
 	setAlertInline: alerts.setAlertInline,
-	dismissThreadInline: harness.dismissThreadInline,
 	listSubAgents: harness.listSubAgents,
 	startSubAgentInline: (job, start) => harness.startSubAgentInline(job, start, readyForInference),
 	messageSubAgentInline: (job, subAgentId, entry) => harness.messageSubAgentInline(job, subAgentId, entry, readyForInference),
 	tellParentInline: (job, said) => harness.tellParentInline(job, said, readyForInference),
-	completeDismiss: (job, answer) => harness.completeDismiss(job, answer, readyForInference),
 	getUserTimeZone,
 	deleteAlert: alerts.deleteAlert,
 	listMemberAlerts: alerts.listMemberAlerts,

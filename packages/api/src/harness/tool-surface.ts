@@ -21,7 +21,7 @@ import type {EntryRow, InlineJob, ThreadRow} from '@proxy/db/harness';
 
 import type {ModelTool} from '../llm/open-router';
 import {SCRIPT_TOOL, scriptToolDescription} from '../mcp/tools';
-import {CANCEL_ALERT_TOOL, DISMISS_TOOL, SET_ALERT_PARAMETERS, SET_ALERT_TOOL} from './alerts';
+import {CANCEL_ALERT_TOOL, SET_ALERT_PARAMETERS, SET_ALERT_TOOL} from './alerts';
 import {
 	BAD_PARENT_MESSAGE_ARGS,
 	BAD_PERSON_MESSAGE_ARGS,
@@ -38,7 +38,7 @@ import {
 	subAgentStart,
 } from './thread-rules';
 import type {HarnessStore} from './store';
-import {alertCall, BAD_SLEEP_ARGS, dismissText, error, NOT_JSON, noSuchTool, runGateTool, setText, type ToolAnswerStore} from './tool-answers';
+import {alertCall, BAD_SLEEP_ARGS, error, NOT_JSON, noSuchTool, runGateTool, setText, type ToolAnswerStore} from './tool-answers';
 
 /**
  * The tools a thread's agent has: the MCP server's script, as any agent gets it, less starting and
@@ -114,13 +114,6 @@ const CANCEL_ALERT: ModelTool = {
 		required: ['id'],
 		additionalProperties: false,
 	},
-};
-
-const DISMISS: ModelTool = {
-	name: DISMISS_TOOL,
-	description:
-		'Dismisses this thread, which an alert opened, where what came is nothing the person needs to know: it is archived without telling them, and your turn ends. Otherwise, answer as usual.',
-	parameters: {type: 'object', properties: {}, additionalProperties: false},
 };
 
 // The script tool without its `task` param, which the loop fills in, and without starting or
@@ -208,13 +201,12 @@ export const THREAD_TOOLS: ModelTool[] = [SCRIPT, SEND_TO_PERSON, SLEEP, SET_ALE
 /** The tools a sub-agent is given: the MCP server's script, a message to the thread's agent it works for, and a sleep. It reaches neither the person nor their alerts, and starts no sub-agents of its own. */
 export const SUB_AGENT_TOOLS: ModelTool[] = [SCRIPT, SEND_TO_PARENT, SLEEP];
 
-/** The tools of the thread's agent: a thread's, and, in one an alert opened, dismissing it. */
+/** The tools of the thread's agent: a sub-agent's, or a thread's, starting a sub-agent on one of `models` where there are several. */
 export function threadTools(thread: ThreadRow, models: string[] = []): ModelTool[] {
 	if (isSubAgent(thread)) {
 		return SUB_AGENT_TOOLS;
 	}
-	const tools = models.length < 2 ? THREAD_TOOLS : THREAD_TOOLS.map((tool) => (tool === CREATE_SUBAGENT ? createSubAgentTool(models) : tool));
-	return thread.openedByAlert ? [...tools, DISMISS] : tools;
+	return models.length < 2 ? THREAD_TOOLS : THREAD_TOOLS.map((tool) => (tool === CREATE_SUBAGENT ? createSubAgentTool(models) : tool));
 }
 
 // A tool as the harness is given it. None only reads: a script may change something, and the
@@ -224,8 +216,7 @@ function toHarnessTool(tool: ModelTool): HarnessTool {
 }
 
 /** What running a call inline needs of the store: what answering one needs, the fenced writes beside the log, and what came into the thread meanwhile. */
-export type ToolSurfaceStore = ToolAnswerStore &
-	Pick<HarnessStore, 'setAlertInline' | 'scheduleWake' | 'dismissThreadInline' | 'listPendingMessages' | 'startSubAgentInline' | 'messageSubAgentInline' | 'tellParentInline'>;
+export type ToolSurfaceStore = ToolAnswerStore & Pick<HarnessStore, 'setAlertInline' | 'scheduleWake' | 'listPendingMessages' | 'startSubAgentInline' | 'messageSubAgentInline' | 'tellParentInline'>;
 
 /** What each call run inline was answered with besides, by the call's id: the ids of what came into the thread meanwhile, in order. */
 export type Delivered = Map<string, string[]>;
@@ -259,19 +250,6 @@ function sleepInline(store: ToolSurfaceStore, job: InlineJob, args: Record<strin
 			return $(Err(jobLost()));
 		}
 		return {text: `Sleeping until ${until.toISOString()}. You will be woken then, or earlier by a message.`, isError: false, endTurn: true};
-	});
-}
-
-// A dismissal, at once: the thread archived where an alert opened it, the answer ending the turn.
-function dismissInline(store: ToolSurfaceStore, thread: ThreadRow, job: InlineJob): Promise<Result<ToolAnswer, ApiError>> {
-	return Do(async ($) => {
-		if (!thread.openedByAlert) {
-			return dismissText(false);
-		}
-		if (!$(await store.dismissThreadInline(job))) {
-			return $(Err(jobLost()));
-		}
-		return {...dismissText(true), endTurn: true};
 	});
 }
 
@@ -320,9 +298,6 @@ function execute(store: ToolSurfaceStore, thread: ThreadRow, job: InlineJob, cal
 		}
 		if (call.name === SET_ALERT_TOOL || call.name === CANCEL_ALERT_TOOL) {
 			return $(await alertInline(store, thread, job, call, args, now));
-		}
-		if (call.name === DISMISS_TOOL) {
-			return $(await dismissInline(store, thread, job));
 		}
 		if (isGateTool(call.name)) {
 			return $(await runGateTool(store, thread, args));

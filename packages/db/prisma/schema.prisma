@@ -861,13 +861,11 @@ model AgentThread {
   // A thread's chat (AgentThread; as a column, as a task's parent is, since its agent, member and
   // organization are the same, and go with them). Null for a chat.
   parentThreadId String?
-  // A thread's title: a line of the message that opened it, until a small model names the work in
-  // a few words (`titleWritten`), or what the alert that opened it names it; null for a chat.
+  // A thread's title: a line of the message that opened it, what the alert that opened it names
+  // it, or, a sub-agent's, what its agent called it; null for a chat.
   title   String?
-  // Whether the thread's title is written for good: by the small model, which does it once, as its
-  // first turn starts, or by the member renaming it, after which the model names it no more;
-  // false for a chat, for a thread named by its message alone, and for one an alert opened, which
-  // is named by the alert.
+  // No longer read or written: what said a thread's title was a small model's or the member's.
+  // Dropped once no instance running reads it.
   titleWritten Boolean @default(false)
   // The task a thread's calls are made for, its own, finished each time its turn ends and made
   // anew when it is taken up long after; a chat has none: it runs no turns.
@@ -893,21 +891,13 @@ model AgentThread {
   // What the member has typed in the chat, or in the thread, and not sent, kept so it is there
   // when they come back, on any device; the message they send empties it. Null when there is none.
   draft   String?
-  // Whether a thread's agent stopped needing the member to answer or act before it can go on,
-  // as a small model read the thread when its turn ended. The member's reply, an alert that takes
-  // the thread up, and the member marking it done clear it. False for a chat.
+  // No longer read or written: where a thread stood (whether it waited for the member, and the
+  // sentence a small model wrote of it, with the entry it was written up to), whether the member
+  // archived it, and whether an alert opened it. Dropped once no instance running reads them.
   waitingForMember Boolean @default(false)
-  // Where a thread stands, in one sentence, as the same model wrote it when its turn ended; null
-  // before one was written, where it couldn't be, and for a chat.
   summary          String?
-  // The `seq` of the last entry the summary was written from: once anything is said in the
-  // thread past it, the summary is stale until the next one is written.
   summarySeq       Int?
-  // Whether the member archived the thread, which hides it from their chat's list; the member's
-  // reply or an alert that takes it up brings it back. False for a chat.
   archived         Boolean @default(false)
-  // Whether an alert opened the thread in the chat, rather than the member's message: its agent
-  // may dismiss it, archiving it, where what came is nothing to tell them of.
   openedByAlert    Boolean @default(false)
   // A sub-agent's thread: the thread whose agent started it (AgentThread; as a column, as the
   // chat is, since both live and die with the persona and the member), and the call that started
@@ -1142,7 +1132,7 @@ enum AlertSplit {
 // its poll (ConnectionPoll), which every watch on it shares; a record new or changed there that
 // carries any of the watch's words lands as an event. Set in the transaction that answers the call
 // that set it. The person sees their alerts on the Alerts page and deletes them there; the agent
-// cancels one when asked, and archiving a thread cancels those that come to it.
+// cancels one when asked.
 model AgentAlert {
   id       String @id @default(cuid())
   orgId    String

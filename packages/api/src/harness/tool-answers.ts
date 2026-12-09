@@ -94,14 +94,6 @@ export function setText(alert: AlertRow): string {
 	return `Set the alert ${describeAlert(alert)}. ${where}`;
 }
 
-/** How a dismiss call is answered: archived, the turn over, or, a thread no alert opened, not. */
-export function dismissText(dismissed: boolean): ToolAnswer {
-	if (!dismissed) {
-		return error('Only a thread an alert opened can be dismissed.');
-	}
-	return {text: 'Dismissed: the thread is archived, and the person isn’t told of it. Say nothing more.', isError: false};
-}
-
 /** A thread's alert calls: a cancel answered, of any of the member's alerts, whichever of their threads it was set in; or the alert to set, in this one. */
 export function alertCall(store: ToolAnswerStore, thread: ThreadRow, call: ToolCall, args: Record<string, unknown>, now: Date): Promise<Result<AlertCallOutcome, ApiError>> {
 	return Do(async ($) => {

@@ -3,8 +3,6 @@ import {
 	chatAnswersSchema,
 	chatThreadsSchema,
 	type markReadBodySchema,
-	type threadDoneBodySchema,
-	type threadTitleBodySchema,
 	openedThreadSchema,
 	personaAnswerSchema,
 	personaListSchema,
@@ -183,30 +181,6 @@ export function setThreadModel(
 		`${orgApi(org)}/chat/personas/${personaId}/threads/${threadId}/model`,
 		model,
 	);
-}
-
-/** Says a thread waiting for the person is done: it no longer waits for them; with `cancelAlerts`, the alerts that come to it are cancelled too. */
-export function markThreadDone(
-	org: string,
-	personaId: string,
-	threadId: string,
-	cancelAlerts = false,
-) {
-	return apiSend('POST', `${orgApi(org)}/chat/personas/${personaId}/threads/${threadId}/done`, {
-		cancelAlerts,
-	} satisfies z.input<typeof threadDoneBodySchema>);
-}
-
-/** Renames one of the person's threads; the small model names it no more. */
-export function renameThread(org: string, personaId: string, threadId: string, title: string) {
-	return apiSend('PUT', `${orgApi(org)}/chat/personas/${personaId}/threads/${threadId}/title`, {
-		title,
-	} satisfies z.input<typeof threadTitleBodySchema>);
-}
-
-/** Archives a thread: the chat's list no longer has it, until something more comes into it; the alerts that come to it are cancelled with it. */
-export function archiveThread(org: string, personaId: string, threadId: string) {
-	return apiSend('POST', `${orgApi(org)}/chat/personas/${personaId}/threads/${threadId}/archive`);
 }
 
 /** Saves what is typed in a thread and not sent; an empty one forgets it. */

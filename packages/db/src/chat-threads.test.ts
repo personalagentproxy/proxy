@@ -10,8 +10,6 @@ import {getOrgSlug, getThreadPlace, listMemberThreads} from './chat';
 import {createStarterConnections} from './organization';
 import {
 	appendEntry,
-	archiveThread,
-	renameThread,
 	appendTurnEntries,
 	completeInference,
 	createPersona,
@@ -24,17 +22,11 @@ import {
 	listChatThreads,
 	listEntries,
 	listPersonas,
-	listThreadsWithoutSummary,
-	listThreadsWithoutTitle,
 	lockThread,
 	markThreadRead,
-	markThreadDone,
 	openThread,
 	replyInThread,
 	saveChatDraft,
-	threadNeedsTitle,
-	writeThreadStanding,
-	writeThreadTitle,
 	type JobRow,
 	type ThreadOpening,
 	type ThreadRow,
@@ -623,292 +615,34 @@ describe.skipIf(!databaseUrl)('a chat’s threads, against the database', () => 
 		);
 	}
 
-	// The thread's standing, as the chat lists it.
-	async function standingOf(thread: ThreadRow) {
-		return unwrap(await getChatThread(chat.id, thread.id, []))?.standing;
-	}
-
-	// The seq of the thread's last entry.
-	async function lastSeq(thread: ThreadRow): Promise<number> {
-		return unwrap(await listEntries(thread.id)).at(-1)?.seq ?? 0;
-	}
-
-	test('a thread opens done with no summary; where it stands is written as its turn ended, and the member’s reply takes it up, waiting for nobody', async () => {
-		const thread = await open('Add a date filter to the activity log, plan first');
-		expect(await standingOf(thread)).toEqual({
-			waitingForMember: false,
-			summary: null,
-			summarySeq: null,
-			archived: false,
-		});
-		// Nothing is written while the thread is at work.
-		expect(
-			unwrap(
-				await writeThreadStanding(
-					thread.id,
-					{summary: 'Planning.', waitingForMember: true},
-					await lastSeq(thread),
-				),
-			),
-		).toBe(false);
-
-		await answer(thread, 'worker-st1', 'I have a plan. Should it cover the CSV export too?');
-		const upTo = await lastSeq(thread);
-		const summary = 'Has a plan, and asks whether the date range should cover the CSV export too.';
-		expect(
-			unwrap(await writeThreadStanding(thread.id, {summary, waitingForMember: true}, upTo)),
-		).toBe(true);
-		expect(await standingOf(thread)).toEqual({
-			waitingForMember: true,
-			summary,
-			summarySeq: upTo,
-			archived: false,
-		});
-
-		unwrap(await replyInThread(chat.id, thread.id, 'Yes, include it', readyForInference));
-		expect(await standingOf(thread)).toEqual({
-			waitingForMember: false,
-			summary,
-			summarySeq: upTo,
-			archived: false,
-		});
-		// Written up to before the reply, as a model that read the thread before it came would, it is
-		// not written: the reply's turn writes for it as it ends.
-		await answer(thread, 'worker-st2', 'Added it, CSV export included.');
-		expect(
-			unwrap(
-				await writeThreadStanding(thread.id, {summary: 'Stale.', waitingForMember: true}, upTo),
-			),
-		).toBe(false);
-		expect((await standingOf(thread))?.waitingForMember).toBe(false);
-
-		// Without saying whether it waits, as the script writes for threads from before, that is left
-		// as it is.
-		expect(
-			unwrap(
-				await writeThreadStanding(
-					thread.id,
-					{summary: 'Added the date range.'},
-					await lastSeq(thread),
-				),
-			),
-		).toBe(true);
-		expect(await standingOf(thread)).toMatchObject({
-			waitingForMember: false,
-			summary: 'Added the date range.',
-		});
-		// A chat has no standing to write.
-		expect(
-			unwrap(await writeThreadStanding(chat.id, {summary: 'No.', waitingForMember: true}, 0)),
-		).toBe(false);
-	});
-
-	test('an alert that fires takes a thread waiting for the member up, and a summary from before it is not written over it', async () => {
-		const thread = await open('Tell me when the nightly backup fails');
-		await answer(thread, 'worker-st3', 'Watching for it. Should I look into why when it does?');
-		const upTo = await lastSeq(thread);
-		unwrap(
-			await writeThreadStanding(
-				thread.id,
-				{
-					summary: 'Watches the backup, and asks whether to look into failures.',
-					waitingForMember: true,
-				},
-				upTo,
-			),
-		);
-		const alert = await db.agentAlert.create({
-			data: {
-				orgId,
-				userId,
-				chatId: chat.id,
-				threadId: thread.id,
-				title: 'Backup',
-				brief: 'Check it.',
-				at: new Date(),
-			},
-		});
-
-		unwrap(
-			await fireAlert(
-				alert,
-				{text: 'The alert “Backup” is due now.', opening: null},
-				null,
-				readyForInference,
-			),
-		);
-
-		expect((await standingOf(thread))?.waitingForMember).toBe(false);
-		await answer(thread, 'worker-st4', 'It failed twice over the weekend.');
-		expect(
-			unwrap(await writeThreadStanding(thread.id, {summary: 'Old.', waitingForMember: true}, upTo)),
-		).toBe(false);
-	});
-
-	test('where a thread stands is written while it works only where said to be, never whether it waits, never over one written from further on, and not once something came', async () => {
-		const thread = await open('Standing at work: move the pricing review');
-		const asked = await lastSeq(thread);
-
-		// Its turn is still to run: as a turn's end, nothing is written; as its agent told the member
-		// something and went on, the sentence is, and whether it waits is left.
-		expect(
-			unwrap(
-				await writeThreadStanding(thread.id, {summary: 'Moved.', waitingForMember: true}, asked),
-			),
-		).toBe(false);
-		expect(
-			unwrap(
-				await writeThreadStanding(thread.id, {summary: 'Checking the calendar.'}, asked, true),
-			),
-		).toBe(true);
-		expect(await standingOf(thread)).toEqual({
-			waitingForMember: false,
-			summary: 'Checking the calendar.',
-			summarySeq: asked,
-			archived: false,
-		});
-
-		// The turn ends, and its end is written; the sentence of the step before, read by a model
-		// that took longer, does not come back over it.
-		await answer(thread, 'worker-sw1', 'Moved it to Friday. Should Dana be told?');
-		const answered = await lastSeq(thread);
-		expect(
-			unwrap(
-				await writeThreadStanding(
-					thread.id,
-					{summary: 'Moved to Friday; asks whether to tell Dana.', waitingForMember: true},
-					answered,
-				),
-			),
-		).toBe(true);
-		expect(
-			unwrap(
-				await writeThreadStanding(thread.id, {summary: 'Checking the calendar.'}, asked, true),
-			),
-		).toBe(false);
-		expect(await standingOf(thread)).toEqual({
-			waitingForMember: true,
-			summary: 'Moved to Friday; asks whether to tell Dana.',
-			summarySeq: answered,
-			archived: false,
-		});
-
-		// The member replies: what was read before the reply is not written, at work or not.
-		unwrap(await replyInThread(chat.id, thread.id, 'Yes, tell Dana', readyForInference));
-		expect(unwrap(await writeThreadStanding(thread.id, {summary: 'Stale.'}, answered, true))).toBe(
-			false,
-		);
-		expect((await standingOf(thread))?.summary).toBe('Moved to Friday; asks whether to tell Dana.');
-		await db.agentJob.updateMany({where: {threadId: thread.id}, data: {status: 'done'}});
-	});
-
-	test('the member marks a thread of their chat done; a thread of another chat is not theirs to mark', async () => {
-		const thread = await open('Check the coverage of the api package');
-		await answer(thread, 'worker-st5', 'Should I include the scripts?');
-		unwrap(
-			await writeThreadStanding(
-				thread.id,
-				{summary: 'Asks whether to include the scripts.', waitingForMember: true},
-				await lastSeq(thread),
-			),
-		);
-
-		expect(unwrap(await markThreadDone(chat.id, thread.id))).toBe(true);
-		expect(await standingOf(thread)).toMatchObject({
-			waitingForMember: false,
-			summary: 'Asks whether to include the scripts.',
-		});
-		expect(unwrap(await markThreadDone(chat.id, 'no-such-thread'))).toBe(false);
-		expect(unwrap(await markThreadDone('another-chat', thread.id))).toBe(false);
-		expect(unwrap(await markThreadDone(chat.id, chat.id))).toBe(false);
-	});
-
-	test('the member archives a thread, which leaves the chat’s list until they reply in it, and is still read by its id', async () => {
-		const thread = await open('Archive me once done');
-		await answer(thread, 'worker-ar1', 'Done: the report is in your drive.');
-		const listed = async () => unwrap(await listChatThreads(chat.id, [])).map((one) => one.id);
-		const unread = async () =>
-			unwrap(await listAnswers(orgId, userId))
-				.find((one) => one.personaId === chat.personaId)
-				?.unread.some((one) => one.threadId === thread.id);
-		expect(await unread()).toBe(true);
-
-		expect(unwrap(await archiveThread(chat.id, thread.id))).toBe(true);
-		expect(await listed()).not.toContain(thread.id);
-		expect((await standingOf(thread))?.archived).toBe(true);
-		// Its answer, unread when it was archived, is no longer: the list has no thread to open it by.
-		expect(await unread()).toBe(false);
-		// The member's Chat connection still lists it, as archived, and not as done.
-		const member = async (standing: 'archived' | 'done') =>
-			(
-				unwrap(
-					await listMemberThreads(orgId, userId, {
-						search: 'Archive me',
-						standing,
-						skip: 0,
-						take: 10,
-					}),
-				)?.threads ?? []
-			).map((one) => one.id);
-		expect(await member('archived')).toEqual([thread.id]);
-		expect(await member('done')).toEqual([]);
-
-		unwrap(await replyInThread(chat.id, thread.id, 'One more thing', readyForInference));
-		expect(await listed()).toContain(thread.id);
-		expect((await standingOf(thread))?.archived).toBe(false);
-		expect(await member('archived')).toEqual([]);
-
-		expect(unwrap(await archiveThread(chat.id, 'no-such-thread'))).toBe(false);
-		expect(unwrap(await archiveThread('another-chat', thread.id))).toBe(false);
-		expect(unwrap(await archiveThread(chat.id, chat.id))).toBe(false);
-	});
-
-	test('the member’s threads are listed for their Chat connection whichever persona each is with, the one opened last first, by their rows alone, narrowed and searched, and one is read whole', async () => {
+	test('the member’s threads are listed for their Chat connection whichever persona each is with, the one opened last first, by their rows alone, searched, and one is read whole', async () => {
 		const first = await open('Chat connection: find the invoices');
 		await answer(first, 'worker-cc1', 'Which month?');
-		const upTo = await lastSeq(first);
-		unwrap(
-			await writeThreadStanding(
-				first.id,
-				{summary: 'Asks which month the invoices are for.', waitingForMember: true},
-				upTo,
-			),
-		);
+		const answered = unwrap(await listEntries(first.id)).at(-1)?.createdAt ?? new Date(0);
 		const second = await open('Chat connection: book a room');
-		const now = new Date();
-		const everything = {search: null, standing: null, skip: 0, take: 10};
+		const everything = {search: null, skip: 0, take: 10};
 
 		const mine = async (query: Partial<Parameters<typeof listMemberThreads>[2]> = {}) => {
 			const narrowed = {...everything, search: 'chat connection', ...query};
-			return unwrap(await listMemberThreads(orgId, userId, narrowed, now))?.threads ?? [];
+			return unwrap(await listMemberThreads(orgId, userId, narrowed))?.threads ?? [];
 		};
 
 		const both = await mine();
 		expect(both.map((thread) => thread.id)).toEqual([second.id, first.id]);
-		expect(both[1]).toMatchObject({
+		expect(both[1]).toEqual({
+			id: first.id,
 			personaId: chat.personaId,
 			personaName: 'Finance',
 			title: 'Chat connection: find the invoices',
-			state: {kind: 'stopped'},
-			standing: {
-				waitingForMember: true,
-				summary: 'Asks which month the invoices are for.',
-				summarySeq: upTo,
-			},
-			last: {seq: upTo, pending: false},
+			createdAt: expect.any(Date),
+			last: {createdAt: answered},
 		});
-		// One at work has what the member said as its last.
-		expect(both[0]).toMatchObject({state: {kind: 'working'}, last: {pending: false}});
 		expect(unwrap(await listMemberThreads(orgId, userId, everything))?.orgSlug).toBe(
 			`chat-threads-test-${stamp}`,
 		);
 
-		// By where each stands, by its summary's words, and a page at a time.
-		expect((await mine({standing: 'waiting'})).map((thread) => thread.id)).toEqual([first.id]);
-		expect((await mine({standing: 'in_progress'})).map((thread) => thread.id)).toEqual([second.id]);
-		expect(await mine({standing: 'done'})).toEqual([]);
-		expect(await mine({standing: 'archived'})).toEqual([]);
-		expect((await mine({search: 'WHICH MONTH'})).map((thread) => thread.id)).toEqual([first.id]);
+		// By the words of its title, in any case, and a page at a time.
+		expect((await mine({search: 'BOOK A ROOM'})).map((thread) => thread.id)).toEqual([second.id]);
 		expect((await mine({skip: 1, take: 1})).map((thread) => thread.id)).toEqual([first.id]);
 		// Nobody else's, and no other organization's.
 		expect(unwrap(await listMemberThreads(orgId, 'another-user', everything))?.threads).toEqual([]);
@@ -967,96 +701,5 @@ describe.skipIf(!databaseUrl)('a chat’s threads, against the database', () => 
 			{agentId, actionId: 'readAlerts', allowed: true},
 			{agentId, actionId: 'readThreads', allowed: true},
 		]);
-	});
-
-	test('the threads without a summary are every chat’s threads that have none, the oldest first, no chat among them', async () => {
-		const first = await open('Bump vite to 8.4');
-		const second = await open('Fix the login test on main');
-		await answer(first, 'worker-st6', 'Bumped.');
-		await answer(second, 'worker-st7', 'Fixed in #411.');
-		unwrap(
-			await writeThreadStanding(
-				second.id,
-				{summary: 'Fixed in #411.', waitingForMember: false},
-				await lastSeq(second),
-			),
-		);
-
-		const ids = unwrap(await listThreadsWithoutSummary()).map((thread) => thread.id);
-		const mine = new Set(
-			(await db.agentThread.findMany({where: {orgId}, select: {id: true}})).map(
-				(thread) => thread.id,
-			),
-		);
-		const listed = ids.filter((id) => mine.has(id));
-
-		expect(listed).toContain(first.id);
-		expect(listed).not.toContain(second.id);
-		expect(listed).not.toContain(chat.id);
-		const created = await db.agentThread.findMany({
-			where: {id: {in: listed}},
-			select: {id: true, createdAt: true},
-			orderBy: [{createdAt: 'asc'}, {id: 'asc'}],
-		});
-		expect(listed).toEqual(created.map((thread) => thread.id));
-		expect(
-			unwrap(await listThreadsWithoutSummary()).find((thread) => thread.id === first.id)?.chatId,
-		).toBe(chat.id);
-	});
-	test('a thread’s title is written once, its task named the same, and only for a chat’s thread a message opened', async () => {
-		const thread = await open('can you book a table for 4 near the office thursday 7pm');
-		expect(unwrap(await threadNeedsTitle(thread.id))).toBe(true);
-		expect(unwrap(await threadNeedsTitle(chat.id))).toBe(false);
-		const mine = async () =>
-			unwrap(await listThreadsWithoutTitle())
-				.map((one) => one.id)
-				.filter((id) => id === thread.id || id === chat.id);
-		expect(await mine()).toEqual([thread.id]);
-
-		expect(unwrap(await writeThreadTitle(thread.id, 'Thursday dinner for four'))).toBe(true);
-		expect(unwrap(await writeThreadTitle(thread.id, 'Dinner on Thursday'))).toBe(false);
-		expect(unwrap(await writeThreadTitle(chat.id, 'A chat'))).toBe(false);
-
-		const written = await db.agentThread.findUniqueOrThrow({
-			where: {id: thread.id},
-			select: {title: true, titleWritten: true, taskId: true},
-		});
-		expect(written.title).toBe('Thursday dinner for four');
-		expect(written.titleWritten).toBe(true);
-		const task = await db.agentTask.findUniqueOrThrow({where: {id: written.taskId ?? ''}});
-		expect(task.title).toBe('Thursday dinner for four');
-		expect(unwrap(await threadNeedsTitle(thread.id))).toBe(false);
-		expect(await mine()).toEqual([]);
-		expect((await db.agentThread.findUniqueOrThrow({where: {id: chat.id}})).title).toBeNull();
-
-		// One an alert opened keeps the name the alert gave it.
-		const alerted = await open('Bank: Your loan');
-		await db.agentThread.update({where: {id: alerted.id}, data: {openedByAlert: true}});
-		expect(unwrap(await threadNeedsTitle(alerted.id))).toBe(false);
-		expect(unwrap(await writeThreadTitle(alerted.id, 'Loan email from the bank'))).toBe(false);
-		expect(unwrap(await listThreadsWithoutTitle()).some((one) => one.id === alerted.id)).toBe(
-			false,
-		);
-	});
-	test('the member renames a thread of their chat, its task with it, and the small model names it no more', async () => {
-		const thread = await open('can you book a table for 4 near the office thursday 7pm');
-		expect(unwrap(await renameThread(chat.id, thread.id, 'Team dinner'))).toBe(true);
-		const renamed = await db.agentThread.findUniqueOrThrow({
-			where: {id: thread.id},
-			select: {title: true, titleWritten: true, taskId: true},
-		});
-		expect(renamed.title).toBe('Team dinner');
-		expect(unwrap(await threadNeedsTitle(thread.id))).toBe(false);
-		expect(unwrap(await writeThreadTitle(thread.id, 'Thursday dinner for four'))).toBe(false);
-		const task = await db.agentTask.findUniqueOrThrow({where: {id: renamed.taskId ?? ''}});
-		expect(task.title).toBe('Team dinner');
-
-		expect(unwrap(await renameThread(chat.id, thread.id, 'Dinner, again'))).toBe(true);
-		expect(unwrap(await renameThread(chat.id, 'no-such-thread', 'X'))).toBe(false);
-		expect(unwrap(await renameThread('another-chat', thread.id, 'X'))).toBe(false);
-		expect(unwrap(await renameThread(chat.id, chat.id, 'X'))).toBe(false);
-		expect((await db.agentThread.findUniqueOrThrow({where: {id: thread.id}})).title).toBe(
-			'Dinner, again',
-		);
 	});
 });

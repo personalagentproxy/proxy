@@ -25,11 +25,7 @@ import {
 	ensureMemberChat,
 	finishJob,
 	type JobRow,
-	archiveThread,
-	dismissThreadInline,
-	listAnswers,
 	listEntries,
-	markThreadDone,
 	openThread,
 	type ThreadOpening,
 	type ThreadRow,
@@ -449,11 +445,11 @@ describe.skipIf(!databaseUrl)('the alerts, against the database', () => {
 		};
 	}
 
-	// The chat's threads an alert opened, oldest first.
+	// The chat's threads an alert opened, nothing the member said in them, oldest first.
 	function openedByAlerts() {
 		return db.agentThread.findMany({
-			where: {parentThreadId: chat.id, openedByAlert: true},
-			select: {id: true, title: true, archived: true},
+			where: {parentThreadId: chat.id, subAgentOfId: null, entries: {none: {kind: 'person'}}},
+			select: {id: true, title: true},
 			orderBy: {createdAt: 'asc'},
 		});
 	}
@@ -483,7 +479,7 @@ describe.skipIf(!databaseUrl)('the alerts, against the database', () => {
 		expect(unwrap(await fireAlert(made, due, next, readyForInference))).toBe(true);
 		expect(await db.agentAlert.findUnique({where: {id: made.id}})).toMatchObject({nextAt: next});
 		const [first] = await openedByAlerts();
-		expect(first).toMatchObject({title: 'Week ahead', archived: false});
+		expect(first).toMatchObject({title: 'Week ahead'});
 		const log = unwrap(await listEntries(first?.id ?? ''));
 		expect(log.map((entry) => [entry.kind, entry.text])).toEqual([
 			['event', 'The alert “Week ahead” is due now.'],
@@ -533,71 +529,6 @@ describe.skipIf(!databaseUrl)('the alerts, against the database', () => {
 			'Bank: Your rate',
 		]);
 		unwrap(await deleteAlert(made.id, {orgId, userId}));
-	});
-
-	test('the agent of a thread an alert opened dismisses it, archived and its answer told nowhere; one the member opened it can’t', async () => {
-		const [opened] = await openedByAlerts();
-		let turn: JobRow | null = null;
-		while (turn === null) {
-			const claimed = unwrap(await claimJob('worker-d', 60_000));
-			if (!claimed) {
-				throw new Error('nothing to claim');
-			}
-			if (claimed.threadId === opened?.id) {
-				turn = claimed;
-				continue;
-			}
-			unwrap(await finishJob(claimed.id, 'worker-d'));
-		}
-		const job = {jobId: turn.id, workerId: 'worker-d', threadId: turn.threadId};
-		expect(unwrap(await dismissThreadInline({...job, workerId: 'worker-z'}))).toBe(false);
-		expect(unwrap(await dismissThreadInline(job))).toBe(true);
-		unwrap(
-			await completeInference(
-				turn.id,
-				'worker-d',
-				turn.threadId,
-				{text: 'Nothing new.', toolCalls: [], inputTokens: 1, outputTokens: 1, system: null},
-				{plans: {}},
-				readyForInference,
-			),
-		);
-		expect((await openedByAlerts())[0]).toMatchObject({id: opened?.id, archived: true});
-		const answers = unwrap(await listAnswers(orgId, userId));
-		expect(answers.find((answer) => answer.personaId === chat.personaId)?.answer.text).not.toBe(
-			'Nothing new.',
-		);
-
-		// A thread the member opened is not the agent's to dismiss.
-		expect(unwrap(await dismissThreadInline({...job, threadId: thread.id}))).toBe(false);
-	});
-
-	test('marking a thread done cancels the alerts that come to it where asked; archiving it always does', async () => {
-		const at = new Date(Date.now() + 60 * 60 * 1000);
-		const data = {
-			orgId,
-			userId,
-			chatId: chat.id,
-			setInThreadId: thread.id,
-			title: 'Check',
-			brief: 'B.',
-			at,
-			nextAt: at,
-		};
-		const comes = await db.agentAlert.create({data: {...data, threadId: thread.id}});
-		const opens = await db.agentAlert.create({data});
-
-		expect(unwrap(await markThreadDone(chat.id, thread.id))).toBe(true);
-		expect(await db.agentAlert.count({where: {id: comes.id}})).toBe(1);
-		expect(unwrap(await markThreadDone(chat.id, thread.id, true))).toBe(true);
-		expect(await db.agentAlert.count({where: {id: comes.id}})).toBe(0);
-
-		const again = await db.agentAlert.create({data: {...data, threadId: thread.id}});
-		expect(unwrap(await archiveThread(chat.id, thread.id))).toBe(true);
-		expect(await db.agentAlert.count({where: {id: again.id}})).toBe(0);
-		// One that opens new threads is the chat's, and stays.
-		expect(await db.agentAlert.count({where: {id: opens.id}})).toBe(1);
-		expect(unwrap(await markThreadDone(otherChat.id, thread.id, true))).toBe(false);
 	});
 
 	test('a poll goes with its connection', async () => {

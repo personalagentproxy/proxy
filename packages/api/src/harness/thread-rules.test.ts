@@ -21,7 +21,6 @@ const chat: ThreadRow = {
 	taskId: null,
 	harness: null,
 	harnessSession: null,
-	openedByAlert: false,
 	createdAt: now,
 };
 // A thread of it, and a sub-agent the thread's agent started.

@@ -1,8 +1,6 @@
-import type {Prisma} from '@prisma/client';
 import type {Result} from 'ts-results-es';
 
 import {type ApiError, wrapDb} from '@proxy/utils';
-import {threadState, type ThreadState} from '@proxy/utils/harness';
 
 import {db} from '.';
 
@@ -13,12 +11,9 @@ import {db} from '.';
  * (alerts.ts listMemberAlerts).
  */
 
-/** Where a list of the member's threads is narrowed to: at work or asleep, waiting for them, watching with alerts that come to it, done, or archived by them. */
-export type ThreadStandingFilter = 'in_progress' | 'waiting' | 'watching' | 'done' | 'archived';
-
 /**
- * One of the member's threads as a list of them has it: whose it is with, what it is up to, where
- * it stands, and the last entry of it the member sees, by which a summary is current or stale.
+ * One of the member's threads as a list of them has it: whose it is with, and when the last entry
+ * of it the member sees came.
  */
 export type MemberThreadRow = {
 	id: string;
@@ -26,59 +21,21 @@ export type MemberThreadRow = {
 	personaName: string;
 	title: string | null;
 	createdAt: Date;
-	state: ThreadState;
-	standing: {
-		waitingForMember: boolean;
-		summary: string | null;
-		summarySeq: number | null;
-		archived: boolean;
-	};
-	// How many of the member's alerts come to the thread, which wake it again.
-	alerts: number;
-	last: {seq: number; pending: boolean; createdAt: Date} | null;
+	last: {createdAt: Date} | null;
 };
-
-const OPEN_JOBS = {status: {in: ['queued', 'running']}} satisfies Prisma.AgentJobWhereInput;
-
-// The threads a standing picks: one with a job still to run or running is in progress, whatever
-// its last turn's end said or whether it is archived; one with none is archived where the member
-// archived it, and otherwise waits for the member where that said so, is watching where alerts
-// come to it, and is done otherwise.
-function standingWhere(standing: ThreadStandingFilter | null): Prisma.AgentThreadWhereInput {
-	if (standing === null) {
-		return {};
-	}
-	if (standing === 'in_progress') {
-		return {jobs: {some: OPEN_JOBS}};
-	}
-	if (standing === 'archived') {
-		return {jobs: {none: OPEN_JOBS}, archived: true};
-	}
-	if (standing === 'waiting') {
-		return {jobs: {none: OPEN_JOBS}, archived: false, waitingForMember: true};
-	}
-	return {
-		jobs: {none: OPEN_JOBS},
-		archived: false,
-		waitingForMember: false,
-		alerts: standing === 'watching' ? {some: {}} : {none: {}},
-	};
-}
 
 /**
  * The member's threads in the organization, with every persona, the one opened last first, `take`
- * of them from the `skip`th: those whose title or summary has `search`, in any case, and that stand
- * as `standing` says, where given. Each is read by its own row, its open jobs and its last entry,
- * not by what was said in it, so a long list is not read whole. With the organization's slug, for
- * their addresses; null for no such organization.
+ * of them from the `skip`th: those whose title has `search`, in any case, where given. Each is read
+ * by its own row and its last entry, not by what was said in it, so a long list is not read whole.
+ * With the organization's slug, for their addresses; null for no such organization.
  */
 export async function listMemberThreads(
 	orgId: string,
 	userId: string,
-	query: {search: string | null; standing: ThreadStandingFilter | null; skip: number; take: number},
-	now = new Date(),
+	query: {search: string | null; skip: number; take: number},
 ): Promise<Result<{orgSlug: string; threads: MemberThreadRow[]} | null, ApiError>> {
-	const {search, standing, skip, take} = query;
+	const {search, skip, take} = query;
 	const has = search === null ? null : {contains: search, mode: 'insensitive' as const};
 	return wrapDb(async () => {
 		const org = await db.organization.findUnique({where: {id: orgId}, select: {slug: true}});
@@ -91,28 +48,21 @@ export async function listMemberThreads(
 				userId,
 				parentThreadId: {not: null},
 				subAgentOfId: null,
-				...standingWhere(standing),
-				...(has === null ? {} : {OR: [{title: has}, {summary: has}]}),
+				...(has === null ? {} : {title: has}),
 			},
 			select: {
 				id: true,
 				personaId: true,
 				title: true,
 				createdAt: true,
-				waitingForMember: true,
-				summary: true,
-				summarySeq: true,
-				archived: true,
 				persona: {select: {name: true}},
-				jobs: {where: OPEN_JOBS, select: {kind: true, runAt: true}},
-				_count: {select: {alerts: true}},
 				// What the member said, an event that came, or what the agent answered in words: the
 				// last of them is the last thing the thread shows.
 				entries: {
 					where: {OR: [{kind: {in: ['person', 'event']}}, {kind: 'assistant', text: {not: ''}}]},
 					orderBy: [{pending: 'desc'}, {seq: 'desc'}],
 					take: 1,
-					select: {seq: true, pending: true, createdAt: true},
+					select: {createdAt: true},
 				},
 			},
 			orderBy: [{createdAt: 'desc'}, {id: 'desc'}],
@@ -121,26 +71,11 @@ export async function listMemberThreads(
 		});
 		return {
 			orgSlug: org.slug,
-			threads: threads.map(
-				({
-					persona,
-					jobs,
-					entries,
-					waitingForMember,
-					summary,
-					summarySeq,
-					archived,
-					_count,
-					...thread
-				}) => ({
-					...thread,
-					personaName: persona.name,
-					state: threadState(jobs, now),
-					standing: {waitingForMember, summary, summarySeq, archived},
-					alerts: _count.alerts,
-					last: entries[0] ?? null,
-				}),
-			),
+			threads: threads.map(({persona, entries, ...thread}) => ({
+				...thread,
+				personaName: persona.name,
+				last: entries[0] ?? null,
+			})),
 		};
 	});
 }

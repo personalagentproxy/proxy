@@ -33,9 +33,7 @@ import type {NewAgentTask} from './task';
  * jobs. A chat runs no agent of its own: it keeps what the member typed and hasn't sent, the files
  * in its input and how far they have read, and every message they post in it opens a thread, whose
  * agent answers them there. The member's reply, or an alert set in the thread, takes the thread up
- * again; its answer with no calls ends its turn, and where it then stands, whether it waits for the
- * member and a sentence saying where it is, is written after (writeThreadStanding), as the api
- * reads it. Every persona acts through the organization's one
+ * again; its answer with no calls ends its turn. Every persona acts through the organization's one
  * built-in agent login, whose grants and activity log are every persona's. Every change to a
  * thread's log or its jobs is made with its chat's row locked, so whatever a transaction writes in
  * a chat or any of its threads, it locks that one row first, and no two transactions wait on each
@@ -79,8 +77,6 @@ export type ThreadRow = {
 	// What that harness kept from the thread's last turn, opaque here; null before the first, for a
 	// harness that keeps nothing, and where what the column holds isn't a session.
 	harnessSession: HarnessSession;
-	// Whether an alert opened the thread, rather than the member's message; false for a chat.
-	openedByAlert: boolean;
 	createdAt: Date;
 };
 
@@ -257,7 +253,6 @@ const threadSelect = {
 	taskId: true,
 	harness: true,
 	harnessSession: true,
-	openedByAlert: true,
 	createdAt: true,
 } as const;
 
@@ -396,10 +391,9 @@ export async function listPersonas(
 			where: seenBy(orgId, userId),
 			select: {
 				...personaSelect,
-				// The member's chat and its threads, but those an alert opened and its agent dismissed
-				// (or the member archived), which said nothing to them.
+				// The member's chat and its threads.
 				threads: {
-					where: {userId, NOT: {openedByAlert: true, archived: true}},
+					where: {userId},
 					select: {
 						parentThreadId: true,
 						draft: true,
@@ -478,14 +472,12 @@ export type ChatAnswerRow = {
 
 /**
  * The persona's last answer in each of the member's chats that has one, across the chat and its
- * threads, with each thread whose last answer is past its read marker but for one archived, which
- * the member put away and its list no longer has to open it by, and whether its turn is
+ * threads, with each thread whose last answer is past its read marker, and whether its turn is
  * over, a thread at work being one with a turn to run or any job due, as `threadState` reads its
- * jobs; but for a thread an alert opened that is archived, as its agent dismissed it, which told the
- * member nothing. One query, and nothing made, for what is asked every so often. Each thread's last
- * answer is found on its own, from the newest entry back by the `(threadId, seq)` index, so a long
- * one is not read whole for it, and the chat's is the latest of those: the entries' `seq` runs
- * across every thread.
+ * jobs. One query, and nothing made, for what is asked every so often. Each thread's last answer
+ * is found on its own, from the newest entry back by the `(threadId, seq)` index, so a long one is
+ * not read whole for it, and the chat's is the latest of those: the entries' `seq` runs across
+ * every thread.
  */
 export async function listAnswers(
 	orgId: string,
@@ -509,7 +501,7 @@ export async function listAnswers(
 					"rank" = 1 AS "latest"
 				FROM (
 					SELECT t."personaId", p."name" AS "personaName", c."id" AS "threadId", last."id",
-						last."seq", last."text", last."seq" > c."readSeq" AND NOT c."archived" AS "unread",
+						last."seq", last."text", last."seq" > c."readSeq" AS "unread",
 						EXISTS (
 							SELECT 1 FROM "AgentJob" AS job
 							WHERE job."threadId" = c."id" AND job."status" IN ('queued', 'running')
@@ -527,7 +519,6 @@ export async function listAnswers(
 						LIMIT 1
 					) AS last
 					WHERE t."orgId" = ${orgId} AND t."userId" = ${userId} AND t."parentThreadId" IS NULL
-						AND NOT (c."openedByAlert" AND c."archived")
 				) AS answered
 				WHERE "rank" = 1 OR "unread"
 				ORDER BY "seq" ASC
@@ -1278,7 +1269,6 @@ async function createSubAgent(
 				subAgentOfId: parent.id,
 				parentCallId: start.callId,
 				title: start.title,
-				titleWritten: true,
 				taskId: task.id,
 				chosenHarness: chosen?.chosenHarness,
 				chosenModel: start.model ?? chosen?.chosenModel,
@@ -1406,14 +1396,13 @@ export function tellParentInline(
 
 /**
  * Makes a thread in the chat, with its task, as the member's message opens one, or an alert that
- * opens new threads does (`byAlert`); what opens it is the caller's to land. With the chat locked.
+ * opens new threads does; what opens it is the caller's to land. With the chat locked.
  * It runs on what its persona does now, and goes on with that until the member picks another in it.
  */
 export async function openThreadIn(
 	tx: Tx,
 	chat: ThreadRow,
 	opening: ThreadOpening,
-	byAlert: boolean,
 ): Promise<ThreadRow> {
 	const persona = await tx.persona.findUnique({
 		where: {id: chat.personaId},
@@ -1434,7 +1423,6 @@ export async function openThreadIn(
 				parentThreadId: chat.id,
 				title: opening.title,
 				taskId: task.id,
-				openedByAlert: byAlert,
 				chosenHarness: persona?.harness,
 				chosenModel: persona?.chatModel,
 			},
@@ -1467,7 +1455,7 @@ export async function openThread(
 			}
 			await tx.agentThread.update({where: {id: chatId}, data: {draft: null}});
 			await tx.agentEntryAttachment.deleteMany({where: inInput(chatId)});
-			const thread = await openThreadIn(tx, chat, opening, false);
+			const thread = await openThreadIn(tx, chat, opening);
 			const entry = await appendEntry(tx, thread, {kind: 'person', text}, wakes);
 			await attach(tx, thread.id, entry.id, attachments);
 			return {thread, entry};
@@ -1512,19 +1500,6 @@ export async function replyInThread(
 	);
 }
 
-/**
- * Where a thread stands as written when its turn last ended: whether its agent waits for the
- * member, and the sentence saying where it is, with the `seq` of the last entry it was written
- * from; null before one was written, and where it couldn't be.
- */
-export type ThreadStandingRow = {
-	waitingForMember: boolean;
-	summary: string | null;
-	summarySeq: number | null;
-	// The member archived it, and nothing came into it since.
-	archived: boolean;
-};
-
 /** An entry as a thread shows it: what was said, by whom and when, without what the model was sent or how it ran. */
 export type ShownEntryRow = Pick<
 	EntryRow,
@@ -1546,13 +1521,11 @@ const shownEntrySelect = {
 } as const;
 
 /**
- * One of a chat's threads, with what it is up to, where it stands, the entries of it the member
- * sees, and the files attached to them; as the chat lists it (listChatThreads), the files of what
- * opened it alone.
+ * One of a chat's threads, with what it is up to, the entries of it the member sees, and the files
+ * attached to them; as the chat lists it (listChatThreads), the files of what opened it alone.
  */
 export type ChatThreadRow = ThreadRow & {
 	state: ThreadState;
-	standing: ThreadStandingRow;
 	// How many of the member's alerts come to the thread.
 	alerts: number;
 	entries: ShownEntryRow[];
@@ -1602,10 +1575,6 @@ async function readChatThreads(
 			where,
 			select: {
 				...threadSelect,
-				waitingForMember: true,
-				summary: true,
-				summarySeq: true,
-				archived: true,
 				jobs: openJobsSelect,
 				_count: {select: {alerts: true}},
 				entries: {
@@ -1626,22 +1595,19 @@ async function readChatThreads(
 			select: {id: true, title: true, parentCallId: true, subAgentOfId: true, jobs: openJobsSelect},
 			orderBy: {createdAt: 'asc'},
 		});
-		return threads.map(
-			({jobs, entries, waitingForMember, summary, summarySeq, archived, _count, ...thread}) => {
-				const shown = new Set(entries.map((entry) => entry.id));
-				return {
-					subAgents: subAgents.flatMap(({subAgentOfId, jobs: subJobs, ...subAgent}) =>
-						subAgentOfId === thread.id ? [{...subAgent, state: threadState(subJobs, now)}] : [],
-					),
-					...toThread(thread),
-					state: threadState(jobs, now),
-					standing: {waitingForMember, summary, summarySeq, archived},
-					alerts: _count.alerts,
-					entries: entries.map((entry) => ({...entry, toolCalls: toToolCalls(entry.toolCalls)})),
-					attachments: attachments.filter((attachment) => shown.has(attachment.entryId)),
-				};
-			},
-		);
+		return threads.map(({jobs, entries, _count, ...thread}) => {
+			const shown = new Set(entries.map((entry) => entry.id));
+			return {
+				subAgents: subAgents.flatMap(({subAgentOfId, jobs: subJobs, ...subAgent}) =>
+					subAgentOfId === thread.id ? [{...subAgent, state: threadState(subJobs, now)}] : [],
+				),
+				...toThread(thread),
+				state: threadState(jobs, now),
+				alerts: _count.alerts,
+				entries: entries.map((entry) => ({...entry, toolCalls: toToolCalls(entry.toolCalls)})),
+				attachments: attachments.filter((attachment) => shown.has(attachment.entryId)),
+			};
+		});
 	});
 }
 
@@ -1655,12 +1621,7 @@ export function listChatThreads(
 	calls: string[],
 	now = new Date(),
 ): Promise<Result<ChatThreadRow[], ApiError>> {
-	return readChatThreads(
-		{parentThreadId: chatId, subAgentOfId: null, archived: false},
-		calls,
-		now,
-		'opener',
-	);
+	return readChatThreads({parentThreadId: chatId, subAgentOfId: null}, calls, now, 'opener');
 }
 
 /** One of the chat's threads, as listChatThreads has it, with the files attached to every entry of it; `Ok(null)` for no such thread of the chat. */
@@ -1698,238 +1659,6 @@ export async function hasChatThread(
 	return (
 		await wrapDb(() => db.agentThread.count({where: {id: threadId, parentThreadId: chatId}}))
 	).map((count) => count > 0);
-}
-
-/**
- * Writes where the thread stands: the sentence, written from the log up to `upToSeq`, and, where
- * given, whether its agent waits for the member; left as it was otherwise. As its turn ended, it
- * is written only while that is still so: not where the thread is at work again. `atWork`, as its
- * agent told the member something and went on, it is written while the thread works. Either way
- * not where anything came into the thread past `upToSeq`, the member's reply or an alert, which a
- * later write is for, nor over one written from further on in the log, which a write that took
- * longer would otherwise put back. `Ok(false)` where it was not written.
- */
-export async function writeThreadStanding(
-	threadId: string,
-	standing: {summary: string | null; waitingForMember?: boolean},
-	upToSeq: number,
-	atWork = false,
-): Promise<Result<boolean, ApiError>> {
-	return wrapDb(() =>
-		db.$transaction(async (tx) => {
-			const thread = await lockThread(tx, threadId);
-			if (!thread || thread.parentThreadId === null) {
-				return false;
-			}
-			const [came, open] = await Promise.all([
-				tx.agentEntry.count({
-					where: {threadId, kind: {in: ['person', 'event']}, seq: {gt: upToSeq}},
-				}),
-				tx.agentJob.count({where: {threadId, status: {in: ['queued', 'running']}}}),
-			]);
-			if (came > 0 || (open > 0 && !atWork)) {
-				return false;
-			}
-			const {count} = await tx.agentThread.updateMany({
-				where: {id: threadId, OR: [{summarySeq: null}, {summarySeq: {lte: upToSeq}}]},
-				data: {
-					summary: standing.summary,
-					summarySeq: upToSeq,
-					...(standing.waitingForMember === undefined
-						? {}
-						: {waitingForMember: standing.waitingForMember}),
-				},
-			});
-			return count > 0;
-		}),
-	);
-}
-
-/**
- * The member says the thread is done: it no longer waits for them; with `cancelAlerts`, the alerts
- * that come to it are deleted too, in the same transaction. `Ok(false)` for no such thread of the
- * chat.
- */
-export async function markThreadDone(
-	chatId: string,
-	threadId: string,
-	cancelAlerts = false,
-): Promise<Result<boolean, ApiError>> {
-	return wrapDb(() =>
-		db.$transaction(async (tx) => {
-			const {count} = await tx.agentThread.updateMany({
-				where: {id: threadId, parentThreadId: chatId},
-				data: {waitingForMember: false},
-			});
-			if (count === 0) {
-				return false;
-			}
-			if (cancelAlerts) {
-				await tx.agentAlert.deleteMany({where: {threadId}});
-			}
-			return true;
-		}),
-	);
-}
-
-// Archives the thread and deletes the alerts that come to it, which would bring it back.
-async function archive(
-	tx: Tx,
-	where: Prisma.AgentThreadWhereInput & {id: string},
-): Promise<boolean> {
-	const {count} = await tx.agentThread.updateMany({where, data: {archived: true}});
-	if (count === 0) {
-		return false;
-	}
-	await tx.agentAlert.deleteMany({where: {threadId: where.id}});
-	return true;
-}
-
-/**
- * The member archives the thread: their chat's list no longer has it, until they reply in it or an
- * alert of another thread's takes it up (wakeWith); the alerts that come to it are deleted with
- * it. It can still be opened by its address. \`Ok(false)\` for no such thread of the chat.
- */
-export async function archiveThread(
-	chatId: string,
-	threadId: string,
-): Promise<Result<boolean, ApiError>> {
-	return wrapDb(() => db.$transaction((tx) => archive(tx, {id: threadId, parentThreadId: chatId})));
-}
-
-/**
- * The agent of a thread an alert opened dismisses it, what came being nothing to tell the member
- * of: archived as the member archives one, from mid-turn, fenced by the turn's job. `Ok(false)`
- * when the job was no longer the worker's, the thread is gone, or no alert opened it.
- */
-export function dismissThreadInline(job: InlineJob): Promise<Result<boolean, ApiError>> {
-	return writeInline(job, false, (tx, thread) => archive(tx, {id: thread.id, openedByAlert: true}));
-}
-
-/**
- * Finishes the tool job of a dismiss call: the thread archived as dismissThreadInline does, where
- * an alert opened it, and the call answered with what `answer` says of whether it was, in one
- * transaction. `Ok(false)` when the job was no longer the worker's, and nothing is written.
- */
-export async function completeDismiss(
-	job: {jobId: string; workerId: string; threadId: string; callId: string},
-	answer: (dismissed: boolean) => {text: string; isError: boolean},
-	wakes: Wakes,
-): Promise<Result<boolean, ApiError>> {
-	return wrapDb(() =>
-		db.$transaction((tx) =>
-			endJob(tx, {...job, status: 'done'}, wakes, async (thread) => {
-				const dismissed = await archive(tx, {id: thread.id, openedByAlert: true});
-				await answerCall(tx, thread, {callId: job.callId, ...answer(dismissed)}, job.jobId, wakes);
-			}),
-		),
-	);
-}
-
-/**
- * Whether the thread is one of a chat's whose title the small model has yet to write: not one an
- * alert opened, which is named by the alert and what it found.
- */
-export async function threadNeedsTitle(threadId: string): Promise<Result<boolean, ApiError>> {
-	return wrapDb(async () => {
-		const count = await db.agentThread.count({
-			where: {id: threadId, parentThreadId: {not: null}, openedByAlert: false, titleWritten: false},
-		});
-		return count > 0;
-	});
-}
-
-/**
- * Writes the title the small model gave the thread, once: not where one was written already, nor
- * for one an alert opened. Its
- * task, which the activity log lists, is named the same. `Ok(false)` where it was not written.
- */
-export async function writeThreadTitle(
-	threadId: string,
-	title: string,
-): Promise<Result<boolean, ApiError>> {
-	return wrapDb(() =>
-		db.$transaction(async (tx) => {
-			const {count} = await tx.agentThread.updateMany({
-				where: {
-					id: threadId,
-					parentThreadId: {not: null},
-					openedByAlert: false,
-					titleWritten: false,
-				},
-				data: {title, titleWritten: true},
-			});
-			if (count === 0) {
-				return false;
-			}
-			const thread = await tx.agentThread.findUnique({
-				where: {id: threadId},
-				select: {taskId: true},
-			});
-			if (thread?.taskId) {
-				await tx.agentTask.update({where: {id: thread.taskId}, data: {title}});
-			}
-			return true;
-		}),
-	);
-}
-
-/**
- * The member renames a thread of their chat, an alert's included; its task, which the activity log
- * lists, is named the same, and the small model, counting it written, names it no more.
- * `Ok(false)` for no such thread of the chat.
- */
-export async function renameThread(
-	chatId: string,
-	threadId: string,
-	title: string,
-): Promise<Result<boolean, ApiError>> {
-	return wrapDb(() =>
-		db.$transaction(async (tx) => {
-			const {count} = await tx.agentThread.updateMany({
-				where: {id: threadId, parentThreadId: chatId},
-				data: {title, titleWritten: true},
-			});
-			if (count === 0) {
-				return false;
-			}
-			const thread = await tx.agentThread.findUnique({
-				where: {id: threadId},
-				select: {taskId: true},
-			});
-			if (thread?.taskId) {
-				await tx.agentTask.update({where: {id: thread.taskId}, data: {title}});
-			}
-			return true;
-		}),
-	);
-}
-
-/** Every chat's threads whose title the small model has yet to write, by id, the oldest first, those alerts opened left out: what the one-off script titles. */
-export async function listThreadsWithoutTitle(): Promise<Result<Array<{id: string}>, ApiError>> {
-	return wrapDb(() =>
-		db.agentThread.findMany({
-			where: {parentThreadId: {not: null}, openedByAlert: false, titleWritten: false},
-			select: {id: true},
-			orderBy: [{createdAt: 'asc'}, {id: 'asc'}],
-		}),
-	);
-}
-
-/** Every chat's threads with no summary, by id with their chat, the oldest first: what the one-off script writes summaries for. */
-export async function listThreadsWithoutSummary(): Promise<
-	Result<Array<{id: string; chatId: string}>, ApiError>
-> {
-	return wrapDb(async () => {
-		const threads = await db.agentThread.findMany({
-			where: {parentThreadId: {not: null}, subAgentOfId: null, summary: null},
-			select: {id: true, parentThreadId: true},
-			orderBy: [{createdAt: 'asc'}, {id: 'asc'}],
-		});
-		return threads.flatMap(({id, parentThreadId}) =>
-			parentThreadId === null ? [] : [{id, chatId: parentThreadId}],
-		);
-	});
 }
 
 // Keeps the files an entry goes with, in the order given.
@@ -2482,7 +2211,7 @@ export function writeInline<T, A>(
 /**
  * Lands what wakes a thread's agent, the member's reply or an alert's event, with the files it
  * goes with, and wakes it: one that had stopped takes it up, its task under way again
- * (takeUpTask), no longer waiting for the member; one at work reads it once its current call is answered; and one asleep is woken
+ * (takeUpTask); one at work reads it once its current call is answered; and one asleep is woken
  * now, its sleep's job due now, which answers the sleep as any wake-up does, the message after it,
  * or its wake-up due now, which reads the message. With the thread locked.
  */
@@ -2497,13 +2226,6 @@ export async function wakeWith(
 	if (thread.taskId !== null) {
 		await takeUpTask(tx, {...thread, taskId: thread.taskId}, now);
 	}
-	// Taken up, it waits for nobody, and is archived no more: where it stands is written again as
-	// this turn ends.
-	await tx.agentThread.update({
-		where: {id: thread.id},
-		data: {waitingForMember: false, archived: false},
-		select: {id: true},
-	});
 	// Only a sleep's job, the sleep's own or the wake-up that answers it, is due later; one a worker
 	// has claimed is no longer queued, and answers as it would.
 	await tx.agentJob.updateMany({

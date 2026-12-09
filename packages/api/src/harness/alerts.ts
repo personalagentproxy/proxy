@@ -17,14 +17,12 @@ import {checkEvery, DEFAULT_TIME_ZONE, everyText} from './alert-repeat';
  * found something or for each record. A timed alert lands what the agent noted when it is due. A
  * watch is a rule on a collection of some connections, polled every so often (alert-sweep.ts): a
  * record new or changed there that carries any of the watch's words, matched as written, lands with
- * its link. A thread an alert opened may be dismissed by its agent, archived without telling the
- * person, where what came is nothing for them. Here: what set_alert takes, how a record is matched,
- * and the words of it all, for the agent; which connections may be watched is watch-connections.ts.
+ * its link. Here: what set_alert takes, how a record is matched, and the words of it all, for the
+ * agent; which connections may be watched is watch-connections.ts.
  */
 
 export const SET_ALERT_TOOL = 'set_alert';
 export const CANCEL_ALERT_TOOL = 'cancel_alert';
-export const DISMISS_TOOL = 'dismiss';
 
 /** How often a connection's collection is polled while a watch is on it, and a timed alert whose turn failed comes again. */
 export const POLL_EVERY_MS = 10 * 60 * 1000;

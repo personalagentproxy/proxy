@@ -44,7 +44,7 @@ describe('a thread’s tools', () => {
 		expect(tool('cancel_alert').parameters.required).toEqual(['id']);
 	});
 
-	test('a thread an alert opened has dismissing it besides', () => {
+	test('a thread has the tools any thread has, whatever opened it', () => {
 		const base = {
 			id: 'thread-1',
 			orgId: 'org-1',
@@ -60,17 +60,7 @@ describe('a thread’s tools', () => {
 			harnessSession: null,
 			createdAt: new Date(),
 		};
-		expect(threadTools({...base, openedByAlert: false})).toBe(THREAD_TOOLS);
-		expect(threadTools({...base, openedByAlert: true}).map((candidate) => candidate.name)).toEqual([
-			'script',
-			'send_to_person',
-			'sleep_until',
-			'set_alert',
-			'cancel_alert',
-			'create_subagent',
-			'send_to_subagent',
-			'dismiss',
-		]);
+		expect(threadTools(base)).toBe(THREAD_TOOLS);
 	});
 
 	test('a sub-agent has the script, a message to the thread it works for and a sleep alone', () => {
@@ -87,7 +77,6 @@ describe('a thread’s tools', () => {
 			taskId: 'task-2',
 			harness: null,
 			harnessSession: null,
-			openedByAlert: false,
 			createdAt: new Date(),
 		};
 		expect(threadTools(base).map((candidate) => candidate.name)).toEqual(['script', 'send_to_parent', 'sleep_until']);
@@ -126,7 +115,6 @@ describe('running a call inline', () => {
 		taskId: 'task-1',
 		harness: null,
 		harnessSession: null,
-		openedByAlert: false,
 		createdAt: now,
 	};
 	const job = {jobId: 'job-1', workerId: 'w1', threadId: 'thread-1'};
@@ -221,7 +209,7 @@ describe('running a call inline', () => {
 		const sub = {...thread, id: 'sub-1', subAgentOfId: thread.id, parentCallId: 'c0'};
 		const subSurface = toolSurfaceFor(store, sub, {id: 'job-2'}, 'w1', () => now);
 		expect(subSurface.tools.map((candidate) => candidate.name)).toEqual(['script', 'send_to_parent', 'sleep_until']);
-		for (const name of ['send_to_person', 'set_alert', 'create_subagent', 'dismiss']) {
+		for (const name of ['send_to_person', 'set_alert', 'create_subagent']) {
 			expect((await subSurface.execute({id: 'c1', name, arguments: '{}'})).unwrap()).toEqual({text: expect.stringContaining(name), isError: true});
 		}
 		store.tellParentInline.mockResolvedValue(Ok(true));
@@ -323,24 +311,6 @@ describe('running a call inline', () => {
 			text: 'No alert alert-2.',
 			isError: true,
 		});
-	});
-
-	test('dismiss archives a thread an alert opened, fenced by the job, ending the turn; one the person opened is not', async () => {
-		expect((await run('dismiss', '{}')).unwrap()).toEqual({text: 'Only a thread an alert opened can be dismissed.', isError: true});
-		expect(store.dismissThreadInline).not.toHaveBeenCalled();
-
-		const opened = () => toolSurfaceFor(store, {...thread, openedByAlert: true}, {id: 'job-1'}, 'w1', () => now);
-		expect(opened().tools.map((candidate) => candidate.name)).toContain('dismiss');
-		store.dismissThreadInline.mockResolvedValue(Ok(true));
-		expect((await opened().execute({id: 'c1', name: 'dismiss', arguments: '{}'})).unwrap()).toEqual({
-			text: 'Dismissed: the thread is archived, and the person isn’t told of it. Say nothing more.',
-			isError: false,
-			endTurn: true,
-		});
-		expect(store.dismissThreadInline).toHaveBeenCalledWith(job);
-
-		store.dismissThreadInline.mockResolvedValue(Ok(false));
-		expect((await opened().execute({id: 'c1', name: 'dismiss', arguments: '{}'})).unwrapErr().kind).toBe('conflict');
 	});
 
 	test('never writes to the log, nor ends the job: the result is the worker’s to write', async () => {

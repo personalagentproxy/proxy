@@ -225,32 +225,6 @@ export const chatThreadStateSchema = z.discriminatedUnion('kind', [
 export type ChatThreadState = z.infer<typeof chatThreadStateSchema>;
 
 /**
- * Where one of the chat's threads stands, the word over it: in progress while its agent is at work
- * or asleep (`chatThreadStateSchema`); waiting for the person, its agent stopped needing them to
- * answer or act before it can go on; watching, needing nothing of them now but with alerts that
- * come to it, which wake it again; or done, needing nothing of them and with none. A small model reads which
- * as the thread's turn ends; without one, or where it can't, the thread is done.
- * `POST chat/personas/:personaId/threads/:threadId/done`, with a body as `threadDoneBodySchema`:
- * the person says a thread waiting for them is done, cancelling the alerts that come to it where
- * they ask to.
- * `POST chat/personas/:personaId/threads/:threadId/archive`, with no body: the person archives a
- * thread, which the chat's list no longer has until they reply in it or an alert takes it up; the
- * alerts that come to it are cancelled with it.
- */
-export const threadStandingSchema = z.enum(['in_progress', 'waiting', 'watching', 'done']);
-
-export type ThreadStanding = z.infer<typeof threadStandingSchema>;
-
-export const threadDoneBodySchema = z.object({cancelAlerts: z.boolean().optional()});
-
-/**
- * `PUT chat/personas/:personaId/threads/:threadId/title`, with this as its body: the person renames
- * one of their threads, in the chat's list, the title bar of the thread open beside it and its task
- * in the activity log; the small model no longer names it after. Trimmed, and not empty.
- */
-export const threadTitleBodySchema = z.object({title: z.string().trim().min(1).max(200)});
-
-/**
  * Something said in a thread, as its page shows it: what the person said, with the files they
  * attached to it; what the persona answered, or told them as it went, with the files its words
  * show, which is what went wrong where its turn failed; or an event, an alert set in the thread
@@ -275,25 +249,18 @@ export const threadMessageSchema = z.object({
 export type ThreadMessage = z.infer<typeof threadMessageSchema>;
 
 /**
- * One of the chat's threads, as the chat lists it: its title; what it is up to, and where it
- * stands (`threadStandingSchema`), and whether that is still being read, as it is for a moment
- * after its turn ended, so that it may change with nothing more said in it; what opened it, the
- * person's message with the files they
- * attached, or an event's text; where it stands in one sentence, as written when its turn last
- * ended, null before one was, where none could be, and once anything was said in it since, until
- * the next is; the start of the latest
- * thing the persona said in it, cut to a line, null before it said anything, and the entry that
- * came from, an answer or one whose step told the person something as it went; how many messages it holds
- * (`threadMessageSchema`), and when the last came; how many of the person's alerts come to it,
- * those set in it to wake it rather than open a thread of their own; and whether an alert opened it
- * rather than the person.
+ * One of the chat's threads, as the chat lists it: its title, a line of the message that opened
+ * it, or the alert's title for one an alert opened; what it is up to (`chatThreadStateSchema`);
+ * what opened it, the person's message with the files they attached, or an event's text; the start
+ * of the latest thing the persona said in it, cut to a line, null before it said anything, and the
+ * entry that came from, an answer or one whose step told the person something as it went; how many
+ * messages it holds (`threadMessageSchema`), and when the last came; and how many of the person's
+ * alerts come to it, those set in it to wake it rather than open a thread of their own.
  */
 export const chatThreadSchema = z.object({
 	id: z.string(),
 	title: z.string(),
 	state: chatThreadStateSchema,
-	standing: threadStandingSchema,
-	standingPending: z.boolean(),
 	opener: z
 		.discriminatedUnion('kind', [
 			z.object({
@@ -304,14 +271,12 @@ export const chatThreadSchema = z.object({
 			z.object({kind: z.literal('event'), text: z.string()}),
 		])
 		.nullable(),
-	summary: z.string().nullable(),
 	latest: z.string().nullable(),
 	latestEntryId: z.string().nullable(),
 	messageCount: z.number(),
 	lastMessageAt: z.string(),
 	createdAt: z.string(),
 	alerts: z.number(),
-	openedByAlert: z.boolean(),
 });
 
 export type ChatThread = z.infer<typeof chatThreadSchema>;

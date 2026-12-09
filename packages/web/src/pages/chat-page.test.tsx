@@ -67,17 +67,13 @@ function thread(id: string, over: Partial<ChatThread> = {}): ChatThread {
 		id,
 		title: 'Pricing review with Dana',
 		state: {kind: 'stopped'},
-		standing: 'done',
-		standingPending: false,
 		opener: {kind: 'person', text: 'Move the pricing review', attachments: []},
-		summary: null,
 		latest: 'Moved it to Thursday.',
 		latestEntryId: 'm2',
 		messageCount: 2,
 		lastMessageAt: '2026-10-21T10:01:00Z',
 		createdAt: '2026-10-21T10:01:00Z',
 		alerts: 0,
-		openedByAlert: false,
 		...over,
 	};
 }
@@ -87,7 +83,6 @@ function opened(text: string, attachments: ChatAttachment[] = []): ChatThread {
 	return thread('t-new', {
 		title: text,
 		state: {kind: 'working'},
-		standing: 'in_progress',
 		opener: {kind: 'person', text, attachments},
 		latest: null,
 		latestEntryId: null,
@@ -111,9 +106,7 @@ const pricing = thread('t1');
 const backup = thread('t2', {
 	title: 'Morning check',
 	state: {kind: 'working'},
-	standing: 'in_progress',
 	opener: {kind: 'event', text: 'Every weekday at 9:00, as you asked'},
-	openedByAlert: true,
 	latest: null,
 	latestEntryId: null,
 	messageCount: 1,
@@ -815,55 +808,6 @@ describe('ChatPage', () => {
 		).toBeDefined();
 	});
 
-	test('renames the open thread from its name in the title bar, at once in the list and on the server; Escape puts the name back', async () => {
-		// The server holds its answer, so the page shows the new name before it has it.
-		let answer: () => void = () => undefined;
-		const held = new Promise<void>((resolve) => {
-			answer = resolve;
-		});
-		answering((input) =>
-			input.endsWith('/threads/t1/title')
-				? held.then(() => new Response(null, {status: 204}))
-				: null,
-		);
-		renderChatPage({threads: [pricing], initial: '/acme/chat/general/threads/t1'});
-		const name = (await screen.findByRole('textbox', {name: 'Thread name'})) as HTMLInputElement;
-		expect(name.value).toBe('Pricing review with Dana');
-		const renamedTo = () =>
-			fetchMock.mock.calls.flatMap(([input, init]) =>
-				input.endsWith('/chat/personas/general/threads/t1/title') && init?.method === 'PUT'
-					? [(JSON.parse(String(init.body)) as {title: string}).title]
-					: [],
-			);
-
-		act(() => name.focus());
-		fireEvent.change(name, {target: {value: 'Something else'}});
-		fireEvent.keyDown(name, {key: 'Escape'});
-		expect(name.value).toBe('Pricing review with Dana');
-		expect(renamedTo()).toEqual([]);
-		// Escape went to the name, not to the thread, which is still open.
-		expect(screen.getByRole('textbox', {name: 'Thread name'})).toBe(name);
-
-		act(() => name.focus());
-		fireEvent.change(name, {target: {value: '  Dana’s pricing  '}});
-		fireEvent.keyDown(name, {key: 'Enter'});
-		await waitFor(() => expect(renamedTo()).toEqual(['Dana’s pricing']));
-		const chat = await screen.findByLabelText('Tasks');
-		expect(within(chat).getByRole('link', {name: 'Dana’s pricing'})).toBeTruthy();
-		expect(name.value).toBe('Dana’s pricing');
-		await act(async () => answer());
-	});
-
-	test('an empty name renames nothing and the thread keeps its name', async () => {
-		renderChatPage({threads: [pricing], initial: '/acme/chat/general/threads/t1'});
-		const name = (await screen.findByRole('textbox', {name: 'Thread name'})) as HTMLInputElement;
-		act(() => name.focus());
-		fireEvent.change(name, {target: {value: '   '}});
-		act(() => name.blur());
-		expect(name.value).toBe('Pricing review with Dana');
-		expect(fetchMock.mock.calls.some(([input]) => input.endsWith('/threads/t1/title'))).toBe(false);
-	});
-
 	test('reads nothing of an open thread that does not show its unread answer yet', async () => {
 		answers = [
 			{
@@ -882,11 +826,10 @@ describe('ChatPage', () => {
 		).toHaveLength(0);
 	});
 
-	test('lists the threads, the one opened last on top, each a row of one line with where it stands, its title and how long ago its last message came', async () => {
+	test('lists the threads, the one opened last on top, each a row of one line saying whether it is in progress, its title and how long ago its last message came', async () => {
 		const asleep = thread('t3', {
 			title: 'Train tickets',
 			state: {kind: 'asleep', until: '2026-10-21T12:00:00Z'},
-			standing: 'in_progress',
 			opener: {kind: 'person', text: 'Book the train to Porto', attachments: []},
 			latest: 'Waiting for the fares to drop.',
 			latestEntryId: 'm7',
@@ -909,9 +852,8 @@ describe('ChatPage', () => {
 			'/acme/chat/general/threads/t1',
 		]);
 		const [sleeping, working, stopped] = links.map((link) => link.parentElement as HTMLElement);
-		// In progress while at work or asleep; done once stopped needing nothing.
+		// In progress while at work or asleep; nothing said once stopped.
 		expect(within(stopped as HTMLElement).queryByText('In progress')).toBeNull();
-		expect(within(stopped as HTMLElement).getByText('Done')).toBeTruthy();
 		expect(within(working as HTMLElement).getByText('In progress')).toBeTruthy();
 		expect(within(sleeping as HTMLElement).getByText('In progress')).toBeTruthy();
 		// Named by its title; what opened it, what the person said or what an alert brought, is the
@@ -936,187 +878,13 @@ describe('ChatPage', () => {
 
 		const chat = await screen.findByLabelText('Tasks');
 		expect(within(chat).getByText('In progress')).toBeTruthy();
-		listed = [{...backup, state: {kind: 'stopped'}, standing: 'done', latest: 'The backup ran.'}];
+		listed = [{...backup, state: {kind: 'stopped'}, latest: 'The backup ran.'}];
 		// The chat is read again within the 4 seconds it waits between reads.
 		await act(() => new Promise((resolve) => setTimeout(resolve, 4500)));
 		expect(within(chat).queryByText('In progress')).toBeNull();
-		expect(within(chat).getByText('Done')).toBeTruthy();
 	}, 10000);
 
-	test('reads the chat again while where a thread that stopped stands is still being read, so it says it waits for the person once that is written', async () => {
-		let listed = [{...pricing, standingPending: true}];
-		let reads = 0;
-		renderChatPage({
-			listThreads: () => {
-				reads += 1;
-				return listed;
-			},
-		});
-
-		const chat = await screen.findByLabelText('Tasks');
-		expect(within(chat).getByText('Done')).toBeTruthy();
-		listed = [{...pricing, standing: 'waiting', summary: 'Asks which day suits Dana.'}];
-		await act(() => new Promise((resolve) => setTimeout(resolve, 4500)));
-		expect(within(chat).getByText('Waiting for you')).toBeTruthy();
-
-		// Written, there is nothing more to read it again for.
-		const read = reads;
-		await act(() => new Promise((resolve) => setTimeout(resolve, 4500)));
-		expect(reads).toBe(read);
-	}, 15000);
-
-	test('offers to mark done only a thread waiting for the person', async () => {
-		const waiting = thread('t4', {
-			title: 'Date filter on the activity log',
-			standing: 'waiting',
-			opener: {
-				kind: 'person',
-				text: 'add a date filter to the activity log, plan first',
-				attachments: [],
-			},
-			summary: 'Has a plan, and asks whether the date range should cover the CSV export too.',
-			latest: 'I have a plan, and one question before I build.',
-			lastMessageAt: '2026-10-21T10:07:00Z',
-			createdAt: '2026-10-21T10:07:00Z',
-		});
-		renderChatPage({threads: [pricing, backup, waiting]});
-
-		const chat = await screen.findByLabelText('Tasks');
-		const [asking, working, done] = within(chat)
-			.getAllByRole('link')
-			.map((link) => link.parentElement as HTMLElement);
-		expect(within(asking as HTMLElement).getByText('Waiting for you')).toBeTruthy();
-		expect(within(asking as HTMLElement).getByRole('button', {name: 'Mark done'})).toBeTruthy();
-		expect(within(done as HTMLElement).getByText('Done')).toBeTruthy();
-		expect(within(done as HTMLElement).queryByRole('button', {name: 'Mark done'})).toBeNull();
-		expect(within(working as HTMLElement).getByText('In progress')).toBeTruthy();
-		expect(within(working as HTMLElement).queryByRole('button', {name: 'Mark done'})).toBeNull();
-	});
-
-	test('marks a thread waiting for the person done from the list, at once and on the server, without opening it', async () => {
-		const waiting = thread('t4', {
-			standing: 'waiting',
-			summary: 'Asks whether Thursday works for Dana.',
-		});
-		renderChatPage({
-			threads: [waiting],
-			views: {t4: view(waiting, [said('m1', 'person', 'Move the pricing review')])},
-		});
-
-		const chat = await screen.findByLabelText('Tasks');
-		const button = within(chat).getByRole('button', {name: 'Mark done'});
-		await follow(button);
-
-		expect(within(chat).queryByText('Waiting for you')).toBeNull();
-		expect(within(chat).getByText('Done')).toBeTruthy();
-		expect(within(chat).queryByRole('button', {name: 'Mark done'})).toBeNull();
-		await waitFor(() =>
-			expect(
-				fetchMock.mock.calls.some(
-					([input, init]) =>
-						input.endsWith('/chat/personas/general/threads/t4/done') && init?.method === 'POST',
-				),
-			).toBe(true),
-		);
-		expect(screen.queryByLabelText('Thread')).toBeNull();
-		expect(
-			within(chat)
-				.getByRole('link', {name: 'Pricing review with Dana'})
-				.getAttribute('aria-current'),
-		).toBeNull();
-	});
-
-	test('where the server can’t be told a thread is done, it waits again, saying why', async () => {
-		const waiting = thread('t4', {standing: 'waiting'});
-		answering((input) =>
-			input.endsWith('/threads/t4/done')
-				? Promise.resolve(Response.json({error: 'Something went wrong'}, {status: 500}))
-				: null,
-		);
-		renderChatPage({threads: [waiting]});
-
-		const chat = await screen.findByLabelText('Tasks');
-		await follow(within(chat).getByRole('button', {name: 'Mark done'}));
-
-		await waitFor(() => expect(within(chat).getByText('Waiting for you')).toBeTruthy());
-		expect(within(chat).getByRole('button', {name: 'Mark done'})).toBeTruthy();
-		expect(screen.getByText('Something went wrong. Try again.')).toBeTruthy();
-	});
-
-	test('a thread that is done has an archive button where the check is, which takes it out of the list, at once and on the server', async () => {
-		const done = thread('t5', {
-			title: 'Quarterly numbers',
-			standing: 'done',
-			summary: 'Sent the numbers.',
-		});
-		const waiting = thread('t4', {standing: 'waiting'});
-		renderChatPage({threads: [done, waiting]});
-
-		const chat = await screen.findByLabelText('Tasks');
-		// One archive button, on the thread that is done; the one waiting has the check.
-		expect(within(chat).getAllByRole('button', {name: 'Archive'})).toHaveLength(1);
-		expect(within(chat).getAllByRole('button', {name: 'Mark done'})).toHaveLength(1);
-
-		await follow(within(chat).getByRole('button', {name: 'Archive'}));
-
-		expect(within(chat).queryByRole('link', {name: 'Quarterly numbers'})).toBeNull();
-		expect(within(chat).queryByText('Sent the numbers.', {ignore: GOING})).toBeNull();
-		expect(within(chat).getByRole('button', {name: 'Mark done'})).toBeTruthy();
-		await waitFor(() =>
-			expect(
-				fetchMock.mock.calls.some(
-					([input, init]) =>
-						input.endsWith('/chat/personas/general/threads/t5/archive') && init?.method === 'POST',
-				),
-			).toBe(true),
-		);
-	});
-
-	test('a thread marked done can be archived next', async () => {
-		const waiting = thread('t4', {standing: 'waiting'});
-		renderChatPage({threads: [waiting]});
-
-		const chat = await screen.findByLabelText('Tasks');
-		await follow(within(chat).getByRole('button', {name: 'Mark done'}));
-		await follow(within(chat).getByRole('button', {name: 'Archive'}));
-
-		expect(within(chat).queryByText('Done', {ignore: GOING})).toBeNull();
-	});
-
-	test('where the server can’t archive a thread, it is back in the list, saying why', async () => {
-		const done = thread('t5', {title: 'Quarterly numbers', standing: 'done'});
-		answering((input) =>
-			input.endsWith('/threads/t5/archive')
-				? Promise.resolve(Response.json({error: 'Something went wrong'}, {status: 500}))
-				: null,
-		);
-		renderChatPage({threads: [done]});
-
-		const chat = await screen.findByLabelText('Tasks');
-		await follow(within(chat).getByRole('button', {name: 'Archive'}));
-
-		await waitFor(() =>
-			expect(within(chat).getByRole('link', {name: 'Quarterly numbers'})).toBeTruthy(),
-		);
-		expect(screen.getByText('Something went wrong. Try again.')).toBeTruthy();
-	});
-
 	describe('alerts that come to a thread', () => {
-		// Whether the page asked the api to say the thread is done, cancelling its alerts or not.
-		function postedDone(threadId: string, cancelAlerts: boolean): boolean {
-			return fetchMock.mock.calls.some(
-				([input, init]) =>
-					input.endsWith(`/threads/${threadId}/done`) &&
-					init?.method === 'POST' &&
-					typeof init.body === 'string' &&
-					(JSON.parse(init.body) as {cancelAlerts?: boolean}).cancelAlerts === cancelAlerts,
-			);
-		}
-
-		function postedTo(path: string): boolean {
-			return fetchMock.mock.calls.some(([input]) => input.endsWith(path));
-		}
-
 		test('show at the end of the open thread as a line to the Alerts page showing them', async () => {
 			const watched = thread('t4', {alerts: 2});
 			renderChatPage({
@@ -1148,96 +916,6 @@ describe('ChatPage', () => {
 				expect(within(screen.getByLabelText('Thread')).getByText('Thursday')).toBeTruthy(),
 			);
 			expect(screen.queryByText(/in the background/)).toBeNull();
-		});
-
-		test('ask first as a thread with them is marked done, and Back leaves it waiting', async () => {
-			renderChatPage({threads: [thread('t4', {standing: 'waiting', alerts: 2})]});
-
-			const chat = await screen.findByLabelText('Tasks');
-			await follow(within(chat).getByRole('button', {name: 'Mark done'}));
-
-			const dialog = await screen.findByRole('dialog');
-			expect(dialog.textContent).toContain('This thread is still watching 2 things');
-			expect(dialog.textContent).toContain('Its agent comes back to it when something turns up.');
-			await follow(within(dialog).getByRole('button', {name: 'Back'}));
-
-			await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-			expect(within(chat).getByText('Waiting for you')).toBeTruthy();
-			expect(postedTo('/threads/t4/done')).toBe(false);
-		});
-
-		test('marked done keeping them, it is watching and they stay', async () => {
-			renderChatPage({threads: [thread('t4', {standing: 'waiting', alerts: 2})]});
-
-			const chat = await screen.findByLabelText('Tasks');
-			await follow(within(chat).getByRole('button', {name: 'Mark done'}));
-			await follow(
-				within(await screen.findByRole('dialog')).getByRole('button', {
-					name: 'Mark done, keep watching',
-				}),
-			);
-
-			await waitFor(() => expect(within(chat).getByText('Watching')).toBeTruthy());
-			expect(within(chat).queryByText('Done')).toBeNull();
-			await waitFor(() => expect(postedDone('t4', false)).toBe(true));
-			expect(postedDone('t4', true)).toBe(false);
-		});
-
-		test('marked done cancelling them, it is done and the server cancels them', async () => {
-			renderChatPage({threads: [thread('t4', {standing: 'waiting', alerts: 1})]});
-
-			const chat = await screen.findByLabelText('Tasks');
-			await follow(within(chat).getByRole('button', {name: 'Mark done'}));
-			const dialog = await screen.findByRole('dialog');
-			expect(dialog.textContent).toContain('This thread is still watching 1 thing');
-			await follow(within(dialog).getByRole('button', {name: 'Stop watching and mark done'}));
-
-			await waitFor(() => expect(within(chat).getByText('Done')).toBeTruthy());
-			await waitFor(() => expect(postedDone('t4', true)).toBe(true));
-		});
-
-		test('say a thread done with them is watching, and archive it from its row and its title bar', async () => {
-			const watching = thread('t4', {title: 'Contract from Dana', standing: 'watching', alerts: 1});
-			renderChatPage({
-				threads: [watching],
-				views: {t4: view(watching, [said('m1', 'person', 'Watch for the contract')])},
-				initial: '/acme/chat/general/threads/t4',
-			});
-
-			const chat = await screen.findByLabelText('Tasks');
-			expect(within(chat).getByText('Watching')).toBeTruthy();
-			expect(within(chat).getByRole('button', {name: 'Archive'})).toBeTruthy();
-			expect(within(chat).queryByRole('button', {name: 'Mark done'})).toBeNull();
-			const banner = await screen.findByRole('banner');
-			await waitFor(() => expect(within(banner).getByText('Watching')).toBeTruthy());
-			expect(within(banner).getByRole('button', {name: 'Archive'})).toBeTruthy();
-		});
-
-		test('ask first as a thread with them is archived, offering only to cancel them or go back', async () => {
-			const done = thread('t5', {title: 'Quarterly numbers', standing: 'done', alerts: 2});
-			renderChatPage({threads: [done]});
-
-			const chat = await screen.findByLabelText('Tasks');
-			await follow(within(chat).getByRole('button', {name: 'Archive'}));
-
-			const dialog = await screen.findByRole('dialog');
-			expect(within(dialog).queryByRole('button', {name: /keep watching/})).toBeNull();
-			await follow(within(dialog).getByRole('button', {name: 'Back'}));
-			await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-			expect(within(chat).getByRole('link', {name: 'Quarterly numbers'})).toBeTruthy();
-			expect(postedTo('/threads/t5/archive')).toBe(false);
-
-			await follow(within(chat).getByRole('button', {name: 'Archive'}));
-			await follow(
-				within(await screen.findByRole('dialog')).getByRole('button', {
-					name: 'Stop watching and archive',
-				}),
-			);
-
-			await waitFor(() =>
-				expect(within(chat).queryByRole('link', {name: 'Quarterly numbers'})).toBeNull(),
-			);
-			await waitFor(() => expect(postedTo('/threads/t5/archive')).toBe(true));
 		});
 
 		test('the chat’s own alerts, which open threads of their own, are a line at its end to the Alerts page showing them', async () => {
@@ -1296,31 +974,6 @@ describe('ChatPage', () => {
 			).toBe(false);
 		});
 
-		test('done, has an archive button in the title bar, which archives it and closes it', async () => {
-			const done = thread('t5', {title: 'Quarterly numbers', standing: 'done'});
-			renderChatPage({
-				threads: [done],
-				views: {t5: view(done, [said('m1', 'person', 'Send me the quarterly numbers')])},
-				initial: '/acme/chat/general/threads/t5',
-			});
-
-			await screen.findByLabelText('Thread');
-			const banner = screen.getByRole('banner');
-			await follow(within(banner).getByRole('button', {name: 'Archive'}));
-
-			await waitFor(() => expect(screen.queryByLabelText('Thread')).toBeNull());
-			expect(
-				within(screen.getByLabelText('Tasks')).queryByRole('link', {name: 'Quarterly numbers'}),
-			).toBeNull();
-			await waitFor(() =>
-				expect(
-					fetchMock.mock.calls.some(
-						([input, init]) => input.endsWith('/threads/t5/archive') && init?.method === 'POST',
-					),
-				).toBe(true),
-			);
-		});
-
 		test('opens beside the chat, named in the title bar, lit in the list, with what was said in it and the box to reply in focused', async () => {
 			const answer = view(pricing, [
 				said('m1', 'person', 'Move the pricing review'),
@@ -1352,51 +1005,6 @@ describe('ChatPage', () => {
 			expect(within(opened).getByText('Every weekday at 9:00, as you asked')).toBeTruthy();
 			expect(within(opened).queryByText('Working')).toBeNull();
 			await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Reply')));
-		});
-
-		test('waiting for the person, says so by its name and has a check beside its name in the title bar, which marks it done in the list and leaves the title bar with its name alone', async () => {
-			const waiting = thread('t4', {
-				title: 'Date filter on the activity log',
-				standing: 'waiting',
-				summary: 'Has a plan, and asks whether the date range should cover the CSV export too.',
-			});
-			renderChatPage({
-				threads: [waiting],
-				views: {
-					t4: view(waiting, [
-						said('m1', 'person', 'add a date filter to the activity log, plan first'),
-						said(
-							'm2',
-							'assistant',
-							'I have a plan. Should the date range apply to the CSV export too?',
-						),
-					]),
-				},
-				initial: '/acme/chat/general/threads/t4',
-			});
-
-			const opened = await screen.findByLabelText('Thread');
-			const banner = screen.getByRole('banner');
-			expect(within(banner).getByText('Waiting for you')).toBeTruthy();
-			// A check in the thread's cell of the title bar, not among its messages.
-			expect(within(opened).queryByRole('button', {name: 'Mark done'})).toBeNull();
-			const button = within(banner).getByRole('button', {name: 'Mark done'});
-
-			await follow(button);
-
-			expect(within(banner).queryByRole('button', {name: 'Mark done'})).toBeNull();
-			expect(within(banner).queryByText('Waiting for you')).toBeNull();
-			expect(within(banner).queryByText('Done')).toBeNull();
-			const chat = screen.getByLabelText('Tasks');
-			expect(within(chat).queryByText('Waiting for you')).toBeNull();
-			expect(within(chat).queryByRole('button', {name: 'Mark done'})).toBeNull();
-			await waitFor(() =>
-				expect(
-					fetchMock.mock.calls.some(
-						([input, init]) => input.endsWith('/threads/t4/done') && init?.method === 'POST',
-					),
-				).toBe(true),
-			);
 		});
 
 		test('says the agent is at work at its end while it is', async () => {

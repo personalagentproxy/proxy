@@ -2,7 +2,7 @@ import {Result} from 'ts-results-es';
 import {z} from 'zod';
 
 // The thread each of an organization's chats last had open beside it, kept in this browser, so
-// opening an agent's chat again goes back to that thread; one closed there, or archived, leaves
+// opening an agent's chat again goes back to that thread; one closed there leaves
 // the chat to open by itself.
 const keyOf = (org: string) => `proxy.last-thread.${org}`;
 

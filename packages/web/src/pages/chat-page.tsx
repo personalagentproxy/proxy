@@ -5,10 +5,9 @@ import type {
 	ChatThread,
 	ChatThreads,
 	Persona,
-	ThreadStanding,
 	ThreadView,
 } from '@proxy/contracts/harness';
-import {ArchiveIcon, CheckIcon, ChevronLeftIcon, PencilIcon, Trash2Icon} from 'lucide-react';
+import {ChevronLeftIcon, PencilIcon, Trash2Icon} from 'lucide-react';
 import {
 	memo,
 	Suspense,
@@ -21,12 +20,9 @@ import {
 } from 'react';
 import {Link, useLocation, useNavigate, useParams, useRouteLoaderData} from 'react-router';
 import {
-	archiveThread,
 	createPersona,
 	deletePersona,
-	markThreadDone,
 	openThread,
-	renameThread,
 	removeAttachment,
 	updatePersona,
 	uploadAttachment,
@@ -41,15 +37,7 @@ import {
 	Waiting,
 } from '@/components/app-shell';
 import {Composer, type ComposerModel} from '@/components/chat/composer';
-import {
-	AlertsLine,
-	ARCHIVE_LABEL,
-	ArchiveButton,
-	DONE_LABEL,
-	DoneButton,
-	ThreadStatus,
-	ThreadStatusIcon,
-} from '@/components/chat/thread-parts';
+import {AlertsLine, InProgress, ThreadStateIcon} from '@/components/chat/thread-parts';
 import {ConfirmDialog} from '@/components/confirm-dialog';
 import {Dialog, DialogContent, DialogTitle} from '@proxy/ui/components/dialog';
 import {LiveHead} from '@/components/head';
@@ -315,93 +303,18 @@ function PersonaList({
 	);
 }
 
-// The open thread's name in the title bar, with where it stands while in progress or waiting for
-// the person (once done, its name alone): what stands for it while it loads, and a plain word for
-// one the chat doesn't have, whose name will not come. The name is a field that looks like the
-// words it holds (`ThreadTitle`), which renames the thread.
-function ThreadName({
-	thread,
-	standing,
-	missing,
-	onRename,
-}: {
-	thread: ChatThread | null;
-	standing: ThreadStanding | null;
-	missing: boolean;
-	onRename: (thread: ChatThread, title: string) => void;
-}) {
+// The open thread's name in the title bar, with the word that says it is in progress while it is
+// at work or asleep: what stands for it while it loads, and a plain word for one the chat doesn't
+// have, whose name will not come.
+function ThreadName({thread, missing}: {thread: ChatThread | null; missing: boolean}) {
 	if (thread === null) {
 		return missing ? <span className="text-sm font-medium">Thread</span> : <TitleWaiting />;
 	}
 	return (
 		<>
-			<ThreadTitle
-				key={thread.id}
-				title={thread.title || 'Thread'}
-				onRename={(title) => onRename(thread, title)}
-			/>
-			{standing !== null && standing !== 'done' && <ThreadStatus standing={standing} />}
+			<span className="min-w-0 truncate text-sm font-medium">{thread.title || 'Thread'}</span>
+			{thread.state.kind !== 'stopped' && <InProgress />}
 		</>
-	);
-}
-
-// A thread's name as a field with no box, as a page's title in Notion: it reads as the name until
-// clicked, then is edited where it stands, only as wide as what it holds. Enter, or leaving it,
-// renames the thread where the name changed and isn't empty; Escape puts back what it was, and is
-// taken by the field rather than closing the thread. While not edited it follows the name as it
-// comes.
-function ThreadTitle({title, onRename}: {title: string; onRename: (title: string) => void}) {
-	const [value, setValue] = useState(title);
-	const [editing, setEditing] = useState(false);
-	if (!editing && value !== title) {
-		setValue(title);
-	}
-	const kept = useRef(true);
-	const finish = () => {
-		setEditing(false);
-		const next = value.trim();
-		if (!kept.current || next === '' || next === title) {
-			kept.current = true;
-			setValue(title);
-			return;
-		}
-		onRename(next);
-	};
-	return (
-		<span className="inline-grid min-w-0 text-sm font-medium">
-			{/* Sizes the field to the words in it, as a span would be. */}
-			<span aria-hidden className="invisible col-start-1 row-start-1 truncate whitespace-pre pr-px">
-				{value || ' '}
-			</span>
-			<input
-				aria-label="Thread name"
-				value={value}
-				// A field is twenty letters wide by its own, and as wide as the span at least: one
-				// letter leaves the span alone to size it, so a short name has no room after it.
-				size={1}
-				maxLength={200}
-				spellCheck={false}
-				onFocus={() => setEditing(true)}
-				onChange={(event) => setValue(event.target.value)}
-				onBlur={finish}
-				onKeyDown={(event) => {
-					if (event.nativeEvent.isComposing) {
-						return;
-					}
-					if (event.key === 'Enter') {
-						event.preventDefault();
-						event.currentTarget.blur();
-						return;
-					}
-					if (event.key === 'Escape') {
-						event.preventDefault();
-						kept.current = false;
-						event.currentTarget.blur();
-					}
-				}}
-				className="col-start-1 row-start-1 w-full min-w-0 truncate rounded-sm bg-transparent p-0 outline-none hover:bg-accent/60 focus:bg-transparent focus:text-clip"
-			/>
-		</span>
 	);
 }
 
@@ -417,103 +330,23 @@ function BackToList({to}: {to: string}) {
 	);
 }
 
-// The open thread's cell of the title bar: its name (`ThreadName`), and, at the right, the check
-// that says it is done where it waits for the person, or, once done, the button that archives it.
-// A thread stays open until another is opened, or a new one started.
+// The open thread's cell of the title bar: its name (`ThreadName`). A thread stays open until
+// another is opened, or a new one started.
 function ThreadHeader({
 	thread,
-	standing,
 	missing,
-	onDone,
-	onArchive,
-	onRename,
 	listTo,
 }: {
 	thread: ChatThread | null;
-	standing: ThreadStanding | null;
 	// The address names a thread the chat doesn't have.
 	missing: boolean;
-	onDone: (thread: ChatThread) => void;
-	onArchive: (thread: ChatThread) => void;
-	onRename: (thread: ChatThread, title: string) => void;
 	listTo: string;
 }) {
 	return (
 		<>
 			<BackToList to={listTo} />
-			<ThreadName thread={thread} standing={standing} missing={missing} onRename={onRename} />
-			<span className="flex-1" />
-			{thread !== null && standing === 'waiting' && (
-				<IconButton label={DONE_LABEL} onClick={() => onDone(thread)}>
-					<CheckIcon className="size-4" />
-				</IconButton>
-			)}
-			{thread !== null && (standing === 'done' || standing === 'watching') && (
-				<IconButton label={ARCHIVE_LABEL} onClick={() => onArchive(thread)}>
-					<ArchiveIcon className="size-4" />
-				</IconButton>
-			)}
+			<ThreadName thread={thread} missing={missing} />
 		</>
-	);
-}
-
-// What the person is asked as they say a thread with alerts that come to it is done, or archive
-// it: the alerts would wake it again. Done, its alerts go with it or stay; archived, they go, as the
-// server cancels them with it.
-function AlertsPendingDialog({
-	confirming,
-	onClose,
-	onDone,
-	onArchive,
-}: {
-	confirming: {kind: 'done' | 'archive'; thread: ChatThread} | null;
-	onClose: () => void;
-	onDone: (thread: ChatThread, cancelAlerts: boolean) => void;
-	onArchive: (thread: ChatThread) => void;
-}) {
-	// What it asked last, kept as it closes, so its words don't change as it fades.
-	const [last, setLast] = useState(confirming);
-	if (confirming !== null && confirming !== last) {
-		setLast(confirming);
-	}
-	const asked = confirming ?? last;
-	const count = asked?.thread.alerts ?? 0;
-	const title = `This thread is still watching ${count} ${count === 1 ? 'thing' : 'things'}`;
-	if (asked?.kind === 'archive') {
-		return (
-			<ConfirmDialog
-				open={confirming !== null}
-				title={title}
-				description="Archiving it stops the watching."
-				confirmLabel="Stop watching and archive"
-				cancelLabel="Back"
-				onClose={onClose}
-				onConfirm={() => onArchive(asked.thread)}
-			/>
-		);
-	}
-	return (
-		<ConfirmDialog
-			open={confirming !== null}
-			title={title}
-			description="Its agent comes back to it when something turns up."
-			confirmLabel="Stop watching and mark done"
-			cancelLabel="Back"
-			secondary={{
-				label: 'Mark done, keep watching',
-				onClick: () => {
-					if (asked !== null) {
-						onDone(asked.thread, false);
-					}
-				},
-			}}
-			onClose={onClose}
-			onConfirm={() => {
-				if (asked !== null) {
-					onDone(asked.thread, true);
-				}
-			}}
-		/>
 	);
 }
 
@@ -559,131 +392,6 @@ export function ChatPage() {
 	const [editing, setEditing] = useState<'new' | ChatPersona | null>(null);
 	const [deleting, setDeleting] = useState<ChatPersona | null>(null);
 	const [error, setError] = useState<string | null>(null);
-	// The threads the person said are done here, each by its id with when it last had a message
-	// then, and whether its alerts stayed: until something more is said in it, it is done on the
-	// page, or watching where alerts still come to it, whatever a read from before the server had it
-	// says.
-	const [markedDone, setMarkedDone] = useState<
-		ReadonlyMap<string, {at: string; keptAlerts: boolean}>
-	>(() => new Map());
-	const standingOf = useCallback(
-		(thread: ChatThread): ThreadStanding => {
-			const marked = markedDone.get(thread.id);
-			if (thread.standing !== 'waiting' || marked?.at !== thread.lastMessageAt) {
-				return thread.standing;
-			}
-			return marked.keptAlerts && thread.alerts > 0 ? 'watching' : 'done';
-		},
-		[markedDone],
-	);
-	// Says a thread waiting for the person is done, on the page at once and then on the server,
-	// cancelling the alerts that come to it where `cancelAlerts`, which the chat read again then no
-	// longer counts; where the server can't be told, it waits again, and the chat's box says why.
-	const markDone = useCallback(
-		async (thread: ChatThread, cancelAlerts: boolean) => {
-			setMarkedDone((before) =>
-				new Map(before).set(thread.id, {at: thread.lastMessageAt, keptAlerts: !cancelAlerts}),
-			);
-			const marked = await markThreadDone(org, current, thread.id, cancelAlerts);
-			if (marked.isOk()) {
-				setError(null);
-				if (cancelAlerts) {
-					await reload();
-				}
-				return;
-			}
-			setMarkedDone((before) => {
-				const after = new Map(before);
-				after.delete(thread.id);
-				return after;
-			});
-			setError(describeFetchError(marked.error));
-		},
-		[org, current, reload],
-	);
-	// The threads the person archived here, each by its id with when it last had a message then:
-	// until something more comes into it, it is out of the chat's list on the page, as it is out of
-	// the server's once the server has it, which brings it back as something comes.
-	const [archived, setArchived] = useState<ReadonlyMap<string, string>>(() => new Map());
-	const isArchived = useCallback(
-		(thread: ChatThread): boolean => archived.get(thread.id) === thread.lastMessageAt,
-		[archived],
-	);
-	// Archives a thread, on the page at once and then on the server; where the server can't be
-	// told, it is back in the list, and the chat's box says why.
-	const archive = useCallback(
-		async (thread: ChatThread) => {
-			setArchived((before) => new Map(before).set(thread.id, thread.lastMessageAt));
-			const done = await archiveThread(org, current, thread.id);
-			if (done.isOk()) {
-				setError(null);
-				return;
-			}
-			setArchived((before) => {
-				const after = new Map(before);
-				after.delete(thread.id);
-				return after;
-			});
-			setError(describeFetchError(done.error));
-		},
-		[org, current],
-	);
-	// The threads the person renamed here, each by its id with its new name: so named on the page at
-	// once, in the list and the title bar, until the chat read again has it from the server; where
-	// the server can't be told, the old name is back, and the chat's box says why.
-	const [renamed, setRenamed] = useState<ReadonlyMap<string, string>>(() => new Map());
-	const titleOf = useCallback(
-		(thread: ChatThread): string => renamed.get(thread.id) ?? thread.title,
-		[renamed],
-	);
-	const rename = useCallback(
-		async (thread: ChatThread, title: string) => {
-			setRenamed((before) => new Map(before).set(thread.id, title));
-			const done = await renameThread(org, current, thread.id, title);
-			if (done.isOk()) {
-				setError(null);
-				await reload();
-			}
-			if (done.isErr()) {
-				setError(describeFetchError(done.error));
-			}
-			setRenamed((before) => {
-				if (before.get(thread.id) !== title) {
-					return before;
-				}
-				const after = new Map(before);
-				after.delete(thread.id);
-				return after;
-			});
-		},
-		[org, current, reload],
-	);
-	// A thread with alerts that come to it, as the person goes to say it is done or archive it: the
-	// dialog that asks whether its alerts go too, since they would wake it again.
-	const [confirming, setConfirming] = useState<{
-		kind: 'done' | 'archive';
-		thread: ChatThread;
-	} | null>(null);
-	const requestDone = useCallback(
-		(thread: ChatThread) => {
-			if (thread.alerts > 0) {
-				setConfirming({kind: 'done', thread});
-				return;
-			}
-			void markDone(thread, false);
-		},
-		[markDone],
-	);
-	const requestArchive = useCallback(
-		(thread: ChatThread) => {
-			if (thread.alerts > 0) {
-				setConfirming({kind: 'archive', thread});
-				return;
-			}
-			void archive(thread);
-		},
-		[archive],
-	);
 	// A chat picked in the command bar opens with a new task's box. Nothing opens on an ordinary
 	// page load, so it does not steal focus or open a phone's keyboard just because the Chat page was
 	// visited.
@@ -758,24 +466,13 @@ export function ChatPage() {
 
 	// The thread open beside the chat as the title bar names it: as it shows itself, or, while it
 	// loads, as the chat lists it, so its name is there as it is opened.
-	const listedThread =
+	const openThread =
 		threadId === undefined
 			? null
 			: shownThread?.thread.id === threadId
 				? shownThread.thread
 				: (shownThreads.find((thread) => thread.id === threadId) ?? null);
-	const openThread =
-		listedThread === null || titleOf(listedThread) === listedThread.title
-			? listedThread
-			: {...listedThread, title: titleOf(listedThread)};
 	const chatTo = `/${org}/chat/${current}`;
-	// The thread open beside the chat gives its place to a new one's box as it is archived.
-	const openArchived = openThread !== null && isArchived(openThread);
-	useEffect(() => {
-		if (openArchived) {
-			void navigate(chatTo);
-		}
-	}, [openArchived, navigate, chatTo]);
 	const managing = editing !== null || deleting !== null;
 	const composing = composingFor === current && current !== '';
 	// A new task: its box, floating over the page, with the keyboard's focus.
@@ -820,17 +517,7 @@ export function ChatPage() {
 				}
 			: {
 					narrow: 'side',
-					header: (
-						<ThreadHeader
-							thread={openThread}
-							standing={openThread === null ? null : standingOf(openThread)}
-							missing={threadMissing}
-							onDone={requestDone}
-							onArchive={requestArchive}
-							onRename={(thread, title) => void rename(thread, title)}
-							listTo={chatTo}
-						/>
-					),
+					header: <ThreadHeader thread={openThread} missing={threadMissing} listTo={chatTo} />,
 					content: (
 						// Each thread its own, and its own failure, while the chat stays as it is.
 						<Suspense key={threadId} fallback={<Waiting column />}>
@@ -893,11 +580,6 @@ export function ChatPage() {
 					onShownSaid={setShownSaid}
 					onShownDraft={setShownDraft}
 					onShownThreads={setShownThreads}
-					standingOf={standingOf}
-					titleOf={titleOf}
-					onDone={requestDone}
-					isArchived={isArchived}
-					onArchive={requestArchive}
 					onNewTask={newTask}
 					composing={composing}
 					onPutAwayNewTask={putAwayNewTask}
@@ -930,12 +612,6 @@ export function ChatPage() {
 					}
 				/>
 			)}
-			<AlertsPendingDialog
-				confirming={confirming}
-				onClose={() => setConfirming(null)}
-				onDone={(thread, cancelAlerts) => void markDone(thread, cancelAlerts)}
-				onArchive={(thread) => void archive(thread)}
-			/>
 			<ConfirmDialog
 				open={deleting !== null}
 				title={deleting ? `Delete ${deleting.name}?` : ''}
@@ -971,22 +647,13 @@ type Opened = {
 	onShownSaid: (shown: ShownSaid) => void;
 	onShownDraft: (shown: ShownDraft) => void;
 	onShownThreads: (threads: ChatThread[]) => void;
-	// Where a thread stands on the page, the person's Done taken in, and saying it is done.
-	standingOf: (thread: ChatThread) => ThreadStanding;
-	// What a thread is named on the page, the person's renaming taken in.
-	titleOf: (thread: ChatThread) => string;
-	onDone: (thread: ChatThread) => void;
-	// Whether the person archived a thread on the page, which the list leaves out, and archiving one.
-	isArchived: (thread: ChatThread) => boolean;
-	onArchive: (thread: ChatThread) => void;
 	// Starts a new task: its box floats over the page while `composing`, until put away.
 	onNewTask: () => void;
 	composing: boolean;
 	onPutAwayNewTask: () => void;
 	// An agent is being made, changed or deleted in a dialog.
 	managing: boolean;
-	// What marking a thread done, archiving or renaming it, or deleting an agent failed with, said
-	// over the list.
+	// What deleting an agent failed with, said over the list.
 	listError: string | null;
 };
 
@@ -1001,39 +668,28 @@ function openerText(thread: ChatThread): string | null {
 	return thread.opener?.kind === 'person' ? thread.opener.text : null;
 }
 
-// One thread in the chat's list, on one line, a row opening it beside the list: where it stands as
-// an icon, its title, in bold where its turn ended with an answer the person hasn't opened it to
-// see, and how long ago its last message came. Where it waits, a check
-// that says it is done takes the time's place as the row is hovered or focused, and once it is
-// done the button that archives it does; on a screen without a pointer that hovers, the button is
-// always there. The one open is lit. The whole row is a link, under what it shows, so its button
-// is a button, opening nothing; one just sent, which the server has yet to open, has no address to
+// One thread in the chat's list, on one line, a row opening it beside the list: an icon that turns
+// while it is in progress, its title, in bold where its turn ended with an answer the person hasn't
+// opened it to see, and how long ago its last message came. The one open is lit. The whole row is a
+// link, under what it shows; one just sent, which the server has yet to open, has no address to
 // link to (`to` null), and opens nothing until it has. It is drawn again only as it changes.
 const ThreadItem = memo(function ThreadItem({
 	thread,
 	to,
 	open,
 	unread,
-	onDone,
-	onArchive,
 }: {
 	thread: ChatThread;
 	to: string | null;
 	open: boolean;
 	// Whether its turn ended with an answer the person hasn't opened it to see.
 	unread: boolean;
-	onDone: (thread: ChatThread) => void;
-	onArchive: (thread: ChatThread) => void;
 }) {
 	const title = thread.title || (thread.opener?.kind === 'event' ? thread.opener.text : 'Thread');
-	const waiting = thread.standing === 'waiting';
-	// Done, or done with alerts that still come to it: either is archived from its row.
-	const done = thread.standing === 'done' || thread.standing === 'watching';
-	const acts = to !== null && (waiting || done);
 	return (
 		<div
 			className={cn(
-				'group/row relative flex h-8 items-center gap-2 rounded-lg px-2',
+				'relative flex h-8 items-center gap-2 rounded-lg px-2',
 				open
 					? 'bg-sidebar-accent text-sidebar-accent-foreground'
 					: 'hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
@@ -1048,7 +704,7 @@ const ThreadItem = memo(function ThreadItem({
 				/>
 			)}
 			<span className="pointer-events-none flex shrink-0 items-center">
-				<ThreadStatusIcon standing={thread.standing} />
+				<ThreadStateIcon working={thread.state.kind !== 'stopped'} />
 			</span>
 			<span
 				className={cn(
@@ -1060,21 +716,9 @@ const ThreadItem = memo(function ThreadItem({
 			</span>
 			{/* Said to a screen reader; on screen, the title's weight says it. */}
 			{unread && <span role="status" aria-label="Unread" className="sr-only" />}
-			<span
-				className={cn(
-					'pointer-events-none shrink-0 text-xs text-muted-foreground tabular-nums',
-					acts &&
-						'group-focus-within/row:invisible group-hover/row:invisible pointer-coarse:invisible',
-				)}
-			>
+			<span className="pointer-events-none shrink-0 text-xs text-muted-foreground tabular-nums">
 				{formatAgo(thread.lastMessageAt)}
 			</span>
-			{acts && (
-				<div className="invisible absolute top-1/2 right-1 flex -translate-y-1/2 group-focus-within/row:visible group-hover/row:visible pointer-coarse:visible">
-					{waiting && <DoneButton onDone={() => onDone(thread)} />}
-					{done && <ArchiveButton onArchive={() => onArchive(thread)} />}
-				</div>
-			)}
 		</div>
 	);
 });
@@ -1107,11 +751,6 @@ const Chat = memo(function Chat({
 	onShownSaid,
 	onShownDraft,
 	onShownThreads,
-	standingOf,
-	titleOf,
-	onDone,
-	isArchived,
-	onArchive,
 	onNewTask,
 	composing,
 	onPutAwayNewTask,
@@ -1126,31 +765,18 @@ const Chat = memo(function Chat({
 	const current = loaded.persona;
 	const sending = useSending(loaded.threads, openerText);
 	const threads = useMemo(
-		() =>
-			inOrder(sending.entries, fresher?.thread ?? null).flatMap((thread) => {
-				if (isArchived(thread)) {
-					return [];
-				}
-				const standing = standingOf(thread);
-				const title = titleOf(thread);
-				if (standing === thread.standing && title === thread.title) {
-					return [thread];
-				}
-				return [{...thread, standing, title}];
-			}),
-		[sending.entries, fresher, standingOf, titleOf, isArchived],
+		() => inOrder(sending.entries, fresher?.thread ?? null),
+		[sending.entries, fresher],
 	);
 	useLayoutEffect(() => {
 		onShownThreads(threads);
 	}, [onShownThreads, threads]);
 
 	// The chat read again every so often while a thread of it is in progress, so one that stops,
-	// or says something, shows; and while where one that stopped stands is still being read, which
-	// is written a moment after it stops, so that it shows as waiting for the person, with its
-	// sentence, rather than as done.
+	// or says something, shows.
 	const reloadChat = useCallback(() => void reload(), [reload]);
 	usePoll(reloadChat, {
-		enabled: threads.some((thread) => thread.state.kind !== 'stopped' || thread.standingPending),
+		enabled: threads.some((thread) => thread.state.kind !== 'stopped'),
 		intervalMs: IN_PROGRESS_POLL_MS,
 		visibleGapMs: IN_PROGRESS_VISIBLE_GAP_MS,
 		immediate: false,
@@ -1218,17 +844,13 @@ const Chat = memo(function Chat({
 			id: key,
 			title: preview(message),
 			state: {kind: 'working'},
-			standing: 'in_progress',
-			standingPending: false,
 			opener: {kind: 'person', text: message, attachments: files},
-			summary: null,
 			latest: null,
 			latestEntryId: null,
 			messageCount: 1,
 			lastMessageAt: at,
 			createdAt: at,
 			alerts: 0,
-			openedByAlert: false,
 		});
 		onShownSaid({personaId, last: {kind: 'person', text: preview(message), at}});
 		await settle();
@@ -1278,8 +900,6 @@ const Chat = memo(function Chat({
 									to={id === null ? null : `/${org}/chat/${personaId}/threads/${id}`}
 									open={id !== null && id === threadId}
 									unread={id !== null && marked.has(id)}
-									onDone={onDone}
-									onArchive={onArchive}
 								/>
 							</li>
 						);

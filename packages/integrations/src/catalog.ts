@@ -2668,22 +2668,12 @@ const mcp: Integration = {
 
 export const CHAT_INTEGRATION_ID = 'chat';
 
-/** Where a thread stands, as its record says it and a list of threads is narrowed by: the Chat page's own words, Watching for one done but with alerts that come to it, and Archived for one the person archived, which the Chat page's list leaves out. */
-export const CHAT_STANDINGS = {
-	in_progress: 'In progress',
-	waiting: 'Waiting for you',
-	watching: 'Watching',
-	done: 'Done',
-	archived: 'Archived',
-} as const;
-
 // Chat: the person's own threads with their agents on the Chat page, and the alerts set in them,
-// as records, so that an agent can be asked about the others: what waits for the person, what was
-// found in one, which alerts are set. Every member has one, theirs alone, made with their
-// membership as their vault is. A thread is read, never written: whoever reads one
-// points the person to it by its url, its page in Chat, and they go on there. An alert is seen and
-// cancelled; one is set in a thread, by its agent, since it comes back to that thread or opens new
-// ones in its chat.
+// as records, so that an agent can be asked about the others: what was found in one, which alerts
+// are set. Every member has one, theirs alone, made with their membership as their vault is. A
+// thread is read, never written: whoever reads one points the person to it by its url, its page in
+// Chat, and they go on there. An alert is seen and cancelled; one is set in a thread, by its agent,
+// since it comes back to that thread or opens new ones in its chat.
 const chat: Integration = {
 	id: CHAT_INTEGRATION_ID,
 	name: 'Chat',
@@ -2716,23 +2706,14 @@ const chat: Integration = {
 			name: 'Threads',
 			singular: 'thread',
 			titleField: 'title',
-			summaryField: 'summary',
-			filterField: 'standing',
+			summaryField: 'agent',
 			openIn: 'Chat',
 			read: 'readThreads',
 			writes: {},
-			searchHint: 'Matches the words in the title or the summary, in any case.',
+			searchHint: 'Matches the words in the title, in any case.',
 			fields: [
 				{key: 'title', label: 'Title', type: 'text', system: true},
 				{key: 'agent', label: 'Agent', type: 'text', system: true},
-				{
-					key: 'standing',
-					label: 'Standing',
-					type: 'select',
-					options: Object.values(CHAT_STANDINGS),
-					system: true,
-				},
-				{key: 'summary', label: 'Summary', type: 'longtext', system: true},
 				{key: 'lastMessageAt', label: 'Last message', type: 'datetime', system: true},
 				{key: 'messages', label: 'Messages', type: 'longtext', system: true},
 			],

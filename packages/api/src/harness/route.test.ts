@@ -75,7 +75,6 @@ const chat: ThreadRow = {
 	taskId: null,
 	harness: null,
 	harnessSession: null,
-	openedByAlert: false,
 	createdAt: now,
 };
 
@@ -455,7 +454,6 @@ describe('the chat’s threads', () => {
 			title: 'Pricing review with Dana',
 			taskId: 'task-1',
 			state: {kind: 'stopped'},
-			standing: {waitingForMember: false, summary: null, summarySeq: null, archived: false},
 			alerts: 0,
 			entries: [],
 			attachments: [],
@@ -521,115 +519,27 @@ describe('the chat’s threads', () => {
 				id: 'thread-3',
 				title: 'Tell me when Dana writes',
 				state: {kind: 'asleep', until: later(60).toISOString()},
-				standing: 'in_progress',
-				standingPending: false,
 				opener: {kind: 'event', text: 'The alert “Dana” matched a new one of the emails.'},
-				summary: null,
 				latest: null,
 				latestEntryId: null,
 				messageCount: 1,
 				lastMessageAt: later(30).toISOString(),
 				createdAt: later(-10).toISOString(),
 				alerts: 0,
-				openedByAlert: false,
 			},
 			{
 				id: 'thread-2',
 				title: 'Pricing review with Dana',
 				state: {kind: 'stopped'},
-				standing: 'done',
-				standingPending: false,
 				opener: {kind: 'person', text: 'Find the pricing review with Dana', attachments: [shownAttachment]},
-				summary: null,
 				latest: 'It moved to Friday, with the new prices attached.',
 				latestEntryId: 'e3',
 				messageCount: 3,
 				lastMessageAt: later(2).toISOString(),
 				createdAt: now.toISOString(),
 				alerts: 0,
-				openedByAlert: false,
 			},
 		]);
-	});
-
-	test('say where each thread stands: in progress while at work or asleep, waiting for the viewer where its turn’s end said so, watching where alerts come to it, done otherwise; and its summary only while nothing was said past it', async () => {
-		const {handleListThreadsRoute, handleGetChatThreadRoute} = routes;
-		store.getChatDraft.mockResolvedValue(Ok(null));
-		store.listDraftAttachments.mockResolvedValue(Ok([]));
-		const waiting = {...review, standing: {waitingForMember: true, summary: 'Found it, and asks whether to send the new prices to Dana.', summarySeq: 4, archived: false}};
-		const stale = chatThread({
-			id: 'thread-4',
-			standing: {waitingForMember: false, summary: 'Booked the room for Friday.', summarySeq: 2, archived: false},
-			entries: [
-				logEntry({id: 'e7', seq: 1, threadId: 'thread-4', kind: 'person', text: 'Book a room for the review'}),
-				logEntry({id: 'e8', seq: 2, threadId: 'thread-4', kind: 'assistant', text: 'Booked the Lindens room for Friday.'}),
-				logEntry({id: 'e9', seq: 7, threadId: 'thread-4', kind: 'person', text: 'Make it Thursday', createdAt: later(5)}),
-			],
-		});
-		// Asleep, a summary written before it slept is still current: nothing was said since.
-		const sleeping = {...watch, standing: {waitingForMember: false, summary: 'Watches for an email from Dana.', summarySeq: 3, archived: false}};
-		// Stopped needing nothing of the viewer, with an alert that comes to it: watching. Waiting, it
-		// still waits, alerts or not.
-		const watching = chatThread({id: 'thread-5', alerts: 1, standing: {waitingForMember: false, summary: null, summarySeq: null, archived: false}});
-		const asking = chatThread({id: 'thread-6', alerts: 2, standing: {waitingForMember: true, summary: null, summarySeq: null, archived: false}});
-		store.listChatThreads.mockResolvedValue(Ok([waiting, stale, sleeping, watching, asking]));
-
-		const listed = (await handleListThreadsRoute(request({personaId: 'persona-1'}))).unwrap().threads;
-
-		expect(listed.map(({id, standing, summary, latest}) => ({id, standing, summary, latest}))).toEqual([
-			{id: 'thread-3', standing: 'in_progress', summary: 'Watches for an email from Dana.', latest: null},
-			{id: 'thread-2', standing: 'waiting', summary: 'Found it, and asks whether to send the new prices to Dana.', latest: 'It moved to Friday, with the new prices attached.'},
-			{id: 'thread-4', standing: 'done', summary: null, latest: 'Booked the Lindens room for Friday.'},
-			{id: 'thread-5', standing: 'watching', summary: null, latest: null},
-			{id: 'thread-6', standing: 'waiting', summary: null, latest: null},
-		]);
-
-		// At work again, it is in progress whatever its last turn's end said; what the viewer said,
-		// still pending, makes the summary stale.
-		const reply = {...logEntry({id: 'e10', seq: 3, threadId: 'thread-2', kind: 'person', text: 'Yes, send them'}), pending: true};
-		store.getChatThread.mockResolvedValue(Ok({...waiting, state: {kind: 'working'}, entries: [...waiting.entries, reply]}));
-		expect((await handleGetChatThreadRoute(request({personaId: 'persona-1', threadId: 'thread-2'}))).unwrap().thread).toMatchObject({standing: 'in_progress', summary: null});
-	});
-
-	test('say that where a thread stands is still being read while it stopped a moment ago with nothing written for what was said last, and not once it is written, later, or at work', async () => {
-		const {handleListThreadsRoute} = routes;
-		store.getChatDraft.mockResolvedValue(Ok(null));
-		store.listDraftAttachments.mockResolvedValue(Ok([]));
-		const ago = (seconds: number) => new Date(Date.now() - seconds * 1000);
-		const ended = (id: string, seconds: number, row: Partial<ChatThreadRow> = {}) =>
-			chatThread({
-				id,
-				entries: [
-					logEntry({id: `${id}-1`, seq: 1, threadId: id, kind: 'person', text: 'Book a room for the review', createdAt: ago(seconds + 30)}),
-					logEntry({id: `${id}-2`, seq: 2, threadId: id, kind: 'assistant', text: 'Which day?', createdAt: ago(seconds)}),
-				],
-				...row,
-			});
-		store.listChatThreads.mockResolvedValue(
-			Ok([
-				ended('just-stopped', 2),
-				// One from before its last turn is as good as none.
-				ended('stale', 2, {standing: {waitingForMember: false, summary: 'Asked for a room.', summarySeq: 1, archived: false}}),
-				ended('written', 2, {standing: {waitingForMember: true, summary: 'Asks which day.', summarySeq: 2, archived: false}}),
-				// Written with no sentence, it is written all the same.
-				ended('written-bare', 2, {standing: {waitingForMember: false, summary: null, summarySeq: 2, archived: false}}),
-				ended('long-stopped', 600),
-				ended('working', 2, {state: {kind: 'working'}}),
-				chatThread({id: 'empty'}),
-			]),
-		);
-
-		const listed = (await handleListThreadsRoute(request({personaId: 'persona-1'}))).unwrap().threads;
-
-		expect(Object.fromEntries(listed.map((thread) => [thread.id, thread.standingPending]))).toEqual({
-			'just-stopped': true,
-			stale: true,
-			written: false,
-			'written-bare': false,
-			'long-stopped': false,
-			working: false,
-			empty: false,
-		});
 	});
 
 	test('give what runs a thread as the server offers the organization: its persona’s where it has none of its own, and the first harness offered where its own isn’t', async () => {
@@ -669,27 +579,6 @@ describe('the chat’s threads', () => {
 		expect(store.ensureMemberChat).not.toHaveBeenCalled();
 	});
 
-	test('mark a thread of the viewer’s chat done, and say where there is no such thread', async () => {
-		const {handleMarkThreadDoneRoute} = routes;
-		store.markThreadDone.mockResolvedValue(Ok(true));
-
-		expect((await handleMarkThreadDoneRoute(request({personaId: 'persona-1', threadId: 'thread-2'}))).isOk()).toBe(true);
-		expect(store.markThreadDone).toHaveBeenCalledWith('chat-1', 'thread-2', false);
-		expect((await handleMarkThreadDoneRoute(request({personaId: 'persona-1', threadId: 'thread-2'}, {cancelAlerts: true}))).isOk()).toBe(true);
-		expect(store.markThreadDone).toHaveBeenLastCalledWith('chat-1', 'thread-2', true);
-		expect((await handleMarkThreadDoneRoute(request({personaId: 'persona-1', threadId: 'thread-2'}, {cancelAlerts: 'yes'}))).isErr()).toBe(true);
-
-		store.markThreadDone.mockResolvedValue(Ok(false));
-		expect((await handleMarkThreadDoneRoute(request({personaId: 'persona-1', threadId: 'thread-9'}))).unwrapErr()).toMatchObject({kind: 'not_found', resource: 'thread'});
-
-		store.getMemberChat.mockResolvedValue(Ok(null));
-		expect((await handleMarkThreadDoneRoute(request({personaId: 'persona-1', threadId: 'thread-2'}))).unwrapErr()).toMatchObject({kind: 'not_found', resource: 'thread'});
-		store.getPersona.mockResolvedValue(Ok(null));
-		expect((await handleMarkThreadDoneRoute(request({personaId: 'persona-9', threadId: 'thread-2'}))).unwrapErr().kind).toBe('not_found');
-		expect(store.markThreadDone).toHaveBeenCalledTimes(3);
-		expect(store.ensureMemberChat).not.toHaveBeenCalled();
-	});
-
 	test('give a thread with what the viewer typed in it and has not sent', async () => {
 		const {handleGetChatThreadRoute} = routes;
 		store.getThreadDraft.mockResolvedValue(Ok('Thursday works'));
@@ -715,36 +604,6 @@ describe('the chat’s threads', () => {
 		expect((await save('Hello')).unwrapErr()).toMatchObject({kind: 'not_found', resource: 'thread'});
 		expect(store.saveThreadDraft).toHaveBeenCalledTimes(3);
 		expect(store.ensureMemberChat).not.toHaveBeenCalled();
-	});
-
-	test('archive a thread of the viewer’s chat, and say where there is no such thread', async () => {
-		const {handleArchiveThreadRoute} = routes;
-		store.archiveThread.mockResolvedValue(Ok(true));
-
-		expect((await handleArchiveThreadRoute(request({personaId: 'persona-1', threadId: 'thread-2'}))).isOk()).toBe(true);
-		expect(store.archiveThread).toHaveBeenCalledWith('chat-1', 'thread-2');
-
-		store.archiveThread.mockResolvedValue(Ok(false));
-		expect((await handleArchiveThreadRoute(request({personaId: 'persona-1', threadId: 'thread-9'}))).unwrapErr()).toMatchObject({kind: 'not_found', resource: 'thread'});
-
-		store.getMemberChat.mockResolvedValue(Ok(null));
-		expect((await handleArchiveThreadRoute(request({personaId: 'persona-1', threadId: 'thread-2'}))).unwrapErr()).toMatchObject({kind: 'not_found', resource: 'thread'});
-		expect(store.archiveThread).toHaveBeenCalledTimes(2);
-		expect(store.ensureMemberChat).not.toHaveBeenCalled();
-	});
-
-	test('rename a thread of the viewer’s chat, trimmed, refusing an empty name, and say where there is no such thread', async () => {
-		const {handleRenameThreadRoute} = routes;
-		store.renameThread.mockResolvedValue(Ok(true));
-
-		expect((await handleRenameThreadRoute(request({personaId: 'persona-1', threadId: 'thread-2'}, {title: '  Dinner on Thursday '}))).isOk()).toBe(true);
-		expect(store.renameThread).toHaveBeenCalledWith('chat-1', 'thread-2', 'Dinner on Thursday');
-
-		expect((await handleRenameThreadRoute(request({personaId: 'persona-1', threadId: 'thread-2'}, {title: '   '}))).unwrapErr()).toMatchObject({kind: 'parse_error'});
-		expect(store.renameThread).toHaveBeenCalledTimes(1);
-
-		store.renameThread.mockResolvedValue(Ok(false));
-		expect((await handleRenameThreadRoute(request({personaId: 'persona-1', threadId: 'thread-9'}, {title: 'Dinner'}))).unwrapErr()).toMatchObject({kind: 'not_found', resource: 'thread'});
 	});
 
 	test('give one thread with its messages: what the person said with their files, what the persona answered and told them as it went, and events, without the calls', async () => {

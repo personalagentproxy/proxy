@@ -37,7 +37,6 @@ const thread: ThreadRow = {
 	taskId: 'task-1',
 	harness: null,
 	harnessSession: null,
-	openedByAlert: false,
 	createdAt: now,
 };
 
@@ -265,18 +264,6 @@ describe('a thread’s alert calls', () => {
 			isError: true,
 		});
 		expect(store.completeSetAlert).not.toHaveBeenCalled();
-	});
-
-	test('dismiss archives the thread as the call is answered, which says whether an alert opened it', async () => {
-		const {runToolJob} = await import('./tool-job');
-		store.completeDismiss.mockResolvedValue(Ok(true));
-		getEntry.mockResolvedValue(Ok(entryWith([{id: 'c1', name: 'dismiss', arguments: '{}'}])));
-		await runToolJob(store, job('c1'), 'w1', now);
-		expect(store.completeDismiss).toHaveBeenCalledWith(set, expect.any(Function));
-		const answer = store.completeDismiss.mock.calls[0]?.[1];
-		expect(answer?.(true)).toEqual({text: 'Dismissed: the thread is archived, and the person isn’t told of it. Say nothing more.', isError: false});
-		expect(answer?.(false)).toEqual({text: 'Only a thread an alert opened can be dismissed.', isError: true});
-		expect(completeToolJob).not.toHaveBeenCalled();
 	});
 
 	test('cancel_alert deletes the alert, any of the member’s, and says when there is none such', async () => {

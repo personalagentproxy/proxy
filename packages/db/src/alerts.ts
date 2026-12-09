@@ -34,9 +34,8 @@ export type {AlertSplit} from '@prisma/client';
  * from where the look started. What lands goes into the thread the alert comes to, waking it, or,
  * for one that opens new threads, into a new thread of the chat (`Landing`). A turn that fails, is
  * cut short, or was taken over by another instance writes nothing, and comes again from where it
- * was. An alert is deleted when it fires once and for all, when the agent cancels it, when the
- * person deletes it on the Alerts page, or cancels those of a thread as they mark it done or
- * archive it; a poll goes with its connection.
+ * was. An alert is deleted when it fires once and for all, when the agent cancels it, or when the
+ * person deletes it on the Alerts page; a poll goes with its connection.
  */
 
 export type AlertRow = {
@@ -364,7 +363,7 @@ async function land(
 	if (!chat || landing.opening === null) {
 		return false;
 	}
-	const thread = await openThreadIn(tx, chat, landing.opening, true);
+	const thread = await openThreadIn(tx, chat, landing.opening);
 	await appendEntry(tx, thread, {kind: 'event', text: landing.text}, wakes);
 	return true;
 }

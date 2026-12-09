@@ -13,7 +13,7 @@ import {chatFolder} from '../native/files/names';
 import {log, serializeError} from '../observability/log';
 import {alertsParagraph} from './alerts';
 import {picturesOf, withAttached} from './attachments';
-import {afterAnswer, isSubAgent, jobLost, planCalls, SHOWN_CALLS, subAgentModels} from './thread-rules';
+import {afterAnswer, isSubAgent, jobLost, planCalls, subAgentModels} from './thread-rules';
 import type {HarnessStore} from './store';
 import {type Delivered, type ToolSurfaceStore, toolSurfaceFor} from './tool-surface';
 
@@ -123,11 +123,6 @@ function roster(subAgents: SubAgentRow[]): string[] {
 	return [`Your sub-agents:\n${[...older, ...listed].join('\n')}`];
 }
 
-// What the agent of a thread an alert opened is told besides: nobody asked in it, and it may be
-// nothing to tell the person of.
-const ALERT_OPENED =
-	'An alert you set opened this thread, not the person: its first message says what came and what you noted for it. Do what the note says. Where what came is nothing the person needs to know, call dismiss, which archives the thread without telling them; otherwise answer them as usual.';
-
 // The person's time zone as the agent is told it, or that it isn't known.
 function timeZoneLine(timeZone: string | null): string {
 	if (timeZone === null) {
@@ -216,8 +211,7 @@ function systemPrompt(store: InferenceStore, thread: ThreadRow, signedIn: Signed
 		const subAgents = roster($(await store.listSubAgents(thread.id, now)));
 		const alerts = alertsParagraph($(await store.listMemberAlerts(thread.orgId, thread.userId)), thread.id);
 		const timeZone = $(await store.getUserTimeZone(thread.userId));
-		const opened = thread.openedByAlert ? [ALERT_OPENED] : [];
-		return [instructions, ...opened, ...subAgents, alerts, `The time now is ${now.toISOString()}. ${timeZoneLine(timeZone)}`].join('\n\n');
+		return [instructions, ...subAgents, alerts, `The time now is ${now.toISOString()}. ${timeZoneLine(timeZone)}`].join('\n\n');
 	});
 }
 
@@ -251,12 +245,11 @@ function pinFor(harnesses: Harnesses, thread: ThreadRow, signedIn: SignedInAgent
 // summary as it comes; the answer's words, each piece after the last, and its calls kept as the
 // step under way, which a result the harness answered a call with ends, the step written as an
 // assistant entry, with the harness and the model it ran on and the files its words show (`pin`),
-// and the result after it, the first step with the system prompt; what is left
-// when `done` comes is the turn's last step, given back with what the turn cost, the session kept
-// and the calls still open. What the provider said of the plan goes to `onUsage`, and `onTold`
-// hears of each step written that the thread shows, the agent telling the person something as it
-// goes on. What came into the thread that the model was given beside a call's answer, by id in
-// `delivered`, goes in the log after that result. A result for a call the turn didn't make, or
+// and the result after it, the first step with the system prompt; what is left when `done` comes
+// is the turn's last step, given back with what the turn cost, the session kept and the calls
+// still open. What the provider said of the plan goes to `onUsage`. What came into the thread that
+// the model was given beside a call's answer, by id in `delivered`, goes in the log after that
+// result. A result for a call the turn didn't make, or
 // answered already, and a turn that ends without `done` or `failed`, are failures of the harness.
 function consume(
 	store: InferenceStore,
@@ -266,7 +259,6 @@ function consume(
 	events: AsyncIterable<HarnessEvent>,
 	onUsage: UsageSink,
 	pin: Pin,
-	onTold: () => void,
 	delivered: Delivered,
 ): Promise<Result<TurnOutcome, ApiError>> {
 	return Do(async ($) => {
@@ -310,11 +302,6 @@ function consume(
 				const result: NewTurnEntry = {kind: 'tool_result', callId: event.callId, text: event.text, isError: event.isError, ...(given === undefined ? {} : {delivered: given})};
 				if (!$(await store.appendTurnEntries(job.id, workerId, job.threadId, [...step, result]))) {
 					return $(Err(jobLost()));
-				}
-				// A step the thread shows, its words or a message to the person, is the agent telling
-				// them something as it goes on.
-				if (text !== '' || toolCalls.some((call) => SHOWN_CALLS.includes(call.name))) {
-					onTold();
 				}
 				wroteInline = true;
 				pieces = [];
@@ -423,7 +410,6 @@ function askOnLog(
 					}),
 					usageSink(credentials, choice, thread, clock),
 					pinFor(harnesses, thread, signedIn),
-					() => harnesses.told?.(thread.id),
 					delivered,
 				),
 			);

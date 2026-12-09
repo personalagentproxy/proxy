@@ -106,41 +106,35 @@ describe('contracts', () => {
 		expect(intent.pickedSchema.safeParse({widget: 'nope', ms: 1}).success).toBe(false);
 	});
 
-	test('a chat thread says where it stands, one of the four words, and its summary, or null', () => {
+	test('a chat thread says what it is up to, by its state, and the start of its latest answer, or null', () => {
 		const thread: harness.ChatThread = {
 			id: 't1',
-			title: 'Add a date filter to the activity log',
+			title: 'add a date filter to the activity log, plan first',
 			state: {kind: 'stopped'},
-			standing: 'waiting',
-			standingPending: false,
 			opener: {
 				kind: 'person',
 				text: 'add a date filter to the activity log, plan first',
 				attachments: [],
 			},
-			summary: 'Has a plan, and asks whether the date range should cover the CSV export too.',
 			latest: 'I have a plan, and one question before I build.',
 			latestEntryId: 'e2',
 			messageCount: 2,
 			lastMessageAt: '2026-03-02T09:24:00.000Z',
 			createdAt: '2026-03-02T09:24:00.000Z',
 			alerts: 1,
-			openedByAlert: false,
 		};
 		expect(harness.chatThreadSchema.parse(thread)).toEqual(thread);
 		expect(
-			harness.chatThreadSchema.parse({...thread, standing: 'done', summary: null}).summary,
+			harness.chatThreadSchema.parse({...thread, latest: null, latestEntryId: null}).latest,
 		).toBeNull();
-		expect([...harness.threadStandingSchema.options]).toEqual([
-			'in_progress',
-			'waiting',
-			'watching',
-			'done',
-		]);
-		expect(harness.chatThreadSchema.safeParse({...thread, standing: 'stopped'}).success).toBe(
+		expect(
+			harness.chatThreadSchema.parse({
+				...thread,
+				state: {kind: 'asleep', until: '2026-03-02T10:00:00.000Z'},
+			}).state.kind,
+		).toBe('asleep');
+		expect(harness.chatThreadSchema.safeParse({...thread, state: {kind: 'waiting'}}).success).toBe(
 			false,
 		);
-		const {summary: _summary, ...withoutSummary} = thread;
-		expect(harness.chatThreadSchema.safeParse(withoutSummary).success).toBe(false);
 	});
 });

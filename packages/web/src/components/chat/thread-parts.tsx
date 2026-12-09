@@ -1,189 +1,48 @@
-import type {ChatAttachment, ThreadStanding} from '@proxy/contracts/harness';
+import type {ChatAttachment} from '@proxy/contracts/harness';
 import {attachedParts} from '@proxy/utils/harness';
-import {
-	ArchiveIcon,
-	BellIcon,
-	CheckIcon,
-	ChevronRightIcon,
-	CornerDownRightIcon,
-	LoaderCircleIcon,
-} from 'lucide-react';
-import {Fragment, type ReactNode, useMemo, useState} from 'react';
+import {BellIcon, ChevronRightIcon, CornerDownRightIcon, LoaderCircleIcon} from 'lucide-react';
+import {Fragment, useMemo, useState} from 'react';
 import {Link} from 'react-router';
 import {SentChip} from '@/components/chat/attachments';
 import {Bubble, BubbleContent} from '@/components/chat/bubble';
 import {FileViewer, type ViewedFile} from '@/components/chat/file-viewer';
 import {Trace, TraceLine, TraceTitle} from '@/components/chat/trace';
 import {markedTime} from '@/lib/thread-time';
-import {PillButton} from '@proxy/ui/components/pill-button';
-import {Tooltip, TooltipContent, TooltipTrigger} from '@proxy/ui/components/tooltip';
 import {cn} from '@proxy/ui/lib/utils';
 
 // The parts a thread is drawn with, in the chat's list of its threads and open beside it.
 
-/**
- * Where a thread stands, as a word beside its name in the title bar: in
- * progress, grey and shimmering, while it is at work or asleep until it wakes; waiting for you, in
- * orange, where its agent stopped needing the person; done, in ink.
- */
-export function ThreadStatus({standing}: {standing: ThreadStanding}) {
-	if (standing === 'in_progress') {
-		return (
-			<span className="shrink-0 text-xs font-medium text-muted-foreground">
-				<span className="shimmer motion-reduce:shimmer-none">In progress</span>
-			</span>
-		);
-	}
-	if (standing === 'waiting') {
-		return <span className="shrink-0 text-xs font-medium text-waiting">Waiting for you</span>;
-	}
-	if (standing === 'watching') {
-		return <span className="shrink-0 text-xs font-medium text-muted-foreground">Watching</span>;
-	}
-	return <span className="shrink-0 text-xs font-medium text-foreground">Done</span>;
+/** A thread at work, or asleep until it wakes, as a word beside its name in the title bar: in progress, grey and shimmering. */
+export function InProgress() {
+	return (
+		<span className="shrink-0 text-xs font-medium text-muted-foreground">
+			<span className="shimmer motion-reduce:shimmer-none">In progress</span>
+		</span>
+	);
 }
 
-// What each of a thread's icons says, for whoever can't see it.
-const STATUS_LABELS: Record<ThreadStanding, string> = {
-	in_progress: 'In progress',
-	waiting: 'Waiting for you',
-	watching: 'Watching',
-	done: 'Done',
-};
-
 /**
- * Where a thread stands, as an icon at the start of its row in the chat's list: in progress, a ring
- * with an arc turning in it, asleep until it wakes as much as at work; waiting for you, an
- * orange ring around a dot; watching, the dashed ring alone, as it waits for its alerts to wake it;
- * done, a check in a disc of ink. The word is there for whoever can't see
- * the icon.
+ * What a thread is up to, as an icon at the start of its row in the chat's list: a ring, with an
+ * arc turning in it while the thread is at work or asleep until it wakes, which is said in words
+ * too for whoever can't see it.
  */
-export function ThreadStatusIcon({
-	standing,
-	className,
-}: {
-	standing: ThreadStanding;
-	className?: string;
-}) {
+export function ThreadStateIcon({working, className}: {working: boolean; className?: string}) {
 	return (
 		<>
-			<span className="sr-only">{STATUS_LABELS[standing]}</span>
+			{working && <span className="sr-only">In progress</span>}
 			<svg viewBox="0 0 16 16" aria-hidden className={cn('size-4 shrink-0', className)}>
-				{standing === 'done' && (
-					<>
-						<circle cx="8" cy="8" r="7" className="fill-foreground" />
-						<path
-							d="M5 8.2 7.2 10.3 11 6"
-							fill="none"
-							strokeWidth="1.6"
-							strokeLinecap="round"
-							strokeLinejoin="round"
-							className="stroke-background"
-						/>
-					</>
-				)}
-				{standing === 'waiting' && (
-					<>
-						<circle
-							cx="8"
-							cy="8"
-							r="6.25"
-							fill="none"
-							strokeWidth="1.5"
-							className="stroke-waiting"
-						/>
-						<circle cx="8" cy="8" r="3" className="fill-waiting" />
-					</>
-				)}
-				{standing === 'watching' && (
-					<circle
-						cx="8"
-						cy="8"
-						r="6.25"
+				<circle cx="8" cy="8" r="6.25" fill="none" strokeWidth="1.5" className="stroke-border" />
+				{working && (
+					<path
+						d="M8 1.75A6.25 6.25 0 0 1 14.25 8"
 						fill="none"
 						strokeWidth="1.5"
-						strokeDasharray="2 2.6"
-						className="stroke-muted-foreground"
+						strokeLinecap="round"
+						className="origin-center animate-spin stroke-muted-foreground [animation-duration:1.4s] motion-reduce:animate-none"
 					/>
-				)}
-				{standing === 'in_progress' && (
-					<>
-						<circle
-							cx="8"
-							cy="8"
-							r="6.25"
-							fill="none"
-							strokeWidth="1.5"
-							className="stroke-border"
-						/>
-						<path
-							d="M8 1.75A6.25 6.25 0 0 1 14.25 8"
-							fill="none"
-							strokeWidth="1.5"
-							strokeLinecap="round"
-							className="origin-center animate-spin stroke-muted-foreground [animation-duration:1.4s] motion-reduce:animate-none"
-						/>
-					</>
 				)}
 			</svg>
 		</>
-	);
-}
-
-/** What says a thread waiting for the person is done, with nothing more to answer: a check. */
-export const DONE_LABEL = 'Mark done';
-
-/** The check on a thread waiting for the person in the chat's list, at the end of its row, its label in a tooltip. */
-export function DoneButton({onDone}: {onDone: () => void}) {
-	return (
-		<RowButton label={DONE_LABEL} onClick={onDone}>
-			<CheckIcon className="size-3.5" />
-		</RowButton>
-	);
-}
-
-/** What archives a thread that is done, taking it out of the chat's list until something more comes into it. */
-export const ARCHIVE_LABEL = 'Archive';
-
-/** The archive button on a thread that is done in the chat's list, where the check is on one waiting for the person. */
-export function ArchiveButton({onArchive}: {onArchive: () => void}) {
-	return (
-		<RowButton label={ARCHIVE_LABEL} onClick={onArchive}>
-			<ArchiveIcon className="size-3.5" />
-		</RowButton>
-	);
-}
-
-// A small icon button at the end of a thread's row in the chat's list, its label in a tooltip. Its
-// colours alone are animated: shown in the time's place as the row is hovered, it is hidden the
-// moment the time is shown again, not a moment after, as it would be were its visibility.
-function RowButton({
-	label,
-	onClick,
-	children,
-}: {
-	label: string;
-	onClick: () => void;
-	children: ReactNode;
-}) {
-	return (
-		<Tooltip>
-			<TooltipTrigger
-				render={
-					<PillButton
-						type="button"
-						variant="ghost"
-						icon
-						aria-label={label}
-						onClick={onClick}
-						className="size-6 text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
-					/>
-				}
-			>
-				{children}
-			</TooltipTrigger>
-			<TooltipContent>{label}</TooltipContent>
-		</Tooltip>
 	);
 }
 

@@ -54,7 +54,6 @@ const thread: ThreadRow = {
 	taskId: 'task-1',
 	harness: null,
 	harnessSession: null,
-	openedByAlert: false,
 	createdAt: now,
 };
 const job: JobRow = {id: 'job-1', threadId: 'thread-1', kind: 'inference', status: 'running', entryId: null, callId: null, runAt: now, claimedBy: 'w1', attempts: 1};
@@ -211,7 +210,6 @@ describe('runInference', () => {
 		expect(String(request.messages[0]?.content)).toContain('- alert-2: “Morning check”, due 2026-10-22T07:30:00.000Z; comes to the thread “Check the review every morning”');
 		expect(String(request.messages[0]?.content)).toContain('The time now is 2026-10-21T10:00:00.000Z');
 		expect(String(request.messages[0]?.content)).toContain('The person’s time zone isn’t known');
-		expect(String(request.messages[0]?.content)).not.toContain('An alert you set opened this thread');
 		expect(request.messages.slice(1)).toEqual([
 			{role: 'user', content: 'Find my invoices'},
 			{role: 'assistant', content: 'Looking.', tool_calls: [{id: 'c1', type: 'function', function: {name: 'script', arguments: '{"code":"return 1"}'}}]},
@@ -677,37 +675,6 @@ describe('runInference', () => {
 		beforeEach(() => {
 			getThreadModel.mockResolvedValue(Ok({harness: 'claude-agent-sdk', chatModel: 'other'}));
 			claudeCredentialFor.mockResolvedValue(Ok({kind: 'setup_token', token: 'tok'}));
-		});
-
-		test('says the agent told the member something as each step the thread shows is written, its words or a message to them, and not for a step of calls alone', async () => {
-			const {runInference} = await import('./inference');
-			const told = mock<(threadId: string) => void>();
-			// What had been written of the turn each time it said so.
-			const writtenThen: number[] = [];
-			told.mockImplementation(() => {
-				writtenThen.push(appendTurnEntries.mock.calls.length);
-			});
-			fake.script([
-				{kind: 'text', text: 'Looking.'},
-				{kind: 'tool_call', id: 'c1', name: 'read', arguments: '{"a":1}'},
-				{kind: 'tool_result', callId: 'c1', text: 'one', isError: false},
-				// Calls alone show nothing.
-				{kind: 'tool_call', id: 'c2', name: 'read', arguments: '{"a":2}'},
-				{kind: 'tool_result', callId: 'c2', text: 'two', isError: false},
-				// A message to the person does, with no words beside it.
-				{kind: 'tool_call', id: 'c3', name: 'send_to_person', arguments: '{"text":"Two of three read."}'},
-				{kind: 'tool_result', callId: 'c3', text: 'Sent.', isError: false},
-				{kind: 'text', text: 'Three invoices.'},
-				ended(session),
-			]);
-
-			const result = await runInference(store, {...on(null, fake), told}, job, 'w1', false, clock);
-
-			expect(result.isOk()).toBe(true);
-			expect(told.mock.calls).toEqual([['thread-1'], ['thread-1']]);
-			// Each time once the step was in the log, for whoever reads the thread then: the first
-			// step and the third.
-			expect(writtenThen).toEqual([1, 3]);
 		});
 
 		test('writes each step as its first call is answered, the step’s words and calls then the result, the first step with the prompt, and the last step as the job ends, the session kept', async () => {

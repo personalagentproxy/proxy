@@ -1,14 +1,13 @@
 import {Err, Ok, type Result} from 'ts-results-es';
 
 import {ApiErr, type ApiError, Do, requirePresent} from '@proxy/utils';
-import {CHAT_STANDINGS} from '@proxy/integrations';
+import {ATTACHMENT_MARK, callArguments, personMessageArgs, SEND_TO_PERSON_TOOL} from '@proxy/utils/harness';
 import {deleteAlert, listMemberAlerts, type MemberAlertRow} from '@proxy/db/alerts';
-import {getOrgSlug, getThreadPlace, listMemberThreads, type MemberThreadRow, type ThreadStandingFilter} from '@proxy/db/chat';
-import {getMemberThread} from '@proxy/db/harness';
+import {getOrgSlug, getThreadPlace, listMemberThreads, type MemberThreadRow} from '@proxy/db/chat';
+import {type ChatThreadRow, getMemberThread} from '@proxy/db/harness';
 
 import {alertComes} from '../../harness/alerts';
 import {SHOWN_CALLS} from '../../harness/thread-rules';
-import {threadLines} from '../../harness/thread-standing';
 import {requireAppUrl} from '../../oauth/oauth-config';
 import {requireFirstPage, type DataRecord, type ListQuery, type RecordStore, type RecordTarget} from '../../records/connector';
 
@@ -16,8 +15,8 @@ import {requireFirstPage, type DataRecord, type ListQuery, type RecordStore, typ
  * Chat's collections: a member's own threads with their agents, whichever persona each is with,
  * and the alerts set in them, read as the Chat page and the Alerts page read them. The member is
  * the connection's, so the records are theirs whoever reads them through it. A thread in a list
- * is its row: its title, whom it is with, where it stands and, while current, the sentence that
- * says so; opened, it carries what was said in it too, as the member sees it. Its url is its page
+ * is its row: its title, whom it is with and when something was last said in it; opened, it
+ * carries what was said in it too, as the member sees it. Its url is its page
  * in Chat, which is where the person goes on with it: nothing here writes to a thread.
  */
 
@@ -34,27 +33,6 @@ function threadUrl(appUrl: string, orgSlug: string, personaId: string, threadId:
 	return `${appUrl}/${orgSlug}/chat/${personaId}/threads/${threadId}`;
 }
 
-// The standings a list is narrowed to, each by the word the catalog offers for it.
-const STANDING_FILTERS: Array<{standing: ThreadStandingFilter; label: string}> = [
-	{standing: 'in_progress', label: CHAT_STANDINGS.in_progress},
-	{standing: 'waiting', label: CHAT_STANDINGS.waiting},
-	{standing: 'watching', label: CHAT_STANDINGS.watching},
-	{standing: 'done', label: CHAT_STANDINGS.done},
-	{standing: 'archived', label: CHAT_STANDINGS.archived},
-];
-
-// The standing a list is narrowed to, by its word; null for none.
-function standingFilter(filter: string | null): Result<ThreadStandingFilter | null, ApiError> {
-	if (filter === null) {
-		return Ok(null);
-	}
-	const found = STANDING_FILTERS.find(({label}) => label === filter);
-	if (!found) {
-		return Err(ApiErr.validationError(`Standing is one of ${STANDING_FILTERS.map(({label}) => label).join(', ')}`));
-	}
-	return Ok(found.standing);
-}
-
 // Where a list goes on from: the page a list before it pointed at, a count of threads.
 function pageStart(page: string | null): Result<number, ApiError> {
 	if (page === null) {
@@ -67,35 +45,38 @@ function pageStart(page: string | null): Result<number, ApiError> {
 	return Ok(start);
 }
 
-// Where the thread stands, in the Chat page's words: in progress while at work or asleep; once
-// stopped, archived where the person archived it, else waiting for them where its turn's end said
-// so, watching where alerts come to it, or done.
-function standing(thread: Pick<MemberThreadRow, 'state' | 'standing' | 'alerts'>): string {
-	if (thread.state.kind !== 'stopped') {
-		return CHAT_STANDINGS.in_progress;
-	}
-	if (thread.standing.archived) {
-		return CHAT_STANDINGS.archived;
-	}
-	if (thread.standing.waitingForMember) {
-		return CHAT_STANDINGS.waiting;
-	}
-	return thread.alerts > 0 ? CHAT_STANDINGS.watching : CHAT_STANDINGS.done;
-}
-
-// The thread's summary while it is current, written from everything said in it; nothing otherwise.
-function summary({standing: {summary: sentence, summarySeq}, last}: Pick<MemberThreadRow, 'standing' | 'last'>): string {
-	if (sentence === null || summarySeq === null || (last !== null && (last.pending || last.seq > summarySeq))) {
-		return '';
-	}
-	return sentence;
+/**
+ * What the member sees of the thread, each a line by who said it: what they said, with the names
+ * of the files they attached; an alert that came into it; what the agent answered, and what it told
+ * them as it went.
+ */
+function threadLines(thread: ChatThreadRow): string[] {
+	return thread.entries.flatMap((entry) => {
+		if (entry.kind === 'person') {
+			const files = thread.attachments.filter((attachment) => attachment.entryId === entry.id).map((attachment) => attachment.name);
+			const text = entry.text.replaceAll(ATTACHMENT_MARK, ' ').trim();
+			return [`Person: ${text}${files.length === 0 ? '' : ` [attached: ${files.join(', ')}]`}`];
+		}
+		if (entry.kind === 'event') {
+			return [`Alert: ${entry.text}`];
+		}
+		if (entry.kind !== 'assistant') {
+			return [];
+		}
+		const said = entry.text === '' ? [] : [`${entry.isError ? 'Agent (failed)' : 'Agent'}: ${entry.text}`];
+		const told = (entry.toolCalls ?? []).flatMap((call) => {
+			const message = call.name === SEND_TO_PERSON_TOOL ? personMessageArgs(callArguments(call)) : null;
+			return message ? [`Agent: ${message.text}`] : [];
+		});
+		return [...said, ...told];
+	});
 }
 
 function threadRecord(thread: MemberThreadRow, messages: string, url: string): DataRecord {
 	const lastAt = (thread.last?.createdAt ?? thread.createdAt).toISOString();
 	return {
 		id: thread.id,
-		values: {title: thread.title ?? '', agent: thread.personaName, standing: standing(thread), summary: summary(thread), lastMessageAt: lastAt, messages},
+		values: {title: thread.title ?? '', agent: thread.personaName, lastMessageAt: lastAt, messages},
 		updatedAt: lastAt,
 		url,
 	};
@@ -109,7 +90,6 @@ export const threadsConnector = {
 			const listed = $(
 				await listMemberThreads(memberOf(target).orgId, memberOf(target).userId, {
 					search: query.search,
-					standing: $(standingFilter(query.filter)),
 					skip: start,
 					take: PAGE_SIZE + 1,
 				}),
@@ -128,7 +108,7 @@ export const threadsConnector = {
 			const thread = $(requirePresent($(await getMemberThread(memberOf(target), recordId, SHOWN_CALLS)), missing));
 			const place = $(requirePresent($(await getThreadPlace(thread.orgId, thread.personaId)), missing));
 			const row: MemberThreadRow = {...thread, personaName: place.personaName, last: thread.entries.at(-1) ?? null};
-			return threadRecord(row, threadLines(thread, Number.POSITIVE_INFINITY).join('\n\n'), threadUrl(appUrl, place.orgSlug, thread.personaId, thread.id));
+			return threadRecord(row, threadLines(thread).join('\n\n'), threadUrl(appUrl, place.orgSlug, thread.personaId, thread.id));
 		}),
 } satisfies RecordStore;
 

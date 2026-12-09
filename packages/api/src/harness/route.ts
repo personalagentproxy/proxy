@@ -21,11 +21,8 @@ import {
 	type postedReplySchema,
 	saveDraftBodySchema,
 	saveThreadDraftBodySchema,
-	threadDoneBodySchema,
-	threadTitleBodySchema,
 	type ThreadMessage,
 	threadModelSchema,
-	type ThreadStanding,
 	type ThreadView,
 	type uploadedAttachmentSchema,
 } from '@proxy/contracts/harness';
@@ -38,7 +35,6 @@ import {type OrgViewer, requireViewer} from '../utils/user-org';
 import {eventLine} from './alerts';
 import {getBuiltInAgent} from './built-in-agent';
 import {SHOWN_CALLS, threadOpening} from './thread-rules';
-import {STANDING_WITHIN_MS} from './thread-standing';
 import type {HarnessStore} from './store';
 
 /**
@@ -47,7 +43,7 @@ import type {HarnessStore} from './store';
  * organization's one built-in agent login, and the member's own chat with each, which holds
  * threads: each message they post in the chat opens one, whose agent works on it and answers them
  * there, and a reply in a thread goes on with it; the chat lists its threads, and each is read on
- * its own, with where it stands, which the member can say is done. The chat keeps what they typed in it and haven't sent, the files in its input, and how
+ * its own. The chat keeps what they typed in it and haven't sent, the files in its input, and how
  * far they have read it. A persona says which of the harnesses the server offers the organization
  * runs it and which of that harness's models it answers with (backends/harness.ts), chosen from
  * the chat's input by whoever may change it; a thread takes it as it is opened, and the member
@@ -82,9 +78,6 @@ export type ChatStore = Pick<
 	| 'hasChatThread'
 	| 'getThreadModel'
 	| 'setThreadModel'
-	| 'markThreadDone'
-	| 'archiveThread'
-	| 'renameThread'
 	| 'countChatAlerts'
 >;
 
@@ -424,47 +417,10 @@ function lastLines(shown: Shown[]): Shown[] {
 	});
 }
 
-// Where the thread stands: in progress while it is at work or asleep; once stopped, waiting for
-// the person where its turn's end said so and nobody has said otherwise since, else watching
-// where alerts come to it, which wake it again, or done.
-function standingOf(thread: ChatThreadRow): ThreadStanding {
-	if (thread.state.kind !== 'stopped') {
-		return 'in_progress';
-	}
-	if (thread.standing.waitingForMember) {
-		return 'waiting';
-	}
-	return thread.alerts > 0 ? 'watching' : 'done';
-}
-
-// Whether where the thread stands was written from everything said in it, nothing past it.
-function standingCurrent(thread: ChatThreadRow): boolean {
-	const {summarySeq} = thread.standing;
-	return summarySeq !== null && !thread.entries.some((entry) => entry.pending || entry.seq > summarySeq);
-}
-
-// The thread's summary while it is current.
-function currentSummary(thread: ChatThreadRow): string | null {
-	return standingCurrent(thread) ? thread.standing.summary : null;
-}
-
-// Whether where the thread stands is still being read: it stopped a moment ago, and nothing was
-// written for what was said in it last. Its turn's end writes it in the background, after the
-// thread reads as stopped (worker.ts), so whoever lists it reads it again until then; past the
-// time that may take, nothing is coming, as on a server whose model reads none.
-function standingPending(thread: ChatThreadRow, now: Date): boolean {
-	const last = thread.entries.at(-1);
-	if (thread.state.kind !== 'stopped' || last === undefined) {
-		return false;
-	}
-	return !standingCurrent(thread) && now.getTime() - last.createdAt.getTime() < STANDING_WITHIN_MS;
-}
-
-// A thread as the chat lists it, from what it shows: where it stands, and its summary while it is
-// current; what opened it, the start of the latest
+// A thread as the chat lists it, from what it shows: what opened it, the start of the latest
 // thing the persona said and the entry it comes from, how many messages it holds and when the
 // last came, or, with none, when it was opened.
-function toChatThread(thread: ChatThreadRow, shown: Shown[], now: Date): ChatThread {
+function toChatThread(thread: ChatThreadRow, shown: Shown[]): ChatThread {
 	const messages = shown.map(({message}) => message);
 	const first = messages[0];
 	const latest = shown.findLast(({message}) => message.kind === 'assistant');
@@ -474,17 +430,13 @@ function toChatThread(thread: ChatThreadRow, shown: Shown[], now: Date): ChatThr
 		id: thread.id,
 		title: thread.title ?? '',
 		state: state.kind === 'asleep' ? {kind: 'asleep', until: state.until.toISOString()} : state,
-		standing: standingOf(thread),
-		standingPending: standingPending(thread, now),
 		opener,
-		summary: currentSummary(thread),
 		latest: latest ? preview(latest.message.text) : null,
 		latestEntryId: latest?.entryId ?? null,
 		messageCount: messages.length,
 		lastMessageAt: messages.at(-1)?.at ?? thread.createdAt.toISOString(),
 		createdAt: thread.createdAt.toISOString(),
 		alerts: thread.alerts,
-		openedByAlert: thread.openedByAlert,
 	};
 }
 
@@ -517,7 +469,7 @@ function handleListThreadsRoute(store: ChatStore, harnesses: Harnesses, files: R
 			store.listDraftAttachments(chat.id),
 			store.countChatAlerts(chat.id),
 		]);
-		const listed = $(threads).map((thread) => toChatThread(thread, threadShown(thread, files), now));
+		const listed = $(threads).map((thread) => toChatThread(thread, threadShown(thread, files)));
 		return {
 			persona: toPersona(harnesses, viewer, persona),
 			draft: $(draft),
@@ -541,7 +493,7 @@ function handleGetChatThreadRoute(store: ChatStore, harnesses: Harnesses, files:
 		const model = $(found) ?? persona;
 		return {
 			persona: toPersona(harnesses, viewer, persona),
-			thread: toChatThread(thread, shown, now),
+			thread: toChatThread(thread, shown),
 			model: asOffered(harnesses, viewer, model),
 			// At work as long as it hasn't stopped: a thread asleep until it wakes is still at it.
 			busy: thread.state.kind !== 'stopped',
@@ -577,7 +529,7 @@ function handleOpenThreadRoute(store: ChatStore, files: RouteFiles, request: Aut
 		const opened = $(requirePresent($(await store.openThread(chat.id, text, opening, attachments)), ApiErr.notFound('thread', chat.id)));
 		const now = new Date();
 		const thread = $(requirePresent($(await store.getChatThread(chat.id, opened.thread.id, THREAD_CALLS, now)), ApiErr.notFound('thread', opened.thread.id)));
-		return {thread: toChatThread(thread, threadShown(thread, files), now)};
+		return {thread: toChatThread(thread, threadShown(thread, files))};
 	});
 }
 
@@ -608,47 +560,6 @@ function handleUploadThreadAttachmentRoute(store: ChatStore, files: RouteFiles, 
 			return $(Err(ApiErr.notFound('thread', threadId)));
 		}
 		return {attachment: $(await files.upload(viewer, persona, request))};
-	});
-}
-
-/** `POST /api/orgs/:org/chat/personas/:personaId/threads/:threadId/done`: the viewer says a thread of their chat with the persona is done: it no longer waits for them, until its agent stops for them again; with `cancelAlerts`, the alerts that come to it are cancelled. */
-function handleMarkThreadDoneRoute(store: ChatStore, request: AuthenticatedRequest): Promise<Result<void, ApiError>> {
-	return Do(async ($) => {
-		const viewer = $(await requireViewer(request));
-		const threadId = request.params.threadId ?? '';
-		const {cancelAlerts = false} = $(parseSchema(threadDoneBodySchema, request.body ?? {}));
-		const persona = $(await requirePersona(store, viewer, request));
-		const chat = $(await requireChat(store, viewer, persona, threadId));
-		if (!$(await store.markThreadDone(chat.id, threadId, cancelAlerts))) {
-			return $(Err(ApiErr.notFound('thread', threadId)));
-		}
-	});
-}
-
-/** `POST /api/orgs/:org/chat/personas/:personaId/threads/:threadId/archive`: the viewer archives a thread of their chat with the persona: the chat's list no longer has it, until they reply in it or an alert takes it up; the alerts that come to it are cancelled. */
-function handleArchiveThreadRoute(store: ChatStore, request: AuthenticatedRequest): Promise<Result<void, ApiError>> {
-	return Do(async ($) => {
-		const viewer = $(await requireViewer(request));
-		const threadId = request.params.threadId ?? '';
-		const persona = $(await requirePersona(store, viewer, request));
-		const chat = $(await requireChat(store, viewer, persona, threadId));
-		if (!$(await store.archiveThread(chat.id, threadId))) {
-			return $(Err(ApiErr.notFound('thread', threadId)));
-		}
-	});
-}
-
-/** `PUT /api/orgs/:org/chat/personas/:personaId/threads/:threadId/title` with `{title}`: the viewer renames a thread of their chat with the persona, its task in the activity log with it; the small model names it no more. */
-function handleRenameThreadRoute(store: ChatStore, request: AuthenticatedRequest): Promise<Result<void, ApiError>> {
-	return Do(async ($) => {
-		const viewer = $(await requireViewer(request));
-		const threadId = request.params.threadId ?? '';
-		const {title} = $(parseSchema(threadTitleBodySchema, request.body));
-		const persona = $(await requirePersona(store, viewer, request));
-		const chat = $(await requireChat(store, viewer, persona, threadId));
-		if (!$(await store.renameThread(chat.id, threadId, title))) {
-			return $(Err(ApiErr.notFound('thread', threadId)));
-		}
 	});
 }
 
@@ -692,8 +603,5 @@ export function chatRoutes(store: ChatStore, harnesses: Harnesses, files: RouteF
 		handleReplyInThreadRoute: (request: AuthenticatedRequest) => handleReplyInThreadRoute(store, files, request),
 		handleUploadThreadAttachmentRoute: (request: AuthenticatedRequest) => handleUploadThreadAttachmentRoute(store, files, request),
 		handleSetThreadModelRoute: (request: AuthenticatedRequest) => handleSetThreadModelRoute(store, harnesses, request),
-		handleRenameThreadRoute: (request: AuthenticatedRequest) => handleRenameThreadRoute(store, request),
-		handleMarkThreadDoneRoute: (request: AuthenticatedRequest) => handleMarkThreadDoneRoute(store, request),
-		handleArchiveThreadRoute: (request: AuthenticatedRequest) => handleArchiveThreadRoute(store, request),
 	};
 }

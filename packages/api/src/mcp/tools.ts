@@ -201,7 +201,7 @@ function chatInstructions(connections: AgentConnection[]): string[] {
 		return [];
 	}
 	return [
-		`${chats.map((chat) => chat.id).join(', ')} has the person’s threads with their agents on the Chat page, each a piece of work: threads_list {search, standing} gives each with where it stands in a sentence, threads_get {id} what was said in one. Asked about something from another thread, look there. A thread is gone on with in the thread itself: give the person its url rather than doing its work here.`,
+		`${chats.map((chat) => chat.id).join(', ')} has the person’s threads with their agents on the Chat page, each a piece of work: threads_list {search} gives each by its title, threads_get {id} what was said in one. Asked about something from another thread, look there. A thread is gone on with in the thread itself: give the person its url rather than doing its work here.`,
 	];
 }
 
