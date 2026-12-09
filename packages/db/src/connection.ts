@@ -18,7 +18,8 @@ export type ConnectionRow = {
 	// The members it is shared with by name, the first shared with first.
 	shares: Array<{userId: string}>;
 	createdAt: Date;
-	// A custom MCP server's tools as JSON, the server's own list; null for every other integration.
+	// A custom MCP server's tools as JSON, the server's own list, or those an integration passes on
+	// to agents as its server lists them; null for every other integration.
 	tools: string | null;
 	// What the person called the connection, where they named it; null for every other integration.
 	name: string | null;
@@ -407,6 +408,23 @@ export async function updateConnectionTools(data: {
 			await tx.agentGrant.deleteMany({where: {connectionId, actionId: {notIn: actions}}});
 		}),
 	);
+}
+
+/**
+ * Replaces the tools a built-in integration's server lists, as JSON, for one that passes them on to
+ * agents: what agents may do with them is set by the integration's actions, so no setting changes.
+ */
+export async function updateListedTools(data: {
+	connectionId: string;
+	tools: string;
+}): Promise<Result<void, ApiError>> {
+	const {connectionId, tools} = data;
+	return wrapDb(async () => {
+		await db.connection.updateMany({
+			where: {id: connectionId, NOT: {integrationId: 'mcp'}},
+			data: {tools},
+		});
+	});
 }
 
 /** Renames a connection; null is no name of its own, so it shows as its integration again. */

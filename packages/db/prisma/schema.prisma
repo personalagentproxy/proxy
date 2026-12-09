@@ -217,7 +217,8 @@ model Connection {
   // Cleared with every new credential.
   credentialRejectedAt DateTime?
   // A custom MCP server's tools as the server last listed them (`@proxy/integrations`' McpTool),
-  // as JSON: what agents can be allowed with it. Null for every other integration.
+  // as JSON: what agents can be allowed with it; or, for an integration that passes its server's
+  // tools on to agents, those the server last listed. Null for every other integration.
   tools             String?
   // What the person called the connection, where they named it: a custom MCP server and a vault
   // someone made are named as they are made. Null for every other integration, which shows as its

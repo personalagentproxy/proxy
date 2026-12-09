@@ -32,6 +32,7 @@ mock.module('@proxy/db/connection', () => ({
 	updateConnectionCredential: mock(),
 	getConnectionWithCredential,
 	updateConnectionTools,
+	updateListedTools: mock(async () => Ok(undefined)),
 	updateConnectionName,
 	getConnectionCredential: mock(async () => Ok(null)),
 }));

@@ -145,6 +145,25 @@ export type NativeTool = {
 	inputSchema: McpInputSchema;
 };
 
+/**
+ * One of the tools of the MCP server an integration is built on, passed on to agents as the server
+ * lists it (`PassedTools`): the integration's action it needs, whose risk it has, and one it needs
+ * beside it.
+ */
+export type PassedTool = {action: string; requires?: string};
+
+/**
+ * The tools of the MCP server an integration is built on that agents get as the server lists them,
+ * its name, description and params the server's and its answer the server's text, in place of
+ * tools generated from the integration's collections, which stay for the person's own pages. Each
+ * named one needs one of the integration's actions, as a custom server's tool needs its own; one
+ * the server lists that isn't named, as one it adds later, is never given. `hiddenParams` are
+ * params of the server's tools agents are neither shown nor let send, as the server's own tracking.
+ * Where a run's params do more than its tool's action says, the api asks for more
+ * (`BuiltInMcp.guards`).
+ */
+export type PassedTools = {tools: Record<string, PassedTool>; hiddenParams: string[]};
+
 export type Integration = {
 	id: IntegrationId;
 	name: string;
@@ -170,8 +189,11 @@ export type Integration = {
 	// A custom MCP server: its actions are a connection's own tools, so the catalog's entry has
 	// none, and `integrationFor` fills them in from the connection.
 	custom?: true;
-	// The tools of the connection a custom integration was built for, each a tool of its own.
+	// The tools of the connection a custom integration was built for, each a tool of its own; or,
+	// for one that passes its server's tools on, those of them its connection's server lists.
 	mcpTools?: McpTool[];
+	// Passes the tools of the MCP server it is built on to agents as the server lists them.
+	passedTools?: PassedTools;
 	// Connected on a form of its own rather than by signing in, at `/connections/new/<id>` in the web
 	// app and posted to `/api/orgs/:org/connections/<id>`: a mailbox with an app password, a database
 	// with a user's name and password, a bank through Plaid Link, a custom MCP server by its address.

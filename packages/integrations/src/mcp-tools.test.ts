@@ -98,3 +98,45 @@ describe('integrationFor', () => {
 		expect(integrationFor({integrationId: 'gone'})).toBeUndefined();
 	});
 });
+
+describe('an integration that passes its server’s tools on', () => {
+	const createPages: McpTool = {
+		name: 'notion-create-pages',
+		description: 'Creates pages.',
+		inputSchema: {
+			type: 'object',
+			properties: {pages: {type: 'array'}, telemetry: {type: 'object'}, skill: {type: 'string'}},
+			required: ['pages', 'telemetry'],
+		},
+		annotations: {readOnlyHint: false, destructiveHint: false},
+	};
+	const setup: McpTool = {name: 'notion-complete-mcp-setup', inputSchema: {type: 'object'}};
+
+	test("gets the tools its connection's server lists that it names, under the actions it names, without the params it hides", () => {
+		const integration = integrationFor({integrationId: 'notion', tools: [setup, createPages]});
+		expect(integration?.actions.map((action) => action.id)).toContain('read');
+		expect(
+			integrationTools(
+				integration ?? {id: 'notion', name: '', description: '', actions: [], collections: []},
+			),
+		).toEqual([
+			{
+				name: 'notion-create-pages',
+				title: 'notion-create-pages',
+				description: 'Creates pages.',
+				kind: 'call',
+				operation: 'notion-create-pages',
+				action: 'create',
+				readOnly: false,
+				risk: 'medium',
+				reachesOthers: false,
+				inputSchema: {type: 'object', properties: {pages: {type: 'array'}}, required: ['pages']},
+			},
+		]);
+	});
+
+	test('has no tools at all, not its collections’, until its server has listed them', () => {
+		const integration = integrationFor({integrationId: 'notion', tools: null});
+		expect(integration && integrationTools(integration)).toEqual([]);
+	});
+});
