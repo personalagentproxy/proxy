@@ -24,17 +24,25 @@ type FakeElement = {
 	topFrame?: boolean;
 	disabled?: boolean;
 	field?: boolean;
+	// As a field, whether it is part of an editor larger than it, as a paragraph of one.
+	part?: boolean;
 	readOnly?: boolean;
 	// No box: display none, or not rendered.
 	hidden?: boolean;
 	// What a click at its middle lands on, where not itself, and where that is from it.
 	landsOn?: number;
 	where?: 'on' | 'frame' | 'covered';
-	// Its options, as a list, the one chosen, whether it shows them in the page, and whether keys fail to choose one.
+	// Whether something the mouse opens on its way to it, as a menu on hovering, is over it once the mouse is there.
+	coveredOnHover?: boolean;
+	// Its options, as a list, the one chosen, whether it shows them in the page, whether keys fail to
+	// choose one, the start of an option's label its type-ahead lands on it by, and whether the page
+	// goes elsewhere as each key changes its choice.
 	options?: Array<{label: string; value: string; disabled?: boolean}>;
 	selected?: number;
 	multiple?: boolean;
 	keysFail?: boolean;
+	typed?: Record<string, string>;
+	goesOnEveryChoice?: boolean;
 	// As a field: whether it holds anything, whether a click gives it the focus, and whether Ctrl+A selects what it holds.
 	filled?: boolean;
 	unfocusable?: boolean;
@@ -83,11 +91,12 @@ function chainOf(ref: number): AxNode[] {
 function script(name: string, ref: number, args: Array<{value?: string | number; objectId?: string}>): Record<string, unknown> {
 	const found = element(ref);
 	if (name === 'describe') {
-		const {connected = true, topFrame = true, disabled = false, field = false, readOnly = false} = found;
-		return {result: {value: {kind: 'element', connected, topFrame, disabled, field, readOnly}}};
+		const {connected = true, topFrame = true, disabled = false, field = false, part = false, readOnly = false} = found;
+		return {result: {value: {kind: 'element', connected, topFrame, disabled, field, part, readOnly}}};
 	}
 	if (name === 'whereHit') {
-		return {result: {value: found.where ?? 'on'}};
+		const hovered = found.coveredOnHover === true && sent.some(([, params]) => params.type === 'mouseMoved');
+		return {result: {value: hovered ? 'covered' : (found.where ?? 'on')}};
 	}
 	if (name === 'landedOn') {
 		return {result: {objectId: `obj-${ref}`}};
@@ -105,6 +114,16 @@ function script(name: string, ref: number, args: Array<{value?: string | number;
 	if (name === 'plan') {
 		return {result: {value: plan(found, String(args[0]?.value))}};
 	}
+	if (name === 'choose') {
+		const options = found.options ?? [];
+		const wanted = String(args[0]?.value);
+		const index = options.findIndex((candidate) => candidate.label === wanted || candidate.value === wanted);
+		if (index < 0) {
+			return {result: {value: {kind: 'missing', options: options.map((candidate) => candidate.label)}}};
+		}
+		found.selected = index;
+		return {result: {value: {kind: 'chosen'}}};
+	}
 	if (name === 'chosenAt') {
 		if (!found.keysFail) {
 			found.selected = Number(args[0]?.value);
@@ -114,7 +133,8 @@ function script(name: string, ref: number, args: Array<{value?: string | number;
 	return {result: {}};
 }
 
-// How the list's option is gone to, as our script plans it: by the arrow keys past the options not disabled.
+// How the list's option is gone to, as our script plans it (page-script.test.ts has the real one): by
+// the arrow keys past the options not disabled, or the start of its label where the list says one.
 function plan(list: FakeElement, wanted: string): Record<string, unknown> {
 	const options = list.options;
 	if (options === undefined) {
@@ -137,7 +157,7 @@ function plan(list: FakeElement, wanted: string): Record<string, unknown> {
 	}
 	const passed = index > from ? options.slice(from + 1, index + 1) : options.slice(index, from);
 	const steps = passed.filter((candidate) => !candidate.disabled).length;
-	return {kind: 'keys', label: option.label, index, steps: index > from ? steps : -steps};
+	return {kind: 'keys', label: option.label, index, steps: index > from ? steps : -steps, typed: list.typed?.[option.label] ?? null};
 }
 
 function answer(method: string, params: Record<string, unknown>): Record<string, unknown> {
@@ -187,9 +207,20 @@ function answer(method: string, params: Record<string, unknown>): Record<string,
 	return {};
 }
 
+// What the task's tab is told of each request it makes: the page going elsewhere, in its own frame.
+type Heard = {isNavigationRequest: () => boolean; frame: () => object};
+const heard = new Set<(request: Heard) => void>();
+const mainFrame = {};
+
 const cdp = {
 	send: async (method: string, params: Record<string, unknown> = {}) => {
 		sent.push([method, params]);
+		// A list that acts on every choice takes the page elsewhere as a key changes it.
+		if (params.type === 'keyUp' && elements.get(aimedAt)?.goesOnEveryChoice) {
+			for (const listener of heard) {
+				listener({isNavigationRequest: () => true, frame: () => mainFrame});
+			}
+		}
 		if (params.type === 'mousePressed') {
 			await sleep(pressMs);
 		}
@@ -219,6 +250,9 @@ const context = {newCDPSession};
 const page = {
 	url: () => 'https://shop.example.com/cart',
 	context: () => context,
+	mainFrame: () => mainFrame,
+	on: (_event: 'request', listener: (request: Heard) => void) => void heard.add(listener),
+	off: (_event: 'request', listener: (request: Heard) => void) => void heard.delete(listener),
 	waitForLoadState: async (state: string) => void waited.push(`page ${state}`),
 	waitForEvent: (event: string, options?: {timeout?: number}) => {
 		if (event === 'request') {
@@ -312,6 +346,7 @@ beforeEach(() => {
 					{label: 'Large', value: 'l'},
 					{label: 'Sold out', value: 'x', disabled: true},
 				],
+				typed: {Small: 'S', Large: 'L'},
 			},
 		],
 		[13, {role: 'button', name: 'Proceed to checkout', parent: 2}],
@@ -419,6 +454,14 @@ describe('a click', () => {
 		expect(message(await act(page, {kind: 'click', ref: 10}, keep))).toBe('A click on [ref=10] would land in an embedded frame, which is neither read nor clicked in here.');
 		expect(input()).toEqual([]);
 	});
+
+	test('on what something the mouse opened on its way covers once it is there says so, and presses nothing', async () => {
+		elements.set(10, {...elements.get(10)!, coveredOnHover: true});
+		expect(message(await act(page, {kind: 'click', ref: 10}, keep))).toStartWith('[ref=10] is covered where it would be clicked');
+		expect(input().length).toBeGreaterThan(0);
+		expect(input().some(([, params]) => params.type === 'mousePressed' || params.type === 'mouseReleased')).toBe(false);
+		expect(readPage).not.toHaveBeenCalled();
+	});
 });
 
 describe('typing', () => {
@@ -471,6 +514,29 @@ describe('typing', () => {
 		expect(typed()).toBe('x');
 	});
 
+	test('gives a field something else is over the focus as a script would, rather than clicking what covers it', async () => {
+		elements.set(11, {...elements.get(11)!, where: 'covered'});
+		expect((await act(page, {kind: 'type', ref: 11, text: 'x', submit: false}, keep)).isOk()).toBe(true);
+		expect(said().some((line) => line.startsWith('mouse'))).toBe(false);
+		expect(sent.find(([method]) => method === 'DOM.focus')?.[1]).toEqual({backendNodeId: 11});
+		expect(typed()).toBe('x');
+
+		sent.length = 0;
+		elements.set(11, {...elements.get(11)!, where: undefined, coveredOnHover: true});
+		expect((await act(page, {kind: 'type', ref: 11, text: 'y', submit: false}, keep)).isOk()).toBe(true);
+		expect(said().some((line) => line.startsWith('mousePressed'))).toBe(false);
+		expect(sent.find(([method]) => method === 'DOM.focus')?.[1]).toEqual({backendNodeId: 11});
+		expect(typed()).toBe('y');
+	});
+
+	test('in a field that is a part of an editor, as a paragraph of it, empties only that part', async () => {
+		elements.set(11, {...elements.get(11)!, filled: true, part: true});
+		await act(page, {kind: 'type', ref: 11, text: 'ok', submit: false}, keep);
+		expect(keys()).toEqual(['rawKeyDown Backspace', 'keyUp Backspace', 'keyDown o', 'keyUp o', 'keyDown k', 'keyUp k']);
+		expect(sent.some(([, params]) => String(params.functionDeclaration).startsWith('function selectContent'))).toBe(true);
+		expect(elements.get(11)?.filled).toBe(false);
+	});
+
 	test('with submit presses Enter after, as a person’s key', async () => {
 		await act(page, {kind: 'type', ref: 11, text: 'blue socks', submit: true}, keep);
 		expect(input().slice(-2)).toEqual([
@@ -505,12 +571,32 @@ describe('choosing an option', () => {
 		expect(sent.some(([, params]) => String(params.functionDeclaration).startsWith('function choose'))).toBe(false);
 	});
 
-	test('in a long list types the start of the option, as a person does', async () => {
+	test('types the start of the option where that takes fewer keys than the arrows, as a person does', async () => {
 		const options = Array.from({length: 40}, (_, index) => ({label: `Item ${index}`, value: String(index)}));
-		elements.set(12, {...elements.get(12)!, options});
+		elements.set(12, {...elements.get(12)!, options, typed: {'Item 30': 'Item 30'}});
 		await act(page, {kind: 'select', ref: 12, option: 'Item 30'}, keep);
 		expect(typed()).toBe('Item 30');
 		expect(keys().some((line) => line.includes('Arrow'))).toBe(false);
+
+		sent.length = 0;
+		elements.set(12, {...elements.get(12)!, selected: 0, typed: {'Item 3': 'Item 3'}});
+		await act(page, {kind: 'select', ref: 12, option: 'Item 3'}, keep);
+		expect(keys()).toEqual(Array.from({length: 3}, () => ['rawKeyDown ArrowDown', 'keyUp ArrowDown']).flat());
+	});
+
+	test('in a list that acts on every choice, stops where the page went elsewhere on the way, and says so', async () => {
+		const options = Array.from({length: 5}, (_, index) => ({label: `Page ${index + 1}`, value: String(index)}));
+		elements.set(12, {...elements.get(12)!, options, typed: {}, goesOnEveryChoice: true});
+		expect(message(await act(page, {kind: 'select', ref: 12, option: 'Page 4'}, keep))).toBe(
+			'[ref=12] acts on every change of its choice: the page went somewhere else on the way to “Page 4”, before it was chosen. Read the page with browser_read to see where it is.',
+		);
+		expect(keys()).toEqual(['rawKeyDown ArrowDown', 'keyUp ArrowDown']);
+		expect(heard.size).toBe(0);
+
+		sent.length = 0;
+		expect((await act(page, {kind: 'select', ref: 12, option: 'Page 2'}, keep)).unwrap()).toBe('Page: read after');
+		expect(keys()).toEqual(['rawKeyDown ArrowDown', 'keyUp ArrowDown']);
+		expect(sent.some(([, params]) => /^function (chosenAt|choose)\b/.test(String(params.functionDeclaration)))).toBe(false);
 	});
 
 	test('does nothing where the option is chosen already', async () => {

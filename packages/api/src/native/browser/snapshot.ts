@@ -45,15 +45,16 @@ type StoredOrigin = z.infer<typeof originSchema>;
 const BLANK_PAGE = {status: 200, contentType: 'text/html', body: '<!doctype html><title></title>'};
 
 // The origin's localStorage as the browser holds it for the page, asked of the browser over CDP,
-// so no script runs in the page, where one watching who reads its storage would see ours.
+// so no script runs in the page, where one watching who reads its storage would see ours. Each
+// given up on in time, and the session let go of however the read went.
 async function storageOf(page: Page, origin: string): Promise<Result<StoredOrigin['localStorage'], Error>> {
-	const cdp = await Result.wrapAsync<CDPSession, Error>(() => page.context().newCDPSession(page));
+	const cdp = await Result.wrapAsync<CDPSession, Error>(() => bounded(page.context().newCDPSession(page)));
 	if (cdp.isErr()) {
 		return cdp;
 	}
-	const ask = () => cdp.value.send('DOMStorage.getDOMStorageItems', {storageId: {securityOrigin: origin, isLocalStorage: true}});
+	const ask = () => bounded(cdp.value.send('DOMStorage.getDOMStorageItems', {storageId: {securityOrigin: origin, isLocalStorage: true}}));
 	const read = await Result.wrapAsync<Awaited<ReturnType<typeof ask>>, Error>(ask);
-	await Result.wrapAsync(() => cdp.value.detach());
+	await Result.wrapAsync(() => bounded(cdp.value.detach()));
 	return read.map(({entries}) => entries.flatMap(([name, value]) => (name === undefined ? [] : [{name, value: value ?? ''}])));
 }
 
@@ -64,7 +65,7 @@ async function readOrigin(page: Page): Promise<StoredOrigin | null> {
 	if (url === null || (url.protocol !== 'https:' && url.protocol !== 'http:')) {
 		return null;
 	}
-	const items = (await Result.wrapAsync(() => bounded(storageOf(page, url.origin)))).andThen((read) => read);
+	const items = await storageOf(page, url.origin);
 	return items.isOk() ? {origin: url.origin, localStorage: items.value} : null;
 }
 

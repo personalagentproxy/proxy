@@ -1,6 +1,6 @@
 import {setTimeout as sleep} from 'node:timers/promises';
 
-import type {CDPSession, Page} from 'playwright-core';
+import type {CDPSession, Page, Request} from 'playwright-core';
 import {Err, Ok, Result} from 'ts-results-es';
 import {z} from 'zod';
 
@@ -9,14 +9,32 @@ import {ApiErr, type ApiError, Do, requirePresent} from '@proxy/utils';
 import {ARROW_DOWN, ARROW_UP, around, BACKSPACE, CONTROL, CONTROL_HELD, ENTER, type Key, keyOf, mousePath, nearby, pause, type Point, SELECT_ALL, SHIFT, SHIFT_HELD, type Size} from './human';
 import type {AxNode} from './outline';
 import {NAVIGATION_MS, readPage, SETTLE_MS} from './page';
+import {
+	CHOOSE,
+	chooseSchema,
+	CHOSEN_AT,
+	DESCRIBE,
+	describedSchema,
+	FIELD,
+	fieldSchema,
+	LANDED_ON,
+	LIST_OF,
+	PLAN,
+	type Plan,
+	planSchema,
+	SELECT_CONTENT,
+	WHERE_HIT,
+	whereHitSchema,
+} from './page-script';
 
 /**
  * An agent acting on the page it read, on an element by its ref (outline.ts), over CDP in the page's
  * own frame only, as a person would (human.ts): the mouse moved to somewhere in the element and
  * clicked, a field clicked into, emptied with Ctrl+A and Backspace and typed into key by key, a
  * list's option chosen with its keys. What is asked of the element first runs in a world of the
- * page's own that its scripts can't see, so a page watching what calls its functions sees no script
- * of ours. The answer is the page after, the new tab's where the step opened one.
+ * page's own that its scripts can't see (page-script.ts), so a page watching what calls its
+ * functions sees no script of ours. The answer is the page after, the new tab's where the step
+ * opened one.
  */
 
 /** What an agent does on the page: a click, typing (pressing Enter after with `submit`), a choice. */
@@ -30,154 +48,11 @@ const REACT_MS = 1_000;
 // Up to how many characters are typed key by key; more go in at once, as a person pastes long text.
 const TYPED_AT_MOST = 120;
 
-// Up to how many options away from the one chosen an option is gone to with the arrow keys; one
-// farther is typed the start of, as a person does in a long list.
-const ARROWED_AT_MOST = 20;
-
-// The name of the world our script runs in, which the page never sees.
+// The name of the world our script runs in, which the page never sees. The browser keeps one world
+// of a name for each document, so each step finds the one the step before it made.
 const WORLD = 'act';
 
-// Our own script, run on an element in our world: each a function of its own, named, `this` the element.
-
-// What the element is, for acting on it.
-const DESCRIBE = `function describe() {
-	if (this.nodeType !== 1) {
-		return {kind: 'none'};
-	}
-	const tag = this.localName;
-	const textInput = tag === 'input' && ['text', 'search', 'email', 'url', 'tel', 'password', 'number'].includes(this.type);
-	return {
-		kind: 'element',
-		connected: this.isConnected,
-		topFrame: this.ownerDocument === document,
-		disabled: this.matches(':disabled') || this.closest('[aria-disabled="true"]') !== null,
-		field: textInput || tag === 'textarea' || this.isContentEditable,
-		readOnly: this.readOnly === true,
-	};
-}`;
-
-const describedSchema = z.discriminatedUnion('kind', [
-	z.object({kind: z.literal('none')}),
-	z.object({kind: z.literal('element'), connected: z.boolean(), topFrame: z.boolean(), disabled: z.boolean(), field: z.boolean(), readOnly: z.boolean()}),
-]);
-
 type Described = Extract<z.infer<typeof describedSchema>, {kind: 'element'}>;
-
-// Where a click at the element lands, the element under it being `hit`: on it or in it, on what
-// holds it, on a label of it, in another frame, or on something else over it.
-const WHERE_HIT = `function whereHit(hit) {
-	if (hit.ownerDocument !== this.ownerDocument || hit.localName === 'iframe' || hit.localName === 'frame') {
-		return 'frame';
-	}
-	for (let node = hit; node; node = node.parentNode ?? node.host) {
-		if (node === this) {
-			return 'on';
-		}
-	}
-	for (let node = this; node; node = node.parentNode ?? node.host) {
-		if (node === hit) {
-			return 'on';
-		}
-	}
-	return hit.closest('label')?.control === this ? 'on' : 'covered';
-}`;
-
-const whereHitSchema = z.enum(['on', 'frame', 'covered']);
-
-// Whether the field has the focus, itself or in it, and holds anything.
-const FIELD = `function field() {
-	const active = this.getRootNode().activeElement;
-	return {focused: active === this || this.contains(active), filled: this.isContentEditable ? this.textContent !== '' : this.value !== ''};
-}`;
-
-const fieldSchema = z.object({focused: z.boolean(), filled: z.boolean()});
-
-// Selects what a field holds, so what is typed next replaces it.
-const SELECT_CONTENT = `function selectContent() {
-	if (!this.isContentEditable) {
-		this.select();
-		return;
-	}
-	const range = document.createRange();
-	range.selectNodeContents(this);
-	const selection = window.getSelection();
-	selection.removeAllRanges();
-	selection.addRange(range);
-}`;
-
-// The list the element is, or the one the option is in.
-const LIST_OF = `function listOf() {
-	return this.localName === 'option' ? this.closest('select') : this;
-}`;
-
-// How the list's option, by its label or value, is gone to from the one chosen: with the arrow keys,
-// `steps` of them past the options the keyboard skips, down where more than none; by our script
-// alone in a list showing its options in the page (`multiple` or a `size`), where no key chooses
-// one without changing others; or not at all, where it is chosen already.
-const PLAN = `function plan(wanted) {
-	const list = this;
-	if (!list || list.localName !== 'select') {
-		return {kind: 'notList'};
-	}
-	if (list.matches(':disabled')) {
-		return {kind: 'disabled'};
-	}
-	if (!list.checkVisibility()) {
-		return {kind: 'hidden'};
-	}
-	const said = (text) => text.replace(/\\s+/g, ' ').trim();
-	const options = [...list.options];
-	const option = options.find((found) => said(found.label) === said(wanted)) ?? options.find((found) => found.value === wanted) ?? options.find((found) => said(found.label).toLowerCase() === said(wanted).toLowerCase());
-	if (!option) {
-		return {kind: 'missing', options: options.map((found) => said(found.label)).slice(0, 50)};
-	}
-	const label = said(option.label);
-	if (option.disabled || option.closest('optgroup')?.disabled) {
-		return {kind: 'optionDisabled', label};
-	}
-	if (list.multiple || list.size > 1) {
-		return {kind: 'byScript', label};
-	}
-	const index = options.indexOf(option);
-	const from = list.selectedIndex;
-	if (from === index) {
-		return {kind: 'chosen', label};
-	}
-	const passed = index > from ? options.slice(from + 1, index + 1) : options.slice(index, from);
-	const steps = passed.filter((found) => !found.disabled && !found.hidden && !found.closest('optgroup')?.disabled).length;
-	return {kind: 'keys', label, index, steps: index > from ? steps : -steps};
-}`;
-
-const planSchema = z.discriminatedUnion('kind', [
-	z.object({kind: z.literal('notList')}),
-	z.object({kind: z.literal('disabled')}),
-	z.object({kind: z.literal('hidden')}),
-	z.object({kind: z.literal('missing'), options: z.array(z.string())}),
-	z.object({kind: z.literal('optionDisabled'), label: z.string()}),
-	z.object({kind: z.literal('byScript'), label: z.string()}),
-	z.object({kind: z.literal('chosen'), label: z.string()}),
-	z.object({kind: z.literal('keys'), label: z.string(), index: z.number(), steps: z.number()}),
-]);
-
-type Plan = z.infer<typeof planSchema>;
-
-// Whether the list's option at `index` is the one chosen.
-const CHOSEN_AT = `function chosenAt(index) {
-	return this.selectedIndex === index;
-}`;
-
-// Chooses the list's option by its label or value, as a script does: selected, then the list's
-// input and change events, which the page can tell no person made. Only where keys can't.
-const CHOOSE = `function choose(wanted) {
-	const said = (text) => text.replace(/\\s+/g, ' ').trim();
-	const options = [...this.options];
-	const option = options.find((found) => said(found.label) === said(wanted)) ?? options.find((found) => found.value === wanted) ?? options.find((found) => said(found.label).toLowerCase() === said(wanted).toLowerCase());
-	this.scrollIntoView({block: 'center'});
-	this.focus();
-	option.selected = true;
-	this.dispatchEvent(new Event('input', {bubbles: true}));
-	this.dispatchEvent(new Event('change', {bubbles: true}));
-}`;
 
 function gone(ref: number): ApiError {
 	return ApiErr.validationError(
@@ -195,6 +70,14 @@ function disabled(ref: number): ApiError {
 	return ApiErr.validationError(`[ref=${ref}] is disabled: the page doesn’t let it be used yet, which may need something else filled in or chosen first.`);
 }
 
+function notList(ref: number): ApiError {
+	return ApiErr.validationError(`[ref=${ref}] is not a list of options: for a menu the site draws itself, browser_click it, then browser_click the option in the page that answers.`);
+}
+
+function missing(ref: number, option: string, options: string[]): ApiError {
+	return ApiErr.validationError(`[ref=${ref}] has no option “${option}”: its options are ${options.map((label) => `“${label}”`).join(', ')}.`);
+}
+
 function stopped(cause: unknown): ApiError {
 	return ApiErr.providerUnreachable(cause, 'The browser stopped answering in the middle of it. Read the page with browser_read to see where it is.');
 }
@@ -206,7 +89,7 @@ async function sent<T>(sending: () => Promise<T>, error?: ApiError): Promise<Res
 }
 
 // That the browser took the command, whatever it answered.
-async function done(sending: () => Promise<unknown>): Promise<Result<void, ApiError>> {
+async function done<T>(sending: () => Promise<T>): Promise<Result<void, ApiError>> {
 	const answer = await sent(sending);
 	return answer.map(() => undefined);
 }
@@ -226,15 +109,105 @@ function run<T>(cdp: CDPSession, objectId: string, functionDeclaration: string, 
 	});
 }
 
-/** The tab a step works in: CDP on its page, our world in the page's own frame, and the tab's id. */
-type Tab = {cdp: CDPSession; world: number; targetId: string};
+/**
+ * Input for the page, sent without waiting for the browser to answer each event, so the page gets
+ * them as far apart as a hand makes them, not a round trip apart, in the order they were sent;
+ * `answered` waits for every answer so far.
+ */
+type Input = {cdp: CDPSession; sending: Array<Promise<Result<void, ApiError>>>};
+
+// Whether the browser took all the input sent so far.
+async function answered(input: Input): Promise<Result<void, ApiError>> {
+	const answers = await Promise.all(input.sending.splice(0));
+	return Result.all(answers).map(() => undefined);
+}
+
+// The mouse moved to the point, or its left button pressed or let go there. A button held presses
+// as hard as a real mouse's says it does; none held, not at all.
+function mouse(input: Input, type: 'mouseMoved' | 'mousePressed' | 'mouseReleased', {x, y}: Point): void {
+	if (type === 'mouseMoved') {
+		input.sending.push(done(() => input.cdp.send('Input.dispatchMouseEvent', {type, x, y})));
+		return;
+	}
+	const pressed = type === 'mousePressed' ? {buttons: 1, force: 0.5} : {buttons: 0};
+	input.sending.push(done(() => input.cdp.send('Input.dispatchMouseEvent', {type, x, y, button: 'left', clickCount: 1, ...pressed})));
+}
+
+// A key going down with `modifiers` held, typing what it types; with Control held, nothing.
+function keyDown(input: Input, key: Key, modifiers = 0): void {
+	const {key: name, code, windowsVirtualKeyCode, text} = key;
+	if (text === undefined || (modifiers & CONTROL_HELD) !== 0) {
+		input.sending.push(done(() => input.cdp.send('Input.dispatchKeyEvent', {type: 'rawKeyDown', key: name, code, windowsVirtualKeyCode, modifiers})));
+		return;
+	}
+	input.sending.push(done(() => input.cdp.send('Input.dispatchKeyEvent', {type: 'keyDown', key: name, code, windowsVirtualKeyCode, modifiers, text, unmodifiedText: text})));
+}
+
+function keyUp(input: Input, key: Key, modifiers = 0): void {
+	const {key: name, code, windowsVirtualKeyCode} = key;
+	input.sending.push(done(() => input.cdp.send('Input.dispatchKeyEvent', {type: 'keyUp', key: name, code, windowsVirtualKeyCode, modifiers})));
+}
+
+// A key pressed and held a moment, with `modifiers` held.
+async function press(input: Input, key: Key, modifiers = 0): Promise<void> {
+	keyDown(input, key, modifiers);
+	await pause(30, 90);
+	keyUp(input, key, modifiers);
+}
+
+// The key of a character, pressed with Shift held where it needs it.
+async function pressChar(input: Input, key: Key, shift: boolean): Promise<void> {
+	if (!shift) {
+		await press(input, key);
+		return;
+	}
+	keyDown(input, SHIFT, SHIFT_HELD);
+	await pause(20, 60);
+	await press(input, key, SHIFT_HELD);
+	await pause(10, 40);
+	keyUp(input, SHIFT);
+}
+
+function insert(input: Input, text: string): void {
+	input.sending.push(done(() => input.cdp.send('Input.insertText', {text})));
+}
+
+// Types the text into what has the focus, key by key at a typist's pace; what no key types, as an
+// emoji or a line break, put in as a keyboard's input method does, and long text at once, as pasted.
+async function typeText(input: Input, text: string): Promise<void> {
+	if (text.length > TYPED_AT_MOST) {
+		insert(input, text);
+		return;
+	}
+	let unkeyed = '';
+	for (const char of text) {
+		const keyed = keyOf(char);
+		if (keyed === null) {
+			unkeyed += char;
+			continue;
+		}
+		if (unkeyed !== '') {
+			insert(input, unkeyed);
+			unkeyed = '';
+			await pause(40, 140);
+		}
+		await pressChar(input, keyed.key, keyed.shift);
+		await pause(40, 140);
+	}
+	if (unkeyed !== '') {
+		insert(input, unkeyed);
+	}
+}
+
+/** The tab a step works in: CDP on its page, our world in the page's own frame, the tab's id, and its input. */
+type Tab = {cdp: CDPSession; world: number; targetId: string; input: Input};
 
 function tabOf(cdp: CDPSession): Promise<Result<Tab, ApiError>> {
 	return Do(async ($) => {
 		const {frameTree} = $(await sent(() => cdp.send('Page.getFrameTree')));
 		const {executionContextId} = $(await sent(() => cdp.send('Page.createIsolatedWorld', {frameId: frameTree.frame.id, worldName: WORLD})));
 		const {targetInfo} = $(await sent(() => cdp.send('Target.getTargetInfo')));
-		return {cdp, world: executionContextId, targetId: targetInfo.targetId};
+		return {cdp, world: executionContextId, targetId: targetInfo.targetId, input: {cdp, sending: []}};
 	});
 }
 
@@ -312,13 +285,11 @@ function coveredBy(nodes: AxNode[], backendNodeId: number): string {
 	return '';
 }
 
-// The element a click at the point lands on: the node hit-testing finds there, or, for what CSS
-// draws before or after an element, the element.
-const LANDED_ON = `function landedOn() {
-	return this.element ?? this;
-}`;
+/** Where a click at a point lands, from the element: on it, in another frame, or on something else over it, which `by` names. */
+type Hit = {where: z.infer<typeof whereHitSchema>; by: string};
 
-function landedOn(tab: Tab, at: Spot): Promise<Result<{objectId: string; backendNodeId: number}, ApiError>> {
+// Where a click at the point lands, from the element `objectId`.
+function hitAt(tab: Tab, objectId: string, at: Spot): Promise<Result<Hit, ApiError>> {
 	return Do(async ($) => {
 		$(await sent(() => tab.cdp.send('DOM.getDocument', {depth: 0})));
 		const location = {x: Math.floor(at.x + at.scrolled.x), y: Math.floor(at.y + at.scrolled.y), includeUserAgentShadowDOM: false, ignorePointerEventsNone: false};
@@ -326,34 +297,40 @@ function landedOn(tab: Tab, at: Spot): Promise<Result<{objectId: string; backend
 		const {object} = $(await sent(() => tab.cdp.send('DOM.resolveNode', {backendNodeId, executionContextId: tab.world})));
 		const hit = $(requirePresent(object.objectId, stopped(null)));
 		const {result} = $(await sent(() => tab.cdp.send('Runtime.callFunctionOn', {objectId: hit, functionDeclaration: LANDED_ON, returnByValue: false})));
-		const objectId = $(requirePresent(result.objectId, stopped(null)));
-		const {node} = $(await sent(() => tab.cdp.send('DOM.describeNode', {objectId})));
-		return {objectId, backendNodeId: node.backendNodeId};
+		const landed = $(requirePresent(result.objectId, stopped(null)));
+		const {node} = $(await sent(() => tab.cdp.send('DOM.describeNode', {objectId: landed})));
+		// What another frame's document holds can't be handed to our script.
+		const where = await run(tab.cdp, objectId, WHERE_HIT, whereHitSchema, [{objectId: landed}]);
+		if (where.isErr() || where.value === 'frame') {
+			return {where: 'frame', by: ''};
+		}
+		if (where.value === 'on') {
+			return {where: 'on', by: ''};
+		}
+		const {nodes} = $(await sent(() => tab.cdp.send('Accessibility.getPartialAXTree', {backendNodeId: node.backendNodeId, fetchRelatives: true})));
+		return {where: 'covered', by: coveredBy(nodes, node.backendNodeId)};
 	});
 }
 
-// Where the element is clicked: somewhere in it (`spotIn`), unless a click there would land on
-// something else over it, or in another frame.
-function aim(tab: Tab, ref: number, objectId: string): Promise<Result<Spot, ApiError>> {
+// Why the element can't be clicked where the click would land; null where it can.
+function refusalOf(ref: number, hit: Hit): ApiError | null {
+	if (hit.where === 'frame') {
+		return ApiErr.validationError(`A click on [ref=${ref}] would land in an embedded frame, which is neither read nor clicked in here.`);
+	}
+	if (hit.where === 'covered') {
+		return ApiErr.validationError(
+			`[ref=${ref}] is covered where it would be clicked${hit.by}: a dialog, banner or menu may be open over it. Deal with that first, then read the page again with browser_read.`,
+		);
+	}
+	return null;
+}
+
+// Where the element is clicked, somewhere in it (`spotIn`), and where a click there lands.
+function aim(tab: Tab, ref: number, objectId: string): Promise<Result<{at: Spot; hit: Hit}, ApiError>> {
 	return Do(async ($) => {
 		const at = $(await spotIn(tab.cdp, ref));
-		const landed = $(await landedOn(tab, at));
-		const {nodes} = $(await sent(() => tab.cdp.send('Accessibility.getPartialAXTree', {backendNodeId: landed.backendNodeId, fetchRelatives: true})));
-		// What another frame's document holds can't be handed to our script.
-		const where = await run(tab.cdp, objectId, WHERE_HIT, whereHitSchema, [{objectId: landed.objectId}]);
-		if (where.isErr() || where.value === 'frame') {
-			return $(Err(ApiErr.validationError(`A click on [ref=${ref}] would land in an embedded frame, which is neither read nor clicked in here.`)));
-		}
-		if (where.value === 'covered') {
-			return $(
-				Err(
-					ApiErr.validationError(
-						`[ref=${ref}] is covered where it would be clicked${coveredBy(nodes, landed.backendNodeId)}: a dialog, banner or menu may be open over it. Deal with that first, then read the page again with browser_read.`,
-					),
-				),
-			);
-		}
-		return at;
+		const hit = $(await hitAt(tab, objectId, at));
+		return {at, hit};
 	});
 }
 
@@ -387,121 +364,31 @@ async function pressAndSettle(page: Page, press: () => Promise<Result<void, ApiE
 	return Ok(opened);
 }
 
-// The mouse moved to the point, or its left button pressed or let go there. A button held presses
-// as hard as a real mouse's says it does; none held, not at all.
-function mouse(cdp: CDPSession, type: 'mouseMoved' | 'mousePressed' | 'mouseReleased', {x, y}: Point): Promise<Result<void, ApiError>> {
-	if (type === 'mouseMoved') {
-		return done(() => cdp.send('Input.dispatchMouseEvent', {type, x, y}));
-	}
-	const pressed = type === 'mousePressed' ? {buttons: 1, force: 0.5} : {buttons: 0};
-	return done(() => cdp.send('Input.dispatchMouseEvent', {type, x, y, button: 'left', clickCount: 1, ...pressed}));
-}
-
-// A click at the point as a person's mouse makes it: moved there from where it was, a moment's
-// aim, pressed, held a moment, let go. The moves go without waiting for the browser to answer each,
-// so the page gets them as often as a mouse gives them, not a round trip apart.
-function clickAt(tab: Tab, at: Spot): Promise<Result<void, ApiError>> {
+/**
+ * A click at the point as a person's mouse makes it: moved there from where it was, then, where the
+ * click still lands on the element (`objectId`) once the mouse is there, as a menu that opens on
+ * hovering on the way may cover it, a moment's aim, pressed, held a moment, let go. Where it landed;
+ * not pressed where that is not on the element.
+ */
+function clickAt(tab: Tab, at: Spot, objectId: string): Promise<Result<Hit, ApiError>> {
 	return Do(async ($) => {
 		const from = mouseAt.get(tab.targetId) ?? nearby(at, at.window);
-		const moves: Array<Promise<Result<void, ApiError>>> = [];
 		for (const point of mousePath(from, at, at.window)) {
-			moves.push(mouse(tab.cdp, 'mouseMoved', point));
+			mouse(tab.input, 'mouseMoved', point);
 			await pause(8, 20);
 		}
-		$(Result.all(await Promise.all(moves)));
+		$(await answered(tab.input));
 		leaveMouse(tab.targetId, {x: at.x, y: at.y});
+		const hit = $(await hitAt(tab, objectId, at));
+		if (hit.where !== 'on') {
+			return hit;
+		}
 		await pause(60, 180);
-		$(await mouse(tab.cdp, 'mousePressed', at));
+		mouse(tab.input, 'mousePressed', at);
 		await pause(50, 120);
-		$(await mouse(tab.cdp, 'mouseReleased', at));
-	});
-}
-
-// A key going down with `modifiers` held, typing what it types; with Control held, nothing.
-function keyDown(cdp: CDPSession, key: Key, modifiers = 0): Promise<Result<void, ApiError>> {
-	const {key: name, code, windowsVirtualKeyCode, text} = key;
-	if (text === undefined || (modifiers & CONTROL_HELD) !== 0) {
-		return done(() => cdp.send('Input.dispatchKeyEvent', {type: 'rawKeyDown', key: name, code, windowsVirtualKeyCode, modifiers}));
-	}
-	return done(() => cdp.send('Input.dispatchKeyEvent', {type: 'keyDown', key: name, code, windowsVirtualKeyCode, modifiers, text, unmodifiedText: text}));
-}
-
-function keyUp(cdp: CDPSession, key: Key, modifiers = 0): Promise<Result<void, ApiError>> {
-	const {key: name, code, windowsVirtualKeyCode} = key;
-	return done(() => cdp.send('Input.dispatchKeyEvent', {type: 'keyUp', key: name, code, windowsVirtualKeyCode, modifiers}));
-}
-
-// A key pressed and held a moment, with `modifiers` held.
-function press(cdp: CDPSession, key: Key, modifiers = 0): Promise<Result<void, ApiError>> {
-	return Do(async ($) => {
-		$(await keyDown(cdp, key, modifiers));
-		await pause(30, 90);
-		$(await keyUp(cdp, key, modifiers));
-	});
-}
-
-// The key of a character, pressed with Shift held where it needs it.
-function pressChar(cdp: CDPSession, key: Key, shift: boolean): Promise<Result<void, ApiError>> {
-	return Do(async ($) => {
-		if (!shift) {
-			return $(await press(cdp, key));
-		}
-		$(await keyDown(cdp, SHIFT, SHIFT_HELD));
-		await pause(20, 60);
-		$(await press(cdp, key, SHIFT_HELD));
-		await pause(10, 40);
-		$(await keyUp(cdp, SHIFT));
-	});
-}
-
-function insert(cdp: CDPSession, text: string): Promise<Result<void, ApiError>> {
-	return done(() => cdp.send('Input.insertText', {text}));
-}
-
-// Types the text into what has the focus, key by key at a typist's pace; what no key types, as an
-// emoji or a line break, put in as a keyboard's input method does, and long text at once, as pasted.
-function typeText(cdp: CDPSession, text: string): Promise<Result<void, ApiError>> {
-	return Do(async ($) => {
-		if (text.length > TYPED_AT_MOST) {
-			return $(await insert(cdp, text));
-		}
-		let unkeyed = '';
-		for (const char of text) {
-			const keyed = keyOf(char);
-			if (keyed === null) {
-				unkeyed += char;
-				continue;
-			}
-			if (unkeyed !== '') {
-				$(await insert(cdp, unkeyed));
-				unkeyed = '';
-				await pause(40, 140);
-			}
-			$(await pressChar(cdp, keyed.key, keyed.shift));
-			await pause(40, 140);
-		}
-		if (unkeyed !== '') {
-			$(await insert(cdp, unkeyed));
-		}
-	});
-}
-
-// Empties the field that has the focus as a person does: all of it selected with Ctrl+A, then
-// Backspace; where the page keeps Ctrl+A to itself, as some editors do, selected by our script.
-function empty(cdp: CDPSession, objectId: string): Promise<Result<void, ApiError>> {
-	return Do(async ($) => {
-		$(await keyDown(cdp, CONTROL, CONTROL_HELD));
-		await pause(40, 100);
-		$(await press(cdp, SELECT_ALL, CONTROL_HELD));
-		await pause(20, 60);
-		$(await keyUp(cdp, CONTROL));
-		await pause(80, 200);
-		$(await press(cdp, BACKSPACE));
-		if (!$(await run(cdp, objectId, FIELD, fieldSchema)).filled) {
-			return;
-		}
-		$(await run(cdp, objectId, SELECT_CONTENT, z.undefined()));
-		$(await press(cdp, BACKSPACE));
+		mouse(tab.input, 'mouseReleased', at);
+		$(await answered(tab.input));
+		return hit;
 	});
 }
 
@@ -512,12 +399,59 @@ function click(tab: Tab, page: Page, ref: number): Promise<Result<Page, ApiError
 		if (described.disabled) {
 			return $(Err(disabled(ref)));
 		}
-		const at = $(await aim(tab, ref, objectId));
-		return $(await pressAndSettle(page, () => clickAt(tab, at)));
+		const {at, hit} = $(await aim(tab, ref, objectId));
+		const refused = refusalOf(ref, hit);
+		if (refused !== null) {
+			return $(Err(refused));
+		}
+		return $(
+			await pressAndSettle(page, async () => {
+				const clicked = await clickAt(tab, at, objectId);
+				if (clicked.isErr()) {
+					return clicked;
+				}
+				const late = refusalOf(ref, clicked.value);
+				return late === null ? Ok(undefined) : Err(late);
+			}),
+		);
 	});
 }
 
-// Clicks into the field, empties it, types the text, and presses Enter after with `submit`.
+/**
+ * Empties the field that has the focus as a person does: all of it selected with Ctrl+A, then
+ * Backspace; where the page keeps Ctrl+A to itself, as some editors do, selected by our script.
+ * A `part` of an editor, as one paragraph of it, has only itself selected, by our script, since
+ * Ctrl+A would select the whole editor.
+ */
+function empty(tab: Tab, objectId: string, part: boolean): Promise<Result<void, ApiError>> {
+	return Do(async ($) => {
+		if (part) {
+			$(await run(tab.cdp, objectId, SELECT_CONTENT, z.undefined()));
+			await press(tab.input, BACKSPACE);
+			return $(await answered(tab.input));
+		}
+		keyDown(tab.input, CONTROL, CONTROL_HELD);
+		await pause(40, 100);
+		await press(tab.input, SELECT_ALL, CONTROL_HELD);
+		await pause(20, 60);
+		keyUp(tab.input, CONTROL);
+		await pause(80, 200);
+		await press(tab.input, BACKSPACE);
+		$(await answered(tab.input));
+		if (!$(await run(tab.cdp, objectId, FIELD, fieldSchema)).filled) {
+			return;
+		}
+		$(await run(tab.cdp, objectId, SELECT_CONTENT, z.undefined()));
+		await press(tab.input, BACKSPACE);
+		$(await answered(tab.input));
+	});
+}
+
+/**
+ * Clicks into the field, empties it, types the text, and presses Enter after with `submit`. A field
+ * something else is over, as a label or a banner the page draws over it, is given the focus as a
+ * script would rather than clicked.
+ */
 function type(tab: Tab, page: Page, step: {ref: number; text: string; submit: boolean}): Promise<Result<Page, ApiError>> {
 	return Do(async ($) => {
 		const {ref, text, submit} = step;
@@ -531,23 +465,32 @@ function type(tab: Tab, page: Page, step: {ref: number; text: string; submit: bo
 		if (described.readOnly) {
 			return $(Err(ApiErr.validationError(`[ref=${ref}] is read-only: the page doesn’t let it be typed into.`)));
 		}
-		$(await clickAt(tab, $(await aim(tab, ref, objectId))));
+		const {at, hit} = $(await aim(tab, ref, objectId));
+		if (hit.where === 'frame') {
+			return $(Err(refusalOf(ref, hit) ?? stopped(null)));
+		}
+		const clicked = hit.where === 'on' && $(await clickAt(tab, at, objectId)).where === 'on';
 		await pause(150, 400);
 		const field = $(await run(tab.cdp, objectId, FIELD, fieldSchema));
-		// A field a click doesn't give the focus to, as one the page draws something of its own over, is given it.
-		if (!field.focused) {
+		if (!clicked || !field.focused) {
 			$(await sent(() => tab.cdp.send('DOM.focus', {backendNodeId: ref}), hidden(ref)));
 		}
 		if (field.filled) {
-			$(await empty(tab.cdp, objectId));
+			$(await empty(tab, objectId, described.part));
 			await pause(100, 300);
 		}
-		$(await typeText(tab.cdp, text));
+		await typeText(tab.input, text);
+		$(await answered(tab.input));
 		if (!submit) {
 			return $(await pressAndSettle(page, async () => Ok(undefined)));
 		}
 		await pause(200, 500);
-		return $(await pressAndSettle(page, () => press(tab.cdp, ENTER)));
+		return $(
+			await pressAndSettle(page, async () => {
+				await press(tab.input, ENTER);
+				return answered(tab.input);
+			}),
+		);
 	});
 }
 
@@ -555,7 +498,7 @@ function type(tab: Tab, page: Page, step: {ref: number; text: string; submit: bo
 function refused(plan: Plan, step: {ref: number; option: string}): ApiError | null {
 	const {ref, option} = step;
 	if (plan.kind === 'notList') {
-		return ApiErr.validationError(`[ref=${ref}] is not a list of options: for a menu the site draws itself, browser_click it, then browser_click the option in the page that answers.`);
+		return notList(ref);
 	}
 	if (plan.kind === 'disabled') {
 		return disabled(ref);
@@ -564,7 +507,7 @@ function refused(plan: Plan, step: {ref: number; option: string}): ApiError | nu
 		return hidden(ref);
 	}
 	if (plan.kind === 'missing') {
-		return ApiErr.validationError(`[ref=${ref}] has no option “${option}”: its options are ${plan.options.map((label) => `“${label}”`).join(', ')}.`);
+		return missing(ref, option, plan.options);
 	}
 	if (plan.kind === 'optionDisabled') {
 		return ApiErr.validationError(`The option “${plan.label}” of [ref=${ref}] is disabled: the page doesn’t let it be chosen.`);
@@ -572,39 +515,41 @@ function refused(plan: Plan, step: {ref: number; option: string}): ApiError | nu
 	return null;
 }
 
-// Goes to the option in the list that has the focus as a person does: by typing its label where it
-// is far and a key types each character of it, else with the arrow keys, each choosing as it goes.
-function chooseByKeys(cdp: CDPSession, label: string, steps: number): Promise<Result<void, ApiError>> {
-	return Do(async ($) => {
-		const keys = [...label].map(keyOf).filter((keyed) => keyed !== null);
-		if (Math.abs(steps) > ARROWED_AT_MOST && keys.length === [...label].length) {
-			for (const {key, shift} of keys) {
-				$(await pressChar(cdp, key, shift));
-				await pause(40, 110);
-			}
-			return;
+/**
+ * Goes to the option in the list that has the focus as a person does, each key choosing as it goes:
+ * typing the start of its label where that takes fewer keys than the arrows, else with the arrow
+ * keys. Stops once `left` says the page went elsewhere, as a list that acts on every choice takes
+ * it; whether every key was pressed.
+ */
+async function chooseByKeys(input: Input, plan: {steps: number; typed: string | null}, left: () => boolean): Promise<boolean> {
+	const typed = plan.typed === null ? [] : [...plan.typed].map(keyOf);
+	const typeable = plan.typed !== null && typed.length < Math.abs(plan.steps) && typed.every((keyed) => keyed !== null);
+	const arrow = plan.steps > 0 ? ARROW_DOWN : ARROW_UP;
+	const keys = typeable ? typed.flatMap((keyed) => (keyed === null ? [] : [keyed])) : Array.from({length: Math.abs(plan.steps)}, () => ({key: arrow, shift: false}));
+	for (const [index, {key, shift}] of keys.entries()) {
+		if (index > 0 && left()) {
+			return false;
 		}
-		for (let step = 0; step < Math.abs(steps); step++) {
-			$(await press(cdp, steps > 0 ? ARROW_DOWN : ARROW_UP));
-			await pause(40, 160);
-		}
-	});
+		await pressChar(input, key, shift);
+		await pause(typeable ? 40 : 60, typeable ? 110 : 160);
+	}
+	return true;
 }
 
-// Chooses the option of the list by its label or value, saying what is wrong where it can't: the
-// list given the focus, as Tab gives it, and the option gone to with its keys, then, where that
-// didn't choose it, by our script; in a list showing its options in the page, by our script alone.
-// Not clicked open: in a page the tab went to, its options open in a popup keys sent over CDP never
-// reach, and that stays open over the page.
+/**
+ * Chooses the option of the list by its label or value, saying what is wrong where it can't: the
+ * list given the focus, as Tab gives it, and the option gone to with its keys, then, where that
+ * didn't choose it, by our script; in a list showing its options in the page, or for an option the
+ * keyboard never stops on, by our script alone. Not clicked open: in a page the tab went to, its
+ * options open in a popup keys sent over CDP never reach, and that stays open over the page.
+ */
 function select(tab: Tab, page: Page, step: {ref: number; option: string}): Promise<Result<Page, ApiError>> {
 	return Do(async ($) => {
-		const {objectId} = $(await elementOf(tab, step.ref));
+		const {ref, option} = step;
+		const {objectId} = $(await elementOf(tab, ref));
 		const {result} = $(await sent(() => tab.cdp.send('Runtime.callFunctionOn', {objectId, functionDeclaration: LIST_OF, returnByValue: false})));
-		const list = result.objectId;
-		if (list === undefined) {
-			return $(Err(refused({kind: 'notList'}, step) ?? stopped(null)));
-		}
-		const plan = $(await run(tab.cdp, list, PLAN, planSchema, [{value: step.option}]));
+		const list = $(requirePresent(result.objectId, notList(ref)));
+		const plan = $(await run(tab.cdp, list, PLAN, planSchema, [{value: option}]));
 		const refusal = refused(plan, step);
 		if (refusal !== null) {
 			return $(Err(refusal));
@@ -612,26 +557,53 @@ function select(tab: Tab, page: Page, step: {ref: number; option: string}): Prom
 		if (plan.kind === 'chosen') {
 			return page;
 		}
-		const byScript = () => run(tab.cdp, list, CHOOSE, z.undefined(), [{value: step.option}]);
+		const byScript = () =>
+			Do<void, ApiError>(async ($$) => {
+				const chosen = $$(await run(tab.cdp, list, CHOOSE, chooseSchema, [{value: option}]));
+				if (chosen.kind === 'missing') {
+					return $$(Err(missing(ref, option, chosen.options)));
+				}
+			});
 		if (plan.kind !== 'keys') {
 			return $(await pressAndSettle(page, byScript));
 		}
-		$(await sent(() => tab.cdp.send('DOM.scrollIntoViewIfNeeded', {objectId: list}), hidden(step.ref)));
-		return $(
-			await pressAndSettle(page, () =>
-				Do(async ($$) => {
-					$$(await sent(() => tab.cdp.send('DOM.focus', {objectId: list}), hidden(step.ref)));
-					await pause(200, 500);
-					$$(await chooseByKeys(tab.cdp, plan.label, plan.steps));
-					// A list the choice took the tab away from can't be asked; it was chosen.
-					const chosen = await run(tab.cdp, list, CHOSEN_AT, z.boolean(), [{value: plan.index}]);
-					if (chosen.isErr() || chosen.value) {
-						return;
-					}
-					$$(await byScript());
-				}),
-			),
+		$(await sent(() => tab.cdp.send('DOM.scrollIntoViewIfNeeded', {objectId: list}), hidden(ref)));
+		// Whether the page went elsewhere since the first key: a list that acts on every choice.
+		const away = {left: false};
+		const watch = (request: Request) => {
+			if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+				away.left = true;
+			}
+		};
+		page.on('request', watch);
+		const chose = await pressAndSettle(page, () =>
+			Do<void, ApiError>(async ($$) => {
+				$$(await sent(() => tab.cdp.send('DOM.focus', {objectId: list}), hidden(ref)));
+				await pause(200, 500);
+				const all = await chooseByKeys(tab.input, plan, () => away.left);
+				const keys = await answered(tab.input);
+				if (!all) {
+					return $$(
+						Err(
+							ApiErr.validationError(
+								`[ref=${ref}] acts on every change of its choice: the page went somewhere else on the way to “${plan.label}”, before it was chosen. Read the page with browser_read to see where it is.`,
+							),
+						),
+					);
+				}
+				// A page the choice itself took the tab to can't be asked of the list: the choice was made.
+				if (away.left) {
+					return;
+				}
+				$$(keys);
+				if ($$(await run(tab.cdp, list, CHOSEN_AT, z.boolean(), [{value: plan.index}]))) {
+					return;
+				}
+				$$(await byScript());
+			}),
 		);
+		page.off('request', watch);
+		return $(chose);
 	});
 }
 
