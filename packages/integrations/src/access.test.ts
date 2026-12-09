@@ -40,6 +40,7 @@ test("every read, write, command and requirement names one of the integration's 
 			...Object.values(each.passedTools?.tools ?? {}).flatMap((tool) => [
 				tool.action,
 				...(tool.requires ? [tool.requires] : []),
+				...(tool.updating ? [tool.updating] : []),
 			]),
 		];
 		expect(named.filter((id) => !ids.includes(id))).toEqual([]);

@@ -1,7 +1,6 @@
-import {Err, Ok, type Result} from 'ts-results-es';
+import {Err, type Result} from 'ts-results-es';
 
 import {ApiErr, type ApiError, Do} from '@proxy/utils';
-import {LINEAR_PRIORITIES} from '@proxy/integrations';
 
 import {
 	isLinearCursor,
@@ -19,14 +18,12 @@ import {callMcpToolFor} from '../connections/mcp/mcp-session';
 import {type Change, type Changes, type DataRecord, type ListQuery, MAX_CHANGES, type RecordPage, type RecordStore, type RecordTarget, type RecordValues} from './connector';
 
 /**
- * A Linear workspace's issues, fetched live from Linear's MCP server as the person who signed in,
- * by their identifier, `ENG-123`. A list is the issues updated last first, 50 to a page with
- * Linear's cursor, narrowed to a type of status and searched in titles and descriptions. An issue
- * opens with its comments, oldest first, the latest 250 of them.
- *
- * Teams, statuses, people, projects and labels are written by name, and Linear finds them,
- * turning down a name it doesn't know. An edit sends only the fields written differently, an empty
- * one clearing it. Issues aren't deleted.
+ * A Linear workspace's issues as the person's own pages list and open them, as the Ask widget
+ * does, fetched live from Linear's MCP server as the person who signed in, by their identifier,
+ * `ENG-123`. A list is the issues updated last first, 50 to a page with Linear's cursor, narrowed
+ * to a type of status and searched in titles and descriptions. An issue opens with its comments,
+ * oldest first, the latest 250 of them. Agents use Linear's own tools instead (the catalog's
+ * `LINEAR_TOOLS`).
  *
  * What is new for a watch on the workspace is the issues updated since the last look, read off
  * the first page of the list, which is the issues updated last: a look is one request.
@@ -96,68 +93,6 @@ function getIssue(target: RecordTarget, recordId: string): Promise<Result<DataRe
 	});
 }
 
-// "Bug, Frontend" as Linear's labels take them.
-function labelList(written: string): string[] {
-	return written
-		.split(',')
-		.map((label) => label.trim())
-		.filter((label) => label !== '');
-}
-
-// What `save_issue` takes for one field written in, an empty one clearing it; Linear can't clear a
-// title, a team or a status.
-function fieldArg(key: string, value: string): Result<Record<string, unknown>, ApiError> {
-	const trimmed = value.trim();
-	if (key === 'title' || key === 'team' || key === 'status') {
-		if (trimmed === '') {
-			return Err(ApiErr.validationError(`An issue needs a ${key}`));
-		}
-		return Ok({[key === 'status' ? 'state' : key]: trimmed});
-	}
-	if (key === 'priority') {
-		return Ok({priority: Math.max(LINEAR_PRIORITIES.indexOf(value), 0)});
-	}
-	if (key === 'labels') {
-		return Ok({labels: labelList(value)});
-	}
-	if (key === 'description') {
-		return Ok({description: value});
-	}
-	if (key === 'assignee' || key === 'project' || key === 'dueDate') {
-		return Ok({[key]: trimmed === '' ? null : trimmed});
-	}
-	return Err(ApiErr.validationError(`${key} can't be set`));
-}
-
-// The fields a write sets, as `save_issue` takes them.
-function saveArgs(fields: RecordValues): Result<Record<string, unknown>, ApiError> {
-	const args: Record<string, unknown> = {};
-	for (const [key, value] of Object.entries(fields)) {
-		const arg = fieldArg(key, value);
-		if (arg.isErr()) {
-			return arg;
-		}
-		Object.assign(args, arg.value);
-	}
-	return Ok(args);
-}
-
-// Labels the same whatever their order and spacing.
-function labelSet(written: string): string {
-	return labelList(written).sort().join('\n');
-}
-
-// Whether a field is written as the issue already has it.
-function unchanged(key: string, value: string, current: RecordValues): boolean {
-	if (key === 'labels') {
-		return labelSet(value) === labelSet(current.labels ?? '');
-	}
-	if (key === 'description') {
-		return value === (current.description ?? '');
-	}
-	return value.trim() === (current[key] ?? '');
-}
-
 function list(target: RecordTarget, query: ListQuery): Promise<Result<RecordPage, ApiError>> {
 	return Do(async ($) => {
 		if (query.page !== null && !isLinearCursor(query.page)) {
@@ -208,24 +143,4 @@ export const linearConnector = {
 	list,
 	changes: issuesChanges,
 	get: getIssue,
-	// Every field typed in, the empty ones left out: Linear gives a new issue its team's defaults.
-	create: (target, values) =>
-		Do(async ($) => {
-			const written = Object.fromEntries(Object.entries(values).filter(([, value]) => value.trim() !== ''));
-			const args = $(saveArgs({title: '', team: '', ...written}));
-			const created = $(parseLinearIssue($(await callLinear(target, 'save_issue', args))));
-			return $(await getIssue(target, created.id));
-		}),
-	update: (target, recordId, values) =>
-		Do(async ($) => {
-			const issue = $(await fetchIssue(target, recordId));
-			const current = issueValues(issue);
-			const changed = Object.fromEntries(Object.entries(values).filter(([key, value]) => !unchanged(key, value, current)));
-			if (Object.keys(changed).length === 0) {
-				return $(await getIssue(target, issue.id));
-			}
-			// Moved to another team, the issue has a new identifier.
-			const saved = $(parseLinearIssue($(await callLinear(target, 'save_issue', {id: issue.id, ...$(saveArgs(changed))}))));
-			return $(await getIssue(target, saved.id));
-		}),
 } satisfies RecordStore;

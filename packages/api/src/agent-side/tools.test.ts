@@ -64,9 +64,10 @@ const mcpClient = await import('../connections/mcp/mcp-client');
 mock.module('../connections/mcp/mcp-client', () => ({...mcpClient, callMcpTool, listMcpTools}));
 
 // Of the integrations' modules, Google's partial consent, read from its credential, and Notion's
-// server and the guards on its tools.
+// and Linear's servers, with the guards on Notion's tools.
 const {unavailableGoogleConnectionActions} = await import('../connections/google/unavailable');
 const {NOTION_MCP} = await import('../connections/notion/built-in');
+const {LINEAR_MCP} = await import('../connections/linear/built-in');
 
 const apiIntegration = mock((id: string): unknown => {
 	if (id === 'google') {
@@ -74,6 +75,9 @@ const apiIntegration = mock((id: string): unknown => {
 	}
 	if (id === 'notion') {
 		return {id, connectors: {}, builtInMcp: NOTION_MCP};
+	}
+	if (id === 'linear') {
+		return {id, connectors: {}, builtInMcp: LINEAR_MCP};
 	}
 	return undefined;
 });
@@ -1041,6 +1045,25 @@ describe("an integration that passes its server's tools on", () => {
 
 		getAgentById.mockResolvedValue(Ok({...agent, grants: [{connectionId: 'notion-1', actionId: 'delete', allowed: true}]}));
 		expect((await runAgentTool(caller, 'notion-1', 'notion-update-data-source', {data_source_id: 'ds-1', in_trash: true})).isOk()).toBe(true);
+	});
+
+	test('a tool that makes a record, or changes the one its id names, needs Create to make one and Edit to change one', async () => {
+		const saveIssue = {name: 'save_issue', inputSchema: {type: 'object', properties: {id: {type: 'string'}, title: {type: 'string'}, team: {type: 'string'}}}};
+		const linear = {...connection, id: 'linear-1', integrationId: 'linear', tools: JSON.stringify([saveIssue])};
+		loadConnection.mockResolvedValue(Ok({connection: linear, integration: integrationFor({integrationId: 'linear', tools: [saveIssue]})}));
+		listMcpTools.mockResolvedValue(Ok([saveIssue]));
+		const {listAgentTools, runAgentTool} = await import('./tools');
+
+		expect((await listAgentTools(signedIn, 'linear-1')).unwrap().map((tool) => tool.name)).toEqual(['save_issue']);
+		const edited = await runAgentTool(caller, 'linear-1', 'save_issue', {id: 'ENG-5', title: 'Fix the login page'});
+		const made = await runAgentTool(caller, 'linear-1', 'save_issue', {team: 'ENG', title: 'Fix the login page'});
+
+		expect(edited.isOk()).toBe(true);
+		expect(made.unwrapErr().kind).toBe('forbidden');
+		expect(logAgentRequest.mock.calls.map(([entry]) => [entry.action, entry.outcome])).toEqual([
+			['save_issue', 'allowed'],
+			['save_issue', 'denied'],
+		]);
 	});
 
 	test('an agent asks the server for them again itself', async () => {

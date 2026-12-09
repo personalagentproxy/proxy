@@ -362,8 +362,13 @@ function allowedAnyway(integration: Integration, tool: Tool, run: NativeToolRun)
 }
 
 // The action a run needs: the one the integration's module says for its params, for one of its
-// own tools that has one (native/tool.ts NativeToolAction); else the tool's own.
+// own tools that has one (native/tool.ts NativeToolAction); for a server's tool that both makes
+// and changes records, the one changing needs where its `id` names a record (`PassedTool`); else
+// the tool's own.
 function actionOfRun(integration: Integration, tool: Tool, run: NativeToolRun): Promise<Result<string, ApiError>> {
+	if (tool.kind === 'call' && tool.updating !== undefined && typeof run.params.id === 'string' && run.params.id !== '') {
+		return Promise.resolve(Ok(tool.updating));
+	}
 	const action = tool.kind === 'native' ? apiIntegration(integration.id)?.actions?.[tool.name] : undefined;
 	if (!action) {
 		return Promise.resolve(Ok(tool.action));

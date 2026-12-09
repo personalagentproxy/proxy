@@ -361,12 +361,49 @@ const email: Integration = {
 	],
 };
 
-// Granola's meeting notes, read through its MCP server after signing in to Granola. Granola only
-// lets them be read, and its sign-in can't be limited to notes or transcripts, so access is
-// narrowed in Personal Agent Proxy: the notes (the summary Granola writes and the owner's own
-// notes) and the transcripts, word for word, are each a collection of the same meetings with an
-// action of its own. Granola's free plan has no transcripts and only the last 30 days of notes.
-// There is no search.
+// Granola's MCP server's tools, by the action each needs: agents get them as the server lists
+// them, every other the server lists left out, as signing out (which would sign Personal Agent
+// Proxy out too) and sending Granola feedback are, and any it adds later until it is named here.
+// Transcripts, word for word, are an action of their own, apart from the notes.
+const GRANOLA_TOOLS: Record<string, PassedTool> = {
+	...Object.fromEntries(
+		[
+			'search_meetings',
+			'get_meetings',
+			'get_meeting_attachment',
+			'list_meeting_folders',
+			'list_templates',
+			'get_agent_brief',
+			'get_account_info',
+		].map((name) => [name, {action: 'readNotes'}]),
+	),
+	...Object.fromEntries(
+		['get_meeting_transcript', 'search_transcripts'].map((name) => [
+			name,
+			{action: 'readTranscripts'},
+		]),
+	),
+	...Object.fromEntries(
+		[
+			'update_private_notes',
+			'update_summary',
+			'update_meeting_title',
+			'generate_summary',
+			'create_meeting_note_from_transcript',
+		].map((name) => [name, {action: 'writeNotes'}]),
+	),
+	...Object.fromEntries(
+		['create_folder', 'update_folder', 'add_note_to_folder', 'remove_note_from_folder'].map(
+			(name) => [name, {action: 'fileNotes'}],
+		),
+	),
+};
+
+// Granola's meetings, through its MCP server, as the person who signed in: agents get the server's
+// own tools (`GRANOLA_TOOLS`), each under one of the actions below, as its sign-in can't be
+// limited. The person's own pages, as the meetings widget, list and open the notes and the
+// transcripts, each a collection of the same meetings. Granola's free plan has no transcripts,
+// only the last 30 days of notes, and most changes need a paid plan.
 const granola: Integration = {
 	id: 'granola',
 	signIn: true,
@@ -376,16 +413,35 @@ const granola: Integration = {
 		{
 			id: 'readNotes',
 			label: 'Read notes',
-			description: 'List and open meeting notes: attendees, the summary and your own notes',
+			description:
+				'Search and open meeting notes: attendees, the summary and your own notes, with their screenshots, folders and templates',
 			risk: 'low',
 		},
 		{
 			id: 'readTranscripts',
 			label: 'Read transcripts',
-			description: 'List and open meetings word for word, with who said what',
+			description: 'Search and open meetings word for word, with who said what',
 			risk: 'medium',
 		},
+		{
+			id: 'writeNotes',
+			label: 'Write notes',
+			description:
+				'Change a meeting’s title, its summary and your own notes, have Granola write its summary again, and add a meeting from a transcript',
+			risk: 'medium',
+			requires: 'readNotes',
+		},
+		{
+			id: 'fileNotes',
+			label: 'File in folders',
+			description:
+				'Make and rename folders and add notes to them or take them out: a note in a shared folder is seen by everyone in it',
+			risk: 'high',
+			requires: 'readNotes',
+			reachesOthers: true,
+		},
 	],
+	passedTools: {tools: GRANOLA_TOOLS, hiddenParams: []},
 	collections: [
 		{
 			id: 'notes',
@@ -656,38 +712,183 @@ export const LINEAR_STATUS_TYPES = [
 // Linear's priorities, from its numbers 0 to 4.
 export const LINEAR_PRIORITIES = ['No priority', 'Urgent', 'High', 'Medium', 'Low'];
 
-// A Linear workspace's issues, through Linear's MCP server, as the person who signed in: what an
-// agent writes shows as theirs. A sign-in is for one workspace and can't be limited, so access is
-// narrowed in Personal Agent Proxy. Teams, statuses, people, projects and labels are written by
-// name, as Linear shows them, and an issue's comments are read with it. Linear's MCP server has no
-// tool that archives or deletes an issue, so issues aren't deleted.
+// Linear's MCP server's tools, by the action each needs: agents get them as the server lists them,
+// and any it adds later only once it is named here. Its `save_` tools make a record without an
+// `id` and change the one it names with one, which needs Edit instead (`updating`).
+const LINEAR_TOOLS: Record<string, PassedTool> = {
+	...Object.fromEntries(
+		[
+			'list_issues',
+			'get_issue',
+			'list_comments',
+			'list_issue_statuses',
+			'get_issue_status',
+			'list_issue_labels',
+			'list_projects',
+			'get_project',
+			'list_project_labels',
+			'list_milestones',
+			'get_milestone',
+			'get_status_updates',
+			'list_cycles',
+			'list_custom_views',
+			'list_documents',
+			'get_document',
+			'list_home_resources',
+			'get_attachment',
+			'extract_images',
+			'list_templates',
+			'get_template',
+			'list_teams',
+			'get_team',
+			'get_triage_responsibility',
+			'list_users',
+			'get_user',
+			'get_workspace',
+			'whoami',
+			'get_notifications',
+			'list_release_pipelines',
+			'list_releases',
+			'get_release',
+			'list_release_notes',
+			'get_release_note',
+			'list_diffs',
+			'get_diff',
+			'get_diff_threads',
+			'list_agent_skills',
+			'get_agent_skill',
+			'search_documentation',
+		].map((name) => [name, {action: 'read'}]),
+	),
+	...Object.fromEntries(
+		[
+			'save_issue',
+			'save_project',
+			'save_milestone',
+			'save_status_update',
+			'save_document',
+			'save_issue_label',
+			'save_project_label',
+			'save_release',
+			'save_release_note',
+			'save_home_section',
+		].map((name) => [name, {action: 'create', updating: 'edit'}]),
+	),
+	...Object.fromEntries(
+		[
+			'create_issue_label',
+			'prepare_attachment_upload',
+			'prepare_file_upload',
+			'create_attachment_from_upload',
+			'create_attachment',
+		].map((name) => [name, {action: 'create'}]),
+	),
+	...Object.fromEntries(
+		['save_comment', 'save_diff_comment', 'resolve_diff_thread'].map((name) => [
+			name,
+			{action: 'comment'},
+		]),
+	),
+	...Object.fromEntries(
+		[
+			'retire_issue_label',
+			'restore_issue_label',
+			'retire_project_label',
+			'restore_project_label',
+			'save_home_pin',
+			'mark_notification',
+			'update_diff',
+		].map((name) => [name, {action: 'edit'}]),
+	),
+	...Object.fromEntries(
+		[
+			'delete_comment',
+			'delete_diff_comment',
+			'delete_attachment',
+			'delete_status_update',
+			'delete_home_resource',
+		].map((name) => [name, {action: 'delete'}]),
+	),
+	...Object.fromEntries(
+		['share_issue', 'unshare_issue', 'share_document', 'unshare_document'].map((name) => [
+			name,
+			{action: 'share'},
+		]),
+	),
+	...Object.fromEntries(
+		['submit_diff_review', 'merge_diff'].map((name) => [name, {action: 'review'}]),
+	),
+};
+
+// A Linear workspace, through Linear's MCP server, as the person who signed in, whose sign-in is
+// for one workspace and can't be limited: agents get the server's own tools (`LINEAR_TOOLS`), each
+// under one of the actions below, and what they write shows as the person's. The person's own
+// pages, as the Ask widget, list and open its issues, and watches are set on them.
 const linear: Integration = {
 	id: 'linear',
 	signIn: true,
 	apiKey: {keysUrl: 'https://linear.app/settings/account/security'},
 	name: 'Linear',
-	description: 'Issues in a workspace',
+	description: 'Issues, projects and documents in a workspace',
 	actions: [
 		{
 			id: 'read',
-			label: 'Read issues',
-			description: 'List, search and open issues, with their comments',
+			label: 'Read',
+			description:
+				'Search and open issues, projects, documents, cycles and releases with their comments, and read teams, people, pull requests and your Linear inbox',
 			risk: 'low',
 		},
 		{
 			id: 'create',
-			label: 'Create issues',
-			description: 'Add issues to a team, assigned to anyone in the workspace',
+			label: 'Create',
+			description:
+				'Make issues, projects, milestones, documents, labels, releases and status updates, assigned to anyone in the workspace, and attach files',
 			risk: 'medium',
 		},
 		{
+			id: 'comment',
+			label: 'Comment',
+			description:
+				'Comment on issues, projects, documents and pull requests and resolve their threads, which notifies the people following them',
+			risk: 'medium',
+			requires: 'read',
+			reachesOthers: true,
+		},
+		{
 			id: 'edit',
-			label: 'Edit issues',
-			description: 'Change the title, description, status, assignee and other fields of issues',
+			label: 'Edit',
+			description:
+				'Change issues, projects, documents and the rest: their status, assignee and other fields; retire labels, mark your inbox and update pull requests',
 			risk: 'medium',
 			requires: 'read',
 		},
+		{
+			id: 'delete',
+			label: 'Delete',
+			description:
+				'Delete comments, attachments and status updates, and take what is pinned off a home',
+			risk: 'high',
+			requires: 'read',
+		},
+		{
+			id: 'share',
+			label: 'Share',
+			description:
+				'Share issues and documents with people in the workspace who can’t see them, or stop sharing them',
+			risk: 'high',
+			requires: 'read',
+			reachesOthers: true,
+		},
+		{
+			id: 'review',
+			label: 'Review and merge',
+			description: 'Approve pull requests or ask for changes on them, and merge them',
+			risk: 'high',
+			requires: 'read',
+			reachesOthers: true,
+		},
 	],
+	passedTools: {tools: LINEAR_TOOLS, hiddenParams: ['source']},
 	collections: [
 		{
 			id: 'issues',
@@ -699,13 +900,14 @@ const linear: Integration = {
 			searchHint: 'Words in an issue’s title or description.',
 			openIn: 'Linear',
 			read: 'read',
-			writes: {create: 'create', update: 'edit'},
+			// Read by the person's own pages and watches alone: agents use Linear's own tools.
+			writes: {},
 			fields: [
-				{key: 'title', label: 'Title', type: 'text'},
-				// The team's name or key, "Engineering" or "ENG"; moving an issue to another gives it a new id.
-				{key: 'team', label: 'Team', type: 'text'},
-				// One of the team's statuses, "In Progress", or a type of them, "started".
-				{key: 'status', label: 'Status', type: 'text'},
+				{key: 'title', label: 'Title', type: 'text', system: true},
+				// The team's name, "Engineering".
+				{key: 'team', label: 'Team', type: 'text', system: true},
+				// One of the team's statuses, "In Progress".
+				{key: 'status', label: 'Status', type: 'text', system: true},
 				{
 					key: 'statusType',
 					label: 'Status type',
@@ -713,17 +915,22 @@ const linear: Integration = {
 					options: LINEAR_STATUS_TYPES,
 					system: true,
 				},
-				{key: 'priority', label: 'Priority', type: 'select', options: LINEAR_PRIORITIES},
-				// Someone in the workspace by name or email, or "me" for whoever signed in.
-				{key: 'assignee', label: 'Assignee', type: 'text'},
-				{key: 'project', label: 'Project', type: 'text'},
-				// Comma-separated names, "Bug, Frontend"; written, they replace every label.
-				{key: 'labels', label: 'Labels', type: 'text'},
-				{key: 'dueDate', label: 'Due date', type: 'date'},
+				{
+					key: 'priority',
+					label: 'Priority',
+					type: 'select',
+					options: LINEAR_PRIORITIES,
+					system: true,
+				},
+				{key: 'assignee', label: 'Assignee', type: 'text', system: true},
+				{key: 'project', label: 'Project', type: 'text', system: true},
+				// Comma-separated names, "Bug, Frontend".
+				{key: 'labels', label: 'Labels', type: 'text', system: true},
+				{key: 'dueDate', label: 'Due date', type: 'date', system: true},
 				{key: 'createdBy', label: 'Created by', type: 'text', system: true},
 				{key: 'updated', label: 'Updated', type: 'datetime', system: true},
 				// Markdown.
-				{key: 'description', label: 'Description', type: 'longtext'},
+				{key: 'description', label: 'Description', type: 'longtext', system: true},
 				// Oldest first, each its author and time, then what they wrote.
 				{key: 'comments', label: 'Comments', type: 'longtext', system: true},
 			],
