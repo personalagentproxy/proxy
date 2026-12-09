@@ -180,6 +180,19 @@ export function updateFile(accessToken: string, fileId: string, changes: {name?:
 	return googleWrite(accessToken, 'PATCH', driveUrl(`/files/${fileId}`, {fields: FILE_FIELDS, supportsAllDrives: 'true'}), changes, driveFileSchema);
 }
 
+/**
+ * A file or folder moved into the folder `to`, taken out of the folders `from`, those it is in now,
+ * and renamed too where `name` is given. Drive moves it itself, so a folder goes with everything in it.
+ */
+export function moveFile(accessToken: string, fileId: string, move: {to: string; from: string[]; name: string | null}): Promise<Result<DriveFile, ApiError>> {
+	// A file shared with the account and in none of its folders has no folders to be taken out of.
+	const params: Record<string, string> = {fields: FILE_FIELDS, supportsAllDrives: 'true', addParents: move.to};
+	if (move.from.length > 0) {
+		params.removeParents = move.from.join(',');
+	}
+	return googleWrite(accessToken, 'PATCH', driveUrl(`/files/${fileId}`, params), move.name === null ? {} : {name: move.name}, driveFileSchema);
+}
+
 // ---- What a file's history needs ---------------------------------------------------------------
 
 /** The Office file each of Google's types converts to and from: a Doc docx, a Sheet xlsx, a Slides file pptx. */

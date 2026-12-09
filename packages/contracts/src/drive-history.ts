@@ -67,6 +67,8 @@ export const driveChangeSchema = z.object({
 	/** What the change called the file, and what a rename called it before. */
 	name: z.string(),
 	beforeName: z.string().nullable(),
+	/** Whether a move took the file to another folder, rather than renaming it alone. */
+	moved: z.boolean(),
 	by: fileAuthorSchema.nullable(),
 	cells: z.object({tab: z.string(), range: z.string()}).nullable(),
 });

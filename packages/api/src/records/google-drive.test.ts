@@ -544,7 +544,7 @@ describe.skipIf(!databaseUrl)('pap files, on a Google connection', () => {
 		}
 
 		// Nothing is made where Drive makes nothing.
-		expect(await messageOf(await push({path: 'Shared with me/New/summary.pdf'}, 'x'))).toBe('Nothing can be made in Shared with me: make it in a folder, My Drive or a shared drive');
+		expect(await messageOf(await push({path: 'Shared with me/New/summary.pdf'}, 'x'))).toBe('Nothing can go in Shared with me: put it in a folder, My Drive or a shared drive');
 		expect(await messageOf(await push({path: 'My Drive/Reports/q3.pdf/inside.pdf'}, 'x'))).toBe('My Drive/Reports/q3.pdf is a file, so nothing goes inside it.');
 		expect(await messageOf(await push({path: 'summary.pdf'}, 'x'))).toStartWith('A path in Google Drive starts at one of its places');
 	});
@@ -604,7 +604,7 @@ describe.skipIf(!databaseUrl)('pap files, on a Google connection', () => {
 		// One it refuses, in the words the push itself is refused with.
 		expect((await check({path: 'My Drive/Reports/Launch plan', force: '1'}, 'Launch plan.docx'))[1]).toStartWith('“Launch plan” is a Doc, which is never written over whole');
 		expect((await check({path: 'My Drive/Reports/scan.pdf', convert: '1'}, 'scan.pdf'))[1]).toStartWith('convert makes a Doc of a docx or Markdown');
-		expect(await check({path: 'Shared with me/New/summary.pdf'}, 'summary.pdf')).toEqual([422, 'Nothing can be made in Shared with me: make it in a folder, My Drive or a shared drive']);
+		expect(await check({path: 'Shared with me/New/summary.pdf'}, 'summary.pdf')).toEqual([422, 'Nothing can go in Shared with me: put it in a folder, My Drive or a shared drive']);
 		expect((await check({path: 'My Drive/Reports/q3.pdf', version: 'stale'}, 'q3.pdf'))[1]).toStartWith('My Drive/Reports/q3.pdf changed since it was pulled');
 
 		expect(google.requests.filter((request) => request.method !== 'GET')).toEqual([]);

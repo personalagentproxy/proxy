@@ -81,11 +81,22 @@ export type DriveChangeEntry = {
 	name?: string;
 	/** The name before a rename. */
 	beforeName?: string;
+	/** The folder it was in before a move to another, null where it was in none of the account's. */
+	beforeParentId?: string | null;
 	/** The change's exact inverse, where it has one, as a Sheet's cells written. */
 	undo?: FileUndo | null;
 	/** What a version the change made holds, as a restore of a copy makes one: recorded at Drive's revision after it. */
 	made?: Omit<RecordedContent, 'sourceRevision'>;
 };
+
+/**
+ * Whether a change logged as a move took the file to another folder, rather than renaming it alone:
+ * a move says the folder it left, where it was in one of the account's, and a rename always says
+ * the name before it.
+ */
+export function isMoved(change: Pick<FileChangeRow, 'kind' | 'beforeParentId' | 'beforeName'>): boolean {
+	return change.kind === 'move' && (change.beforeParentId !== null || change.beforeName === null);
+}
 
 /** How a change is begun: one that changes what the file holds keeps a copy first; a rename or a move to Trash doesn't. */
 export type ChangeScope = {content: boolean};
@@ -257,6 +268,7 @@ function logChange(editor: DriveEditor, change: DriveChange, entry: DriveChangeE
 				beforeRevision: change.beforeRevision,
 				afterRevision,
 				beforeName: entry.beforeName ?? null,
+				beforeParentId: entry.beforeParentId ?? null,
 				undo: entry.undo ?? null,
 				...(made ? {made} : {}),
 			}),

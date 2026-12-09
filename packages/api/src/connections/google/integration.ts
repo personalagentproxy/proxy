@@ -4,7 +4,7 @@ import {contactsConnector} from '../../records/google-contacts';
 import {gmailAttachmentsConnector, gmailConnector, gmailRepliesConnector} from '../../records/google-emails';
 import {gmailLabelsConnector} from '../../records/google-labels';
 import {eventsConnector} from '../../records/google-events';
-import {filesConnector, runFilesCopy} from '../../records/google-files';
+import {filesConnector, runFilesCopy, runFilesMove} from '../../records/google-files';
 import {otherContactsConnector} from '../../records/google-other-contacts';
 import {rangesConnector} from '../../records/google-ranges';
 import {runSheetsRows, runSheetsTabs} from '../../records/google-sheets';
@@ -21,7 +21,7 @@ import {unavailableGoogleConnectionActions} from './unavailable';
 /**
  * A Google account, signed in to with the app's own Google client, fetched live from Google's APIs
  * with the connection's tokens, one collection or more per product, each described in its own file.
- * Copying a file in Drive is a tool of its own, since it names both the file and where the copy
+ * Copying or moving a file in Drive is a tool of its own, since it names both the file and where it
  * goes, and so are a Drive file's bytes made a blob and a blob put in Drive (blobs/drive-tools.ts,
  * google-uploads.ts), a Drive file's versions, restoring one and undoing a change
  * (google-versions.ts), and editing a Doc's or a Slides file's text in place (google-docs.ts,
@@ -47,6 +47,7 @@ export const GOOGLE_INTEGRATION: ApiIntegration = {
 	},
 	tools: {
 		files_copy: runFilesCopy,
+		files_move: runFilesMove,
 		...driveTools(googleDrive),
 		files_versions: runFilesVersions,
 		files_version_read: runFilesVersionRead,
