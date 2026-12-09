@@ -22,7 +22,6 @@ export function testHuman(org: Org = testOrg): Human {
 			name: null,
 			image: null,
 			timeZone: 'Europe/Berlin',
-			screen: {width: 1512, height: 982},
 		},
 		org,
 		orgs: [org],

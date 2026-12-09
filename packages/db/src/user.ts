@@ -30,35 +30,6 @@ export async function setUserTimeZone(
 	).map(() => undefined);
 }
 
-/** A screen's size in CSS pixels. */
-export type Screen = {width: number; height: number};
-
-/** The user's screen; `Ok(null)` where none is set, or there is no such user. */
-export async function getUserScreen(id: string): Promise<Result<Screen | null, ApiError>> {
-	return (
-		await wrapDb(() =>
-			db.user.findUnique({where: {id}, select: {screenWidth: true, screenHeight: true}}),
-		)
-	).map((user) =>
-		user === null || user.screenWidth === null || user.screenHeight === null
-			? null
-			: {width: user.screenWidth, height: user.screenHeight},
-	);
-}
-
-/** Sets the user's screen, a size the caller checked. */
-export async function setUserScreen(id: string, screen: Screen): Promise<Result<void, ApiError>> {
-	return (
-		await wrapDb(() =>
-			db.user.update({
-				where: {id},
-				data: {screenWidth: screen.width, screenHeight: screen.height},
-				select: {id: true},
-			}),
-		)
-	).map(() => undefined);
-}
-
 /** Exact match on the unique email column. */
 export async function getUserByEmail(email: string): Promise<Result<CreatedUser | null, ApiError>> {
 	return wrapDb(() =>

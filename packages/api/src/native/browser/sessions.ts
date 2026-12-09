@@ -26,7 +26,6 @@ import {
 	type NewBrowserSession,
 } from '@proxy/db/browser-session';
 import {getHoldingTask} from '@proxy/db/task';
-import {getUserScreen} from '@proxy/db/user';
 import type {BrowserTabView, BrowserView} from '@proxy/contracts/connections';
 
 import {browserBackend} from '../../backends/backends';
@@ -113,14 +112,13 @@ async function openWith(context: BrowserContext, kept: Snapshot | null): Promise
 /** A browser started, and where it is reached. */
 type Running = {browser: BrowserSessionRow; cdpUrl: string};
 
-// A new browser, `whose` says, at the screen of the person whose profile it is where it is known,
-// with the sign-ins kept so far restored into it; one not recorded or restored is not left behind.
+// A new browser, `whose` says, with the sign-ins kept so far restored into it; one not recorded or
+// restored is not left behind.
 function startBrowser(connection: StoredConnectionRow, whose: Pick<NewBrowserSession, 'taskId' | 'controller'>): Promise<Result<Running, ApiError>> {
 	return Do(async ($) => {
 		const backend = $(await requireBackend());
 		const id = randomBytes(10).toString('hex');
-		const screen = $(await getUserScreen(connection.ownerUserId));
-		const backendRef = $(await backend.create({tenant: connection.orgId, sessionId: id, ...(screen === null ? {} : {screen})}));
+		const backendRef = $(await backend.create({tenant: connection.orgId, sessionId: id}));
 		const started = await Do<Running, ApiError>(async ($$) => {
 			const {cdpUrl} = $$(await backend.reach(backendRef));
 			const kept = readSignIns(connection.id, $$(await getProfileCredential(connection.id)));

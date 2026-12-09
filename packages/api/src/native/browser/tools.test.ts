@@ -71,10 +71,6 @@ mock.module('../../utils/env', () => ({env: mockEnv}));
 
 mock.module('../../backends/backends', () => ({browserBackend: async () => backend, sandboxBackend: async () => null}));
 
-// The screens the profiles' people set, by their user's id.
-const screens = new Map<string, {width: number; height: number}>([['user-1', {width: 1512, height: 982}]]);
-mock.module('@proxy/db/user', () => ({getUserScreen: async (userId: string) => Ok(screens.get(userId) ?? null)}));
-
 const remote = fakeRemoteBrowsers();
 mock.module('playwright-core', () => ({chromium: remote.chromium}));
 
@@ -165,8 +161,6 @@ describe('opening a page', () => {
 		expect((await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/account'}))).unwrap()).toBe('Page: https://shop.example.com/account (part 1)');
 
 		expect(backend.running()).toEqual(['browser-1']);
-		// At the screen of the person whose profile it is.
-		expect(backend.created).toEqual([{tenant: 'org-1', sessionId: expect.any(String), screen: {width: 1512, height: 982}}]);
 		expect(browsers()).toEqual([{taskId: 'task-1', controller: 'agent', backendRef: 'browser-1', targetId: 'T1-0'}]);
 		expect(restored()).toEqual(['cookies session']);
 		expect(open()).toEqual(['T1-0']);
@@ -174,13 +168,6 @@ describe('opening a page', () => {
 		expect(remote.state.connectedTo).toHaveLength(2);
 		expect(goTo.mock.calls.map(([, asked]) => asked)).toEqual(['https://shop.example.com/account']);
 		expect(readPage.mock.calls.map(([, part]) => part)).toEqual([1]);
-	});
-
-	test('starts a browser at no screen in particular for a person who set none', async () => {
-		screens.delete('user-1');
-		expect((await runBrowserOpen(run('task-1', {url: 'example.org'}))).isOk()).toBe(true);
-		expect(backend.created).toEqual([{tenant: 'org-1', sessionId: expect.any(String)}]);
-		screens.set('user-1', {width: 1512, height: 982});
 	});
 
 	test('starts a profile never used empty, signed in nowhere', async () => {

@@ -69,10 +69,6 @@ const SAVED = {
 	origins: [{origin: 'https://shop.example.com', localStorage: [{name: 'device', value: 'd-1'}]}],
 };
 
-// The screens the profiles' people set, by their user's id.
-const screens = new Map<string, {width: number; height: number}>([['user-1', {width: 1512, height: 982}]]);
-mock.module('@proxy/db/user', () => ({getUserScreen: async (userId: string) => Ok(screens.get(userId) ?? null)}));
-
 const remote = fakeRemoteBrowsers();
 mock.module('playwright-core', () => ({chromium: remote.chromium}));
 

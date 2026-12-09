@@ -6,7 +6,6 @@ import {ApiErr} from '@proxy/utils';
 const getUserFromId = mock();
 const deleteUser = mock();
 const setUserTimeZone = mock();
-const setUserScreen = mock();
 const listUserOrgs = mock();
 const removeMembership = mock();
 const listOrgConnectionsWithCredential = mock();
@@ -18,7 +17,6 @@ mock.module('@proxy/db/user', () => ({
 	getUserFromId,
 	deleteUser,
 	setUserTimeZone,
-	setUserScreen,
 }));
 
 mock.module('@proxy/db/connection', () => ({listOrgConnectionsWithCredential, listLeavingConnectionsWithCredential}));
@@ -43,8 +41,6 @@ const user = {
 	name: 'Test User',
 	image: 'https://example.com/avatar.png',
 	timeZone: 'Europe/Berlin',
-	screenWidth: 1512,
-	screenHeight: 982,
 	emailVerified: new Date('2026-01-01T00:00:00Z'),
 };
 
@@ -79,16 +75,9 @@ describe('handleMeRoute', () => {
 				name: 'Test User',
 				image: 'https://example.com/avatar.png',
 				timeZone: 'Europe/Berlin',
-				screen: {width: 1512, height: 982},
 			},
 		});
 		expect(getUserFromId).toHaveBeenCalledWith('user-1');
-	});
-
-	test('says no screen where none was set', async () => {
-		getUserFromId.mockResolvedValue(Ok({...user, screenWidth: null, screenHeight: null}));
-		const {handleMeRoute} = await import('./route');
-		expect((await handleMeRoute(makeRequest() as never)).unwrap().user.screen).toBeNull();
 	});
 
 	test('returns unauthenticated when the session user no longer exists', async () => {
@@ -107,24 +96,6 @@ describe('handleMeRoute', () => {
 		const result = await handleMeRoute(makeRequest() as never);
 
 		expect(result.unwrapErr().kind).toBe('db_error');
-	});
-});
-
-describe('handleSetScreenRoute', () => {
-	test('sets a desktop’s screen', async () => {
-		setUserScreen.mockResolvedValue(Ok(undefined));
-		const {handleSetScreenRoute} = await import('./route');
-		const result = await handleSetScreenRoute({...makeRequest(), body: {width: 1920, height: 1080}} as never);
-		expect(result.isOk()).toBe(true);
-		expect(setUserScreen).toHaveBeenCalledWith('user-1', {width: 1920, height: 1080});
-	});
-
-	test('refuses a phone’s, and what is no size', async () => {
-		const {handleSetScreenRoute} = await import('./route');
-		for (const body of [{width: 390, height: 844}, {width: 1920.5, height: 1080}, {width: 1920}]) {
-			expect((await handleSetScreenRoute({...makeRequest(), body} as never)).unwrapErr().kind).toBe('parse_error');
-		}
-		expect(setUserScreen).not.toHaveBeenCalled();
 	});
 });
 

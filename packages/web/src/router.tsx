@@ -3,7 +3,6 @@ import type {Org} from '@proxy/contracts/orgs';
 import {createBrowserRouter, redirect, redirectDocument, type RouteObject} from 'react-router';
 import {getSignInMethods} from '@/client/auth-client';
 import {getMe} from '@/client/me-client';
-import {rememberBrowserScreen} from '@/lib/person-screen';
 import {rememberBrowserTimeZone} from '@/lib/person-time-zone';
 import {isNotFoundError} from '@/client/request';
 import {getOrg, listOrgs} from '@/client/orgs-client';
@@ -151,7 +150,6 @@ async function humanLoader({
 		const from = new URL(request.url).searchParams.get('org');
 		const org = all.find((one) => one.slug === from) ?? firstOrg(all);
 		rememberBrowserTimeZone(signedIn.user.timeZone);
-		rememberBrowserScreen(signedIn.user.screen);
 		return {...signedIn, org, orgs: all};
 	}
 
@@ -167,7 +165,6 @@ async function humanLoader({
 		throw redirect(`/${slug}/welcome/connections`);
 	}
 	rememberBrowserTimeZone(signedIn.user.timeZone);
-	rememberBrowserScreen(signedIn.user.screen);
 	return {...signedIn, org: named, orgs: unwrapLoaderResult(orgs).orgs};
 }
 
