@@ -225,7 +225,12 @@ export function openBrowserTab(org: string, connectionId: string) {
 	);
 }
 
-/** Saves what the browser holds as the profile's and closes the person's tab, or gives one an agent handed over back. */
+/** Takes an agent's tab to drive it at once, the agent refused in it until it is given back. */
+export function takeBrowserTab(org: string, connectionId: string, tabId: string) {
+	return apiSend('POST', `${orgApi(org)}/connections/${connectionId}/browser/tabs/${tabId}/take`);
+}
+
+/** Saves what the browser holds as the profile's and closes the person's tab, or gives an agent's, handed over or taken, back. */
 export function finishBrowserTab(org: string, connectionId: string, tabId: string) {
 	return apiSend('POST', `${orgApi(org)}/connections/${connectionId}/browser/tabs/${tabId}/done`);
 }

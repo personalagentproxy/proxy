@@ -81,6 +81,14 @@ describe('a browser profile', () => {
 		}
 	});
 
+	test('tells the agent the person may take over any of its tabs at any time, and to read one given back before acting in it', () => {
+		const tool = (name: string) =>
+			browser?.tools?.find((each) => each.name === name)?.description ?? '';
+		expect(tool('browser_open')).toContain('The person may take over any tab of yours at any time');
+		expect(tool('browser_open')).toContain('read it with browser_read before acting in it');
+		expect(tool('browser_read')).toContain('a tab you handed them or they took over');
+	});
+
 	test('says nothing of one site: its tools and actions are of any page, in the profile', () => {
 		const said = [
 			browser?.description ?? '',

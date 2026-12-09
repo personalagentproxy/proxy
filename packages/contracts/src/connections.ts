@@ -265,18 +265,20 @@ export const connectPlaidBodySchema = z
 
 /**
  * A tab of a browser profile, as the member whose profile it is is shown it, each in a browser of
- * its own. Each is a task's, which its agent browses in (`controller` agent), or the person's
- * (`controller` person): their own, opened to sign in to sites in it (`task` none), or a task's an
- * agent handed over for a step only they can do, which `reason` says, until they give it back. They
- * see one of the tabs they drive at a time through its live view on the connection's page
- * (`./live-view`); an agent's is shown only as in use.
+ * its own. Each is an agent's (`agentsTab`), opened for a task, or the person's own, opened to sign
+ * in to sites in it (`task` none). An agent's is driven by it (`controller` agent) until it hands it
+ * over for a step only the person can do, which `reason` says, or the person takes it, with no
+ * reason; either way it is the person's to drive (`controller` person) until they give it back. They
+ * see any tab through its live view (`./live-view`), driving those that are theirs to.
  */
 export const browserTabViewSchema = z.object({
 	id: z.string(),
 	controller: z.enum(['agent', 'person']),
+	// An agent's, whoever drives it now; not one the person opened.
+	agentsTab: z.boolean(),
 	// The title of the task the tab was opened for; none for the person's own, or a task since deleted.
 	task: z.string().nullable(),
-	// Why the agent handed it over, in the agent's words; none but for one handed over.
+	// Why the agent handed it over, in the agent's words; none but for one handed over, not for one the person took.
 	reason: z.string().nullable(),
 	// Where it was last seen, and its page's title.
 	url: z.string(),

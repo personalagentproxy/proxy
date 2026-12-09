@@ -817,6 +817,7 @@ describe('ConnectionPage', () => {
 	const ownTab = {
 		id: 'tab-1',
 		controller: 'person' as const,
+		agentsTab: false,
 		task: null,
 		reason: null,
 		url: 'https://accounts.example.org/sign-in',
@@ -826,6 +827,7 @@ describe('ConnectionPage', () => {
 	const handedTab = {
 		id: 'tab-2',
 		controller: 'person' as const,
+		agentsTab: true,
 		task: 'Order the blue socks',
 		reason: 'The cart holds 2 items, $34.10 in all: place the order.',
 		url: 'https://shop.example.com/checkout',
@@ -835,6 +837,7 @@ describe('ConnectionPage', () => {
 	const agentsTab = {
 		id: 'tab-3',
 		controller: 'agent' as const,
+		agentsTab: true,
 		task: 'Check the account',
 		reason: null,
 		url: 'https://bank.example.org/',
@@ -984,6 +987,41 @@ describe('ConnectionPage', () => {
 
 		fireEvent.click(screen.getByRole('button', {name: 'Stop watching'}));
 		expect(screen.queryByRole('img', {name: 'The agent’s tab'})).toBeNull();
+	});
+
+	test('an agent’s tab watched is taken at once with Take control, asking nothing first', async () => {
+		renderProfile({tabs: [agentsTab]});
+		fireEvent.click(await screen.findByRole('button', {name: 'The task “Check the account”'}));
+		expect(await screen.findByText(/Take control to use it yourself/)).toBeDefined();
+
+		expect(
+			await requests(() => fireEvent.click(screen.getByRole('button', {name: 'Take control'}))),
+		).toEqual([['/api/orgs/acme/connections/conn-1/browser/tabs/tab-3/take', 'POST']]);
+		expect(screen.queryByRole('dialog')).toBeNull();
+	});
+
+	test('a tab the person took is theirs, said to be taken, not handed over, given back or closed, never Done', async () => {
+		const takenTab = {...agentsTab, controller: 'person' as const};
+		renderProfile({tabs: [ownTab, takenTab]});
+		const yours = within(await screen.findByRole('group', {name: 'Your tabs'}));
+		expect(yours.getAllByRole('button').map((button) => button.textContent)).toEqual([
+			'Sign in',
+			'bank.example.org (taken over)',
+		]);
+		expect(screen.queryByText(/In use by agents/)).toBeNull();
+
+		fireEvent.click(yours.getByRole('button', {name: 'bank.example.org (taken over)'}));
+		expect(
+			await screen.findByText(/You took this tab from the task “Check the account”/),
+		).toBeDefined();
+		expect(screen.queryByText(/handed you this tab/)).toBeNull();
+		expect(screen.getByRole('img', {name: 'The profile’s browser'})).toBeDefined();
+		expect(screen.getByRole('button', {name: 'Close it'})).toBeDefined();
+		expect(screen.queryByRole('button', {name: 'Done'})).toBeNull();
+
+		expect(
+			await requests(() => fireEvent.click(screen.getByRole('button', {name: 'Give it back'}))),
+		).toContainEqual(['/api/orgs/acme/connections/conn-1/browser/tabs/tab-3/done', 'POST']);
 	});
 });
 

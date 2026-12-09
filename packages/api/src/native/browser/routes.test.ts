@@ -85,7 +85,7 @@ function request(body: unknown = {}, connectionId = 'profile-1', tabId?: string)
 const cdp = (n: number) => `wss://browsers.test/browser-${n}`;
 
 // A blank browser of the person's own, as they are shown it.
-const ownView = (id: string) => ({id, controller: 'person' as const, task: null, reason: null, url: '', title: '', asleep: false});
+const ownView = (id: string) => ({id, controller: 'person' as const, agentsTab: false, task: null, reason: null, url: '', title: '', asleep: false});
 
 // The profile's browsers, as their rows have them.
 const browsers = () => rows.ofProfile('profile-1');
@@ -296,7 +296,10 @@ describe('the person’s own browsers', () => {
 		const own = (await routes.handleOpenTabRoute(request())).unwrap();
 
 		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({
-			tabs: [{id: agents.id, controller: 'agent', task: 'Order the blue socks', reason: null, url: 'https://shop.example.com/cart', title: 'Your cart', asleep: false}, ownView(own.id)],
+			tabs: [
+				{id: agents.id, controller: 'agent', agentsTab: true, task: 'Order the blue socks', reason: null, url: 'https://shop.example.com/cart', title: 'Your cart', asleep: false},
+				ownView(own.id),
+			],
 		});
 		expect((await routes.handleFinishTabRoute(request({}, 'profile-1', agents.id))).unwrapErr()).toMatchObject({kind: 'conflict'});
 		expect((await routes.handleCloseTabRoute(request({}, 'profile-1', agents.id))).unwrapErr()).toMatchObject({kind: 'conflict'});
@@ -323,6 +326,7 @@ describe('another member’s profile', () => {
 			seesProfile = sees;
 			expect((await routes.handleOpenTabRoute(request())).unwrapErr()).toMatchObject({kind: 'not_found'});
 			expect((await routes.handleGetBrowserRoute(request())).unwrapErr()).toMatchObject({kind: 'not_found'});
+			expect((await routes.handleTakeTabRoute(request({}, 'profile-1', 'tab-1'))).unwrapErr()).toMatchObject({kind: 'not_found'});
 			expect((await routes.handleFinishTabRoute(request({}, 'profile-1', 'tab-1'))).unwrapErr()).toMatchObject({kind: 'not_found'});
 			expect((await routes.handleCloseTabRoute(request({}, 'profile-1', 'tab-1'))).unwrapErr()).toMatchObject({kind: 'not_found'});
 		}
@@ -426,6 +430,99 @@ describe('a browser an agent handed to the person', () => {
 		expect(rows.browsers.get(handed.id)).toMatchObject({controller: 'agent', reason: null, state: 'asleep'});
 		expect(backend?.running()).toEqual([]);
 		expect(rows.saved).toHaveLength(1);
+	});
+});
+
+describe('a browser the person takes from an agent', () => {
+	const take = (tabId: string) => routes.handleTakeTabRoute(request({}, 'profile-1', tabId));
+
+	test('is theirs at once, with no reason, listed as the agent’s still, its browser as it was', async () => {
+		const agents = await tasksBrowser('https://shop.example.com/cart');
+		setBrowserRow(agents.id, {lastUsedAt: new Date(Date.now() - 4 * 60_000)});
+		(await take(agents.id)).unwrap();
+
+		expect(rows.browsers.get(agents.id)).toMatchObject({controller: 'person', reason: null, agentId: 'agent-1', taskId: 'task-1', state: 'running'});
+		expect(rows.browsers.get(agents.id)!.lastUsedAt.getTime()).toBeGreaterThan(Date.now() - 60_000);
+		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({
+			tabs: [{id: agents.id, controller: 'person', agentsTab: true, task: 'Order the blue socks', reason: null, url: 'https://shop.example.com/cart', title: 'Your cart', asleep: false}],
+		});
+		expect(backend?.running()).toEqual(['browser-1']);
+		expect(done()).toEqual([]);
+		expect((await shownTab('profile-1', agents.id)).unwrap()).toEqual({kind: 'driven', by: 'person'});
+	});
+
+	test('taken twice, or once handed over, is theirs already; closed, or their own, is refused too', async () => {
+		const agents = await tasksBrowser('https://shop.example.com/cart');
+		(await take(agents.id)).unwrap();
+		expect((await take(agents.id)).unwrapErr()).toMatchObject({kind: 'conflict', message: 'The tab is yours already.'});
+
+		const own = (await routes.handleOpenTabRoute(request())).unwrap();
+		expect((await take(own.id)).unwrapErr()).toMatchObject({kind: 'conflict', message: 'The tab is yours already.'});
+		expect(rows.browsers.get(own.id)).toMatchObject({controller: 'person', agentId: null});
+
+		expect((await take('tab-1')).unwrapErr()).toMatchObject({kind: 'conflict', message: 'The tab was closed.'});
+	});
+
+	test('one handed over can’t be taken, its reason kept', async () => {
+		const handed = await tasksBrowser('https://shop.example.com/cart', 'Sign in, please.');
+		expect((await take(handed.id)).unwrapErr()).toMatchObject({kind: 'conflict', message: 'The tab is yours already.'});
+		expect(rows.browsers.get(handed.id)).toMatchObject({reason: 'Sign in, please.'});
+	});
+
+	test('taken at once from two windows, one takes it and the other is told it is theirs already', async () => {
+		const agents = await tasksBrowser('https://shop.example.com/cart');
+		const [first, second] = await Promise.all([take(agents.id), take(agents.id)]);
+		expect([first.isOk(), second.isOk()].toSorted()).toEqual([false, true]);
+		expect((first.isErr() ? first : second).unwrapErr()).toMatchObject({kind: 'conflict', message: 'The tab is yours already.'});
+	});
+
+	test('asleep, it is taken as it is, and opened again at its page as its live view opens', async () => {
+		const agents = await tasksBrowser('https://shop.example.com/cart');
+		await sweepIdleBrowsers(new Date(Date.now() + 6 * 60_000));
+		(await take(agents.id)).unwrap();
+		expect(rows.browsers.get(agents.id)).toMatchObject({controller: 'person', state: 'asleep'});
+		expect(backend?.running()).toEqual([]);
+
+		expect((await reachShownTab(profileRow, agents.id)).unwrap()).toMatchObject({browser: {id: agents.id, controller: 'person', state: 'running'}});
+		expect(backend?.running()).toEqual(['browser-2']);
+		expect(done()).toContain('T2-0 goto https://shop.example.com/cart');
+	});
+
+	test('Done gives it back, saving what it changed of the sign-ins: the agent’s again, unread, its clock restarted', async () => {
+		const agents = await tasksBrowser('https://shop.example.com/cart');
+		(await take(agents.id)).unwrap();
+		setBrowserRow(agents.id, {lastUsedAt: new Date(Date.now() - 60_000)});
+		const before = rows.browsers.get(agents.id)!.lastUsedAt;
+		const renewed = [{...SAVED.cookies[0]!, value: 'renewed'}];
+		remote.remoteAt(cdp(1)).cookies = renewed;
+		(await routes.handleFinishTabRoute(request({}, 'profile-1', agents.id))).unwrap();
+
+		expect(rows.saved).toEqual([savedAs({cookies: renewed, origins: SAVED.origins})]);
+		expect(rows.browsers.get(agents.id)).toMatchObject({controller: 'agent', reason: null, unread: true, state: 'running'});
+		expect(rows.browsers.get(agents.id)!.lastUsedAt > before).toBe(true);
+		expect(backend?.running()).toEqual(['browser-1']);
+		expect((await shownTab('profile-1', agents.id)).unwrap()).toEqual({kind: 'driven', by: 'agent'});
+	});
+
+	test('only an explicit close closes it, saving what it changed of the sign-ins', async () => {
+		const agents = await tasksBrowser('https://shop.example.com/cart');
+		(await take(agents.id)).unwrap();
+		(await routes.handleCloseTabRoute(request({}, 'profile-1', agents.id))).unwrap();
+
+		expect(rows.saved).toHaveLength(1);
+		expect(rows.browsers.size).toBe(0);
+		expect(backend?.running()).toEqual([]);
+	});
+
+	test('the sweeper puts it to sleep once the person leaves it for 5 minutes, still theirs', async () => {
+		const agents = await tasksBrowser('https://shop.example.com/cart');
+		(await take(agents.id)).unwrap();
+		await sweepIdleBrowsers(new Date(Date.now() + 4 * 60_000));
+		expect(backend?.running()).toEqual(['browser-1']);
+
+		await sweepIdleBrowsers(new Date(Date.now() + 6 * 60_000));
+		expect(rows.browsers.get(agents.id)).toMatchObject({controller: 'person', reason: null, state: 'asleep'});
+		expect(backend?.running()).toEqual([]);
 	});
 });
 

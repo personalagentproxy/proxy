@@ -161,12 +161,28 @@ export function handOverBrowser(
 	);
 }
 
-/** Gives a tab handed over back to its agent; `Ok(false)` where it is not one handed over. */
+/**
+ * The agent's tab taken by the person, at once: theirs to drive, as one handed over is, but with no
+ * reason, as the agent asked nothing; `Ok(false)` where it is not an agent's driving it any more.
+ */
+export function takeBrowser(browserId: string): Promise<Result<boolean, ApiError>> {
+	return changed(
+		db.browserSession.updateMany({
+			where: {id: browserId, controller: 'agent', agentId: {not: null}},
+			data: {controller: 'person', reason: null, lastUsedAt: new Date()},
+		}),
+	);
+}
+
+/**
+ * Gives an agent's tab the person has, handed over or taken, back to its agent, unread by it, as the
+ * person may have changed its page; `Ok(false)` where it is not one of those.
+ */
 export function handBackBrowser(browserId: string): Promise<Result<boolean, ApiError>> {
 	return changed(
 		db.browserSession.updateMany({
 			where: {id: browserId, controller: 'person', agentId: {not: null}},
-			data: {controller: 'agent', reason: null, lastUsedAt: new Date()},
+			data: {controller: 'agent', reason: null, unread: true, lastUsedAt: new Date()},
 		}),
 	);
 }

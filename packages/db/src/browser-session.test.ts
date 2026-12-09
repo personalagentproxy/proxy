@@ -19,6 +19,7 @@ import {
 	sleepBrowser,
 	setBrowserUnread,
 	swapProfileCredential,
+	takeBrowser,
 	touchBrowser,
 	wakeBrowser,
 	withBrowserLock,
@@ -158,6 +159,7 @@ describe.skipIf(!databaseUrl)('browser profiles’ browsers, against the databas
 		expect(unwrap(await getBrowser(connectionId, browser.id))).toMatchObject({
 			controller: 'agent',
 			reason: null,
+			unread: true,
 		});
 		expect(unwrap(await deleteBrowser(browser.id, {controller: 'person'}))).toBe(false);
 		expect(unwrap(await deleteBrowser(browser.id, {state: 'asleep'}))).toBe(false);
@@ -166,6 +168,43 @@ describe.skipIf(!databaseUrl)('browser profiles’ browsers, against the databas
 		expect(unwrap(await handBackBrowser(own.id))).toBe(false);
 		expect(unwrap(await deleteBrowser(own.id, {controller: 'person'}))).toBe(true);
 		await close(browser);
+	});
+
+	test('an agent’s tab is taken by the person once, asleep or not, with no reason, and given back unread, its clock restarted', async () => {
+		const browser = await open(await agents());
+		unwrap(await setBrowserUnread(browser.id, false));
+		await db.browserSession.update({where: {id: browser.id}, data: {lastUsedAt: at(-3)}});
+
+		expect(unwrap(await takeBrowser(browser.id))).toBe(true);
+		expect(unwrap(await takeBrowser(browser.id))).toBe(false);
+		const taken = unwrap(await getBrowser(connectionId, browser.id));
+		expect(taken).toMatchObject({controller: 'person', reason: null, agentId, unread: false});
+		expect(taken!.lastUsedAt > at(-1)).toBe(true);
+
+		await db.browserSession.update({where: {id: browser.id}, data: {lastUsedAt: at(-3)}});
+		expect(unwrap(await handBackBrowser(browser.id))).toBe(true);
+		const back = unwrap(await getBrowser(connectionId, browser.id));
+		expect(back).toMatchObject({controller: 'agent', reason: null, unread: true});
+		expect(back!.lastUsedAt > at(-1)).toBe(true);
+
+		unwrap(await sleepBrowser(browser.id, {backendRef: `ref-${browser.id}`}, {url: '', title: ''}));
+		expect(unwrap(await takeBrowser(browser.id))).toBe(true);
+		expect(unwrap(await getBrowser(connectionId, browser.id))).toMatchObject({
+			controller: 'person',
+			state: 'asleep',
+		});
+
+		const handed = await open(await agents());
+		unwrap(await handOverBrowser(handed.id, agentId, 'Sign in.'));
+		expect(unwrap(await takeBrowser(handed.id))).toBe(false);
+		expect(unwrap(await getBrowser(connectionId, handed.id))).toMatchObject({reason: 'Sign in.'});
+
+		const own = await open(null);
+		expect(unwrap(await takeBrowser(own.id))).toBe(false);
+		expect(unwrap(await takeBrowser('no-such-tab'))).toBe(false);
+		for (const each of [browser, handed, own]) {
+			await close(each);
+		}
 	});
 
 	test('a tab sleeps once, in the browser it is in alone, at its page, its browser let go, and wakes once, unread and used just then', async () => {

@@ -200,6 +200,9 @@ describe('handleMcpRoute', () => {
 		expect(reading).toContain(
 			'browser_hand_over {tab, reason} gives them the tab; send them the link it answers with, the profile’s page, wait for them to say they are done, then browser_read and go on.',
 		);
+		expect(reading).toContain(
+			'The person may also take over any tab of yours at any time: its tools are refused until they give it back, your other tabs going on, and once it is, browser_read it before acting in it, as they may have changed the page.',
+		);
 		expect(reading).not.toMatch(/Connectable here: [^.]*Browser/);
 
 		listAgentConnections.mockResolvedValue(Ok({agent: {id: 'agent-1', providerId: 'claude', name: 'Claude'}, connections: [{...own, actions: ['read', 'act']}]}));

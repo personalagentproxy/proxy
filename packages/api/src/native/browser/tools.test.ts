@@ -111,7 +111,7 @@ mock.module('../../blobs/blobs', () => ({
 
 const {runBrowserClick, runBrowserClose, runBrowserHandOver, runBrowserOpen, runBrowserRead, runBrowserScreenshot, runBrowserSelect, runBrowserType} = await import('./tools');
 const {sweepIdleBrowsers} = await import('./sweeper');
-const {closeAgentsBrowsers} = await import('./sessions');
+const {closeAgentsBrowsers, finishPersonsTab, takeAgentsTab} = await import('./sessions');
 
 const signedIn = {agentId: 'agent-1', orgId: 'org-1', ownerUserId: 'user-1', providerId: 'claude', name: 'Claude', orgSlug: 'acme', experiments: []};
 
@@ -388,7 +388,7 @@ describe('acting on the page', () => {
 		expect(act).not.toHaveBeenCalled();
 		expect((await runBrowserClick(run({tab, ref: 12}))).unwrapErr()).toMatchObject({
 			kind: 'conflict',
-			message: `Tab ${tab} was opened again since you last read its page, so its refs are new and nothing was done: read it with browser_read, then act on the refs it answers with.`,
+			message: `Tab ${tab} was opened again, or was the person’s, since you last read its page, so its refs may name other elements now and nothing was done: read it with browser_read, then act on the refs it answers with.`,
 		});
 		expect(act).not.toHaveBeenCalled();
 
@@ -403,13 +403,13 @@ describe('acting on the page', () => {
 		(await runBrowserScreenshot(run({tab}))).unwrap();
 		expect((await runBrowserType(run({tab, ref: 14, text: 'blue socks'}))).unwrapErr()).toMatchObject({
 			kind: 'conflict',
-			message: expect.stringContaining('opened again since you last read its page'),
+			message: expect.stringContaining('since you last read its page'),
 		});
 
 		(await runBrowserOpen(run({tab}))).unwrap();
 		remote.remoteAt(cdp(2)).tabs = [];
 		expect((await runBrowserScreenshot(run({tab}))).isOk()).toBe(true);
-		expect((await runBrowserSelect(run({tab, ref: 15, option: 'Large'}))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('opened again since you last read its page')});
+		expect((await runBrowserSelect(run({tab, ref: 15, option: 'Large'}))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('since you last read its page')});
 		expect(act).not.toHaveBeenCalled();
 	});
 
@@ -491,6 +491,72 @@ describe('handing the tab to the person', () => {
 		expect(rows.saved).toHaveLength(1);
 		expect(backend.running()).toEqual([]);
 		expect(rows.browsers.get(tab)).toMatchObject({controller: 'person', reason: REASON, state: 'asleep', url: 'https://shop.example.com/'});
+	});
+});
+
+describe('the person taking the tab', () => {
+	const take = async (tab: string) => (await takeAgentsTab(profile, tab)).unwrap();
+	const giveBack = async (tab: string) => (await finishPersonsTab(profile, tab, true)).unwrap();
+
+	test('refuses every tool on it, saying the person took it, till they give it back; the agent’s other tabs go on', async () => {
+		const tab = await newTab();
+		const other = await newTab('https://bank.example.org/');
+		await take(tab);
+		const refusal = {
+			kind: 'conflict',
+			message: `The person took over tab ${tab} for the task “Find the last order” to use it themselves. Nothing can be done in it until they give it back; your other tabs still work. Once it is given back, read the page with browser_read before acting in it, as they may have changed it.`,
+		};
+
+		expect((await runBrowserRead(run({tab}))).unwrapErr()).toMatchObject(refusal);
+		expect((await runBrowserOpen(run({tab, url: '/cart'}))).unwrapErr()).toMatchObject(refusal);
+		expect((await runBrowserScreenshot(run({tab}))).unwrapErr()).toMatchObject(refusal);
+		expect((await runBrowserClick(run({tab, ref: 12}))).unwrapErr()).toMatchObject(refusal);
+		expect((await runBrowserType(run({tab, ref: 14, text: 'blue socks'}))).unwrapErr()).toMatchObject(refusal);
+		expect((await runBrowserSelect(run({tab, ref: 15, option: 'Large'}))).unwrapErr()).toMatchObject(refusal);
+		expect((await runBrowserClose(run({tab}))).unwrapErr()).toMatchObject(refusal);
+		expect((await runBrowserHandOver(run({tab, reason: 'Sign in, please.'}))).unwrapErr()).toMatchObject(refusal);
+		expect(act).not.toHaveBeenCalled();
+		expect(stored).toEqual([]);
+		expect(rows.browsers.get(tab)).toMatchObject({controller: 'person', reason: null, agentId: 'agent-1'});
+
+		expect((await runBrowserClick(run({tab: other, ref: 12}))).unwrap()).toBe(`Tab: ${other}\nPage after, at https://bank.example.org/`);
+		expect(backend.running()).toEqual(['browser-1', 'browser-2']);
+	});
+
+	test('a step under way as the person takes it finishes; the next is refused', async () => {
+		const tab = await newTab();
+		act.mockImplementationOnce(async (page) => {
+			await take(tab);
+			return Ok(`Page after, at ${page.url()}`);
+		});
+		expect((await runBrowserClick(run({tab, ref: 12}))).isOk()).toBe(true);
+		expect((await runBrowserClick(run({tab, ref: 12}))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining(`The person took over tab ${tab}`)});
+		expect(act).toHaveBeenCalledTimes(1);
+	});
+
+	test('given back, it is the agent’s again in the same browser, but nothing is done in it until the agent reads the page', async () => {
+		const tab = await newTab();
+		await take(tab);
+		await giveBack(tab);
+
+		expect((await runBrowserClick(run({tab, ref: 12}))).unwrapErr()).toMatchObject({
+			kind: 'conflict',
+			message: `Tab ${tab} was opened again, or was the person’s, since you last read its page, so its refs may name other elements now and nothing was done: read it with browser_read, then act on the refs it answers with.`,
+		});
+		expect(act).not.toHaveBeenCalled();
+		(await runBrowserRead(run({tab}))).unwrap();
+		expect((await runBrowserClick(run({tab, ref: 12}))).isOk()).toBe(true);
+		expect(backend.running()).toEqual(['browser-1']);
+	});
+
+	test('one handed over and given back is read first too', async () => {
+		const tab = await newTab();
+		(await runBrowserHandOver(run({tab, reason: 'Sign in, please.'}))).unwrap();
+		await giveBack(tab);
+
+		expect((await runBrowserType(run({tab, ref: 14, text: 'blue socks'}))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('since you last read its page')});
+		(await runBrowserOpen(run({tab}))).unwrap();
+		expect((await runBrowserType(run({tab, ref: 14, text: 'blue socks'}))).isOk()).toBe(true);
 	});
 });
 

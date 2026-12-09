@@ -8,7 +8,7 @@ import {requireConnection, type StoredConnectionRow} from '../../connections/man
 import type {AuthenticatedRequest} from '../../server/middleware/require-auth';
 import {requireViewer, type OrgViewer} from '../../utils/user-org';
 import {browserOffered} from './profiles';
-import {browserView, finishPersonsTab, openTabForPerson} from './sessions';
+import {browserView, finishPersonsTab, openTabForPerson, takeAgentsTab} from './sessions';
 
 /**
  * A browser profile's routes: its browsers, as tabs, on the connection's page (sessions.ts), for
@@ -63,12 +63,23 @@ function finishTab(request: AuthenticatedRequest, giveBack: boolean): Promise<Re
 	});
 }
 
-/** `POST …/connections/:connectionId/browser/tabs/:tabId/done`: what the browser changed of the sign-ins saved, and the person's own browser closed, or one handed over given back to its agent. */
+/**
+ * `POST …/connections/:connectionId/browser/tabs/:tabId/take`: an agent's tab the person's to drive at
+ * once, asleep or not, its agent refused in it until they give it back.
+ */
+export function handleTakeTabRoute(request: AuthenticatedRequest): Promise<Result<void, ApiError>> {
+	return Do(async ($) => {
+		const {connection} = $(await requestedProfile(request));
+		$(await takeAgentsTab(connection, request.params.tabId ?? ''));
+	});
+}
+
+/** `POST …/connections/:connectionId/browser/tabs/:tabId/done`: what the browser changed of the sign-ins saved, and the person's own browser closed, or an agent's, handed over or taken, given back to it. */
 export function handleFinishTabRoute(request: AuthenticatedRequest): Promise<Result<void, ApiError>> {
 	return finishTab(request, true);
 }
 
-/** `DELETE …/connections/:connectionId/browser/tabs/:tabId`: a browser the person drives closed, their own or one handed over, saving what it changed of the sign-ins first, as every close does. */
+/** `DELETE …/connections/:connectionId/browser/tabs/:tabId`: a browser the person drives closed, their own or an agent's handed over or taken, saving what it changed of the sign-ins first, as every close does. */
 export function handleCloseTabRoute(request: AuthenticatedRequest): Promise<Result<void, ApiError>> {
 	return finishTab(request, false);
 }

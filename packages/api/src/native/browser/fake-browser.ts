@@ -80,8 +80,9 @@ export function fakeBrowserRows() {
 			update(browserId, (browser) => browser.state === 'asleep', {...running, state: 'running', unread: true, lastUsedAt: new Date()}),
 		handOverBrowser: async (browserId: string, agentId: string, reason: string) =>
 			update(browserId, (browser) => browser.controller === 'agent' && browser.agentId === agentId, {controller: 'person', reason, lastUsedAt: new Date()}),
+		takeBrowser: async (browserId: string) => update(browserId, (browser) => browser.controller === 'agent' && browser.agentId !== null, {controller: 'person', reason: null, lastUsedAt: new Date()}),
 		handBackBrowser: async (browserId: string) =>
-			update(browserId, (browser) => browser.controller === 'person' && browser.agentId !== null, {controller: 'agent', reason: null, lastUsedAt: new Date()}),
+			update(browserId, (browser) => browser.controller === 'person' && browser.agentId !== null, {controller: 'agent', reason: null, unread: true, lastUsedAt: new Date()}),
 		touchBrowser: async (browserId: string, at?: TabAt) => {
 			const browser = browsers.get(browserId);
 			if (browser !== undefined) {

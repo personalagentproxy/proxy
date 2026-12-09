@@ -19,7 +19,8 @@ import {closeAgentsTab, handOverTab, inAgentsTab, inNewTab, type AgentTab} from 
  * `browser_type` and `browser_select` act on it by an element's ref (act.ts); `browser_hand_over`
  * gives the tab to the person for a step only they can do; `browser_close` closes it. Each answers
  * with text, the page as an outline (page.ts), under the tab's id. A tab left asleep is opened again
- * at its page by the next use, which says so.
+ * at its page by the next use, which says so. The person may take any tab at any time; each tool on
+ * it is refused till they give it back.
  */
 
 const tabSchema = z.string().trim().min(1, 'give the tab’s id, as browser_open answered with it');
@@ -125,8 +126,8 @@ export const runBrowserScreenshot: NativeToolRunner = ({caller, connection, para
 	});
 
 // The step done on the page the tab is at, and the page after. In a tab opened again since the
-// agent last read it, the refs it has are of a page gone, which may name other elements of the new
-// one, so nothing is done.
+// agent last read it, or given back by the person, the refs it has are of a page gone or changed,
+// which may name other elements now, so nothing is done.
 function actOnPage(connection: StoredConnectionRow, agentId: string, tab: string, step: Step): Promise<Result<string, ApiError>> {
 	return inAgentsTab(connection, agentId, tab, async (opened) => {
 		if (opened.woke) {
@@ -135,7 +136,7 @@ function actOnPage(connection: StoredConnectionRow, agentId: string, tab: string
 		if (opened.unread) {
 			return Err(
 				ApiErr.conflict(
-					`Tab ${opened.browser.id} was opened again since you last read its page, so its refs are new and nothing was done: read it with browser_read, then act on the refs it answers with.`,
+					`Tab ${opened.browser.id} was opened again, or was the person’s, since you last read its page, so its refs may name other elements now and nothing was done: read it with browser_read, then act on the refs it answers with.`,
 				),
 			);
 		}
