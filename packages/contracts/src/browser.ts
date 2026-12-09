@@ -17,6 +17,13 @@ export const createBrowserBodySchema = z.object({
 	tenant: z.string().min(1),
 	/** The id the api gave the browser's session. */
 	sessionId: z.string().min(1),
+	/**
+	 * The screen of the person whose browser profile it is, in CSS pixels, where the api knows it:
+	 * the browser opens at it, so sites see the screen they see when the person browses themselves.
+	 */
+	screen: z
+		.object({width: z.number().int().positive(), height: z.number().int().positive()})
+		.optional(),
 });
 
 export type CreateBrowserBody = z.infer<typeof createBrowserBodySchema>;

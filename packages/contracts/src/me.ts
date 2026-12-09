@@ -2,7 +2,8 @@ import {z} from 'zod';
 
 /**
  * `GET /api/me`: who is signed in, with their time zone, an IANA name such as `Europe/Berlin`,
- * which the agents are told and repeating alerts keep to; null before one was set. The organizations
+ * which the agents are told and repeating alerts keep to, and their screen's size, which the
+ * browsers of their browser profiles open at; each null before one was set. The organizations
  * they are in are `GET /api/orgs` (`orgs.ts`).
  */
 export const meSchema = z.object({
@@ -12,6 +13,7 @@ export const meSchema = z.object({
 		name: z.string().nullable(),
 		image: z.string().nullable(),
 		timeZone: z.string().nullable(),
+		screen: z.object({width: z.number(), height: z.number()}).nullable(),
 	}),
 });
 
@@ -22,6 +24,16 @@ export type Me = z.infer<typeof meSchema>;
  * the browser's where none is set, and the Account page changes it.
  */
 export const timeZoneBodySchema = z.object({timeZone: z.string().trim().min(1).max(100)});
+
+/**
+ * `PUT /api/me/screen`: the person's screen's size in CSS pixels, as their browser reports it; the
+ * web app sets a desktop's where none is set. A desktop's at least: a browser opening at a phone's
+ * would be a desktop browser no desktop has.
+ */
+export const screenBodySchema = z.object({
+	width: z.number().int().min(1024).max(7680),
+	height: z.number().int().min(600).max(4320),
+});
 
 /**
  * One of the person's sessions in `GET /api/me/sessions`: what it is, read from the User-Agent it

@@ -2,6 +2,8 @@ import {Err, Ok} from 'ts-results-es';
 
 import {ApiErr} from '@proxy/utils';
 
+import type {CreateBrowserBody} from '@proxy/contracts/browser';
+
 import type {BrowserBackend, BrowserRef} from './backend';
 
 /**
@@ -12,15 +14,19 @@ import type {BrowserBackend, BrowserRef} from './backend';
 export type FakeBrowserBackend = BrowserBackend & {
 	/** The refs of the browsers running, the first made first. */
 	running: () => BrowserRef[];
+	/** What each browser was made with, the first made first. */
+	created: CreateBrowserBody[];
 };
 
 export function fakeBrowserBackend(): FakeBrowserBackend {
 	const browsers = new Set<BrowserRef>();
+	const created: CreateBrowserBody[] = [];
 	let made = 0;
 
 	return {
 		id: 'fake',
-		create: async () => {
+		create: async (browser) => {
+			created.push(browser);
 			made += 1;
 			const ref = `browser-${made}`;
 			browsers.add(ref);
@@ -39,5 +45,6 @@ export function fakeBrowserBackend(): FakeBrowserBackend {
 			return Ok(undefined);
 		},
 		running: () => [...browsers],
+		created,
 	};
 }

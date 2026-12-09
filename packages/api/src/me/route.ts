@@ -4,8 +4,8 @@ import {Err, type Result} from 'ts-results-es';
 import {ApiErr, type ApiError, Do, parseSchema} from '@proxy/utils';
 import {listLeavingConnectionsWithCredential, listOrgConnectionsWithCredential} from '@proxy/db/connection';
 import {listUserOrgs, removeMembership} from '@proxy/db/organization';
-import {deleteUser, getUserFromId, setUserTimeZone} from '@proxy/db/user';
-import {type Me, timeZoneBodySchema} from '@proxy/contracts/me';
+import {deleteUser, getUserFromId, setUserScreen, setUserTimeZone} from '@proxy/db/user';
+import {type Me, screenBodySchema, timeZoneBodySchema} from '@proxy/contracts/me';
 
 import {unknownPasswordHash} from '../agents/unknown-password';
 import {isTimeZone} from '../harness/alert-repeat';
@@ -24,7 +24,8 @@ export function handleMeRoute(request: AuthenticatedRequest): Promise<Result<Me,
 			return $(Err(ApiErr.unauthenticated()));
 		}
 
-		return {user: {id: user.id, email: user.email, name: user.name, image: user.image, timeZone: user.timeZone}};
+		const screen = user.screenWidth === null || user.screenHeight === null ? null : {width: user.screenWidth, height: user.screenHeight};
+		return {user: {id: user.id, email: user.email, name: user.name, image: user.image, timeZone: user.timeZone, screen}};
 	});
 }
 
@@ -36,6 +37,14 @@ export function handleSetTimeZoneRoute(request: AuthenticatedRequest): Promise<R
 			return $(Err(ApiErr.validationError(`Unknown time zone ${timeZone}`)));
 		}
 		$(await setUserTimeZone(request.user.userId, timeZone));
+	});
+}
+
+/** `PUT /api/me/screen`: the signed-in person's screen's size, which the browsers of their browser profiles open at. */
+export function handleSetScreenRoute(request: AuthenticatedRequest): Promise<Result<void, ApiError>> {
+	return Do(async ($) => {
+		const screen = $(parseSchema(screenBodySchema, request.body));
+		$(await setUserScreen(request.user.userId, screen));
 	});
 }
 

@@ -2,6 +2,7 @@ import {
 	claudeAccountSchema,
 	type claudeTokenBodySchema,
 	meSchema,
+	type screenBodySchema,
 	sessionsSchema,
 	type timeZoneBodySchema,
 } from '@proxy/contracts/me';
@@ -18,6 +19,11 @@ export function setTimeZone(timeZone: string) {
 	return apiSend('PUT', '/api/me/time-zone', {
 		timeZone,
 	} satisfies z.input<typeof timeZoneBodySchema>);
+}
+
+/** Sets the person's screen's size, in CSS pixels, which the browsers of their browser profiles open at. */
+export function setScreen(screen: z.input<typeof screenBodySchema>) {
+	return apiSend('PUT', '/api/me/screen', screen);
 }
 
 /**

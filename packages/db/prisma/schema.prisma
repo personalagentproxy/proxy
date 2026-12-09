@@ -34,6 +34,11 @@ model User {
   // where none is, and they change on the Account page: the agents are told it, and a repeating
   // alert set for them keeps to it. Null before one was set.
   timeZone        String?
+  // Their screen's size in CSS pixels, as their browser reports it, which the web app sets from a
+  // desktop's where none is: the browsers of their browser profiles open at it, so sites see the
+  // screen they see when the person browses themselves. Null before one was set.
+  screenWidth     Int?
+  screenHeight    Int?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @default(now()) @updatedAt
