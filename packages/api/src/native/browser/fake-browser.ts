@@ -177,14 +177,8 @@ export function fakeRemoteBrowsers() {
 				tab.url = url;
 				state.done.push(`${tab.targetId} goto ${url}`);
 			},
-			// Reading the page's localStorage is a call without entries; restoring one sets them.
-			evaluate: async (_run: unknown, entries?: Array<{name: string; value: string}>) => {
-				if (entries === undefined) {
-					if (tab.storage === null) {
-						throw new Error('Execution context was destroyed');
-					}
-					return tab.storage;
-				}
+			// Restoring the origin's localStorage, in a page of it.
+			evaluate: async (_run: unknown, entries: Array<{name: string; value: string}>) => {
 				state.done.push(`${tab.targetId} set ${entries.map((entry) => `${entry.name}=${entry.value}`).join(',')}`);
 			},
 			close: async () => {
@@ -214,10 +208,17 @@ export function fakeRemoteBrowsers() {
 			newCDPSession: async (page: ReturnType<typeof pageFor>) => ({
 				send: async (method: string) => {
 					const tab = remote.tabs.find((each) => pages.get(each.targetId) === page);
-					if (method !== 'Target.getTargetInfo' || tab === undefined) {
+					if (tab === undefined) {
 						throw new Error(`No ${method} here`);
 					}
-					return {targetInfo: {targetId: tab.targetId}};
+					if (method === 'Target.getTargetInfo') {
+						return {targetInfo: {targetId: tab.targetId}};
+					}
+					// The tab's origin's localStorage, as the browser holds it.
+					if (method === 'DOMStorage.getDOMStorageItems' && tab.storage !== null) {
+						return {entries: tab.storage.map(({name, value}) => [name, value])};
+					}
+					throw new Error(`No ${method} here`);
 				},
 				detach: async () => undefined,
 			}),

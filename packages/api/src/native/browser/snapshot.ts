@@ -1,4 +1,4 @@
-import type {BrowserContext, Page} from 'playwright-core';
+import type {BrowserContext, CDPSession, Page} from 'playwright-core';
 import {Result} from 'ts-results-es';
 import {z} from 'zod';
 
@@ -11,8 +11,8 @@ import {bounded} from './cdp';
 /**
  * What is kept of a browser profile's sign-ins, encrypted as its credential: the browser's cookies,
  * httpOnly and partitioned ones included, and each origin's localStorage (not IndexedDB nor
- * sessionStorage), restored into each new browser and saved from it. localStorage is read from the
- * open pages, since Playwright's storage state knows no origin on a fresh connection. Each of a
+ * sessionStorage), restored into each new browser and saved from it. localStorage is read for the
+ * open pages' origins, since Playwright's storage state knows no origin on a fresh connection. Each of a
  * profile's browsers saves only what it changed since it and the profile last agreed
  * (`mergeSignIns`), so browsers saving one after the other never undo one another: a sign-in made
  * in one, or a sign-out, stays whatever another saves after it.
@@ -44,21 +44,28 @@ type StoredOrigin = z.infer<typeof originSchema>;
 // is never loaded, so none of its scripts run, and nothing is asked of the site.
 const BLANK_PAGE = {status: 200, contentType: 'text/html', body: '<!doctype html><title></title>'};
 
-// The page's own origin's localStorage, read in the page; none for a page not on the web, or one
-// that can't be read just now, as one in the middle of going somewhere or held up by a dialog.
+// The origin's localStorage as the browser holds it for the page, asked of the browser over CDP,
+// so no script runs in the page, where one watching who reads its storage would see ours. Each
+// given up on in time, and the session let go of however the read went.
+async function storageOf(page: Page, origin: string): Promise<Result<StoredOrigin['localStorage'], Error>> {
+	const cdp = await Result.wrapAsync<CDPSession, Error>(() => bounded(page.context().newCDPSession(page)));
+	if (cdp.isErr()) {
+		return cdp;
+	}
+	const ask = () => bounded(cdp.value.send('DOMStorage.getDOMStorageItems', {storageId: {securityOrigin: origin, isLocalStorage: true}}));
+	const read = await Result.wrapAsync<Awaited<ReturnType<typeof ask>>, Error>(ask);
+	await Result.wrapAsync(() => bounded(cdp.value.detach()));
+	return read.map(({entries}) => entries.flatMap(([name, value]) => (name === undefined ? [] : [{name, value: value ?? ''}])));
+}
+
+// The page's own origin's localStorage; none for a page not on the web, or one that can't be read
+// just now, as one in the middle of going somewhere.
 async function readOrigin(page: Page): Promise<StoredOrigin | null> {
 	const url = URL.canParse(page.url()) ? new URL(page.url()) : null;
 	if (url === null || (url.protocol !== 'https:' && url.protocol !== 'http:')) {
 		return null;
 	}
-	const items = await Result.wrapAsync(() =>
-		bounded(
-			page.evaluate(() => {
-				const names = Array.from({length: window.localStorage.length}, (_, index) => window.localStorage.key(index));
-				return names.flatMap((name) => (name === null ? [] : [{name, value: window.localStorage.getItem(name) ?? ''}]));
-			}),
-		),
-	);
+	const items = await storageOf(page, url.origin);
 	return items.isOk() ? {origin: url.origin, localStorage: items.value} : null;
 }
 

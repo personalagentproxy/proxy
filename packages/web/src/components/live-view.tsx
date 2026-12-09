@@ -35,7 +35,7 @@ type Status =
 type Viewport = {width: number; height: number};
 
 // The browser's size until it says: the size the browser service opens them at.
-const DEFAULT_VIEWPORT: Viewport = {width: 1280, height: 720};
+const DEFAULT_VIEWPORT: Viewport = {width: 1920, height: 1080};
 // Sockets that never opened, in a row, before the view gives up; and the longest wait between them.
 const MAX_FAILURES = 5;
 const MAX_RETRY_MS = 10_000;
