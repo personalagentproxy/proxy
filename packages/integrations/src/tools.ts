@@ -389,14 +389,19 @@ export function findTool(integration: Integration, name: string): Tool | undefin
 }
 
 /**
- * The tools the actions allow, as `effectiveActions` gives them for an agent: a server's tool that
- * both makes and changes records where either is allowed, each run checked for the one it does.
+ * The action, of those a tool needs, that `actions`, as `effectiveActions` gives them for an agent,
+ * lack: none where the agent can run it. A server's tool that both makes and changes records needs
+ * either, each run checked for the one it does.
  */
-export function allowedTools(integration: Integration, actions: string[]): Tool[] {
-	return integrationTools(integration).filter((tool) => {
-		const updating = tool.kind === 'call' ? tool.updating : undefined;
-		const acts =
-			actions.includes(tool.action) || (updating !== undefined && actions.includes(updating));
-		return acts && (tool.requires === undefined || actions.includes(tool.requires));
-	});
+export function missingAction(tool: Tool, actions: string[]): string | undefined {
+	const updating = tool.kind === 'call' ? tool.updating : undefined;
+	const acts =
+		actions.includes(tool.action) || (updating !== undefined && actions.includes(updating));
+	if (!acts) {
+		return tool.action;
+	}
+	if (tool.requires !== undefined && !actions.includes(tool.requires)) {
+		return tool.requires;
+	}
+	return undefined;
 }

@@ -111,7 +111,9 @@ describe('the real git through the relay', () => {
 		const pushed = await git(['push', 'origin', 'not-allowed'], clone, papGitEnv());
 
 		expect(pushed.status).not.toBe(0);
-		expect(pushed.stderr).toContain('remote error: Not allowed: Push to branches (push), which git push needs, on GitHub connection github-1. The person who made this login can allow it.');
+		expect(pushed.stderr).toContain(
+			'remote error: Not allowed: Push to branches (push), which git push needs, on GitHub connection github-1. Ask the person to turn it on under Permissions at https://app.example.com/org-1/agents/agent-1?tab=permissions.',
+		);
 		expect(authorizations).toEqual([]);
 		expect((await git(['branch', '--list', 'not-allowed'], join(projects, 'acme', 'demo.git'))).stdout).toBe('');
 		expect(logAgentRequest).toHaveBeenLastCalledWith(expect.objectContaining({collectionId: 'git', action: 'push', recordTitle: 'acme/demo', outcome: 'denied', via: 'cli'}));

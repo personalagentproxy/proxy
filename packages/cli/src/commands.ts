@@ -147,7 +147,7 @@ export const COMMANDS: Record<string, Command> = {
 	connections: jsonCommand('connections', {
 		usage: CONNECTIONS,
 		summary: 'connections you can use',
-		help: `${CONNECTIONS}\nThe connections you can use, with their ids.\n`,
+		help: `${CONNECTIONS}\nThe connections you can use, with their ids, what you can do with each, and what you can't yet (off).\n`,
 		flags: {},
 		run: (parsed, io) =>
 			Do(async ($) => {
@@ -159,8 +159,8 @@ export const COMMANDS: Record<string, Command> = {
 		usage: TOOLS,
 		summary: "a connection's tools and their params",
 		help: `${TOOLS}
-A connection's tools, with the params each takes.
---refresh  for a custom MCP server: asks it for its tools again, as {tools, notAllowed}, notAllowed the ones the person hasn't turned on for you.
+A connection's tools, with the params each takes; one you can't run has off instead, saying why. Ask the person to allow it rather than work around it.
+--refresh  for a custom MCP server: asks it for its tools again first.
 `,
 		flags: {refresh: 'switch'},
 		run: (parsed, io) =>

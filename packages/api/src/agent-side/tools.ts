@@ -10,11 +10,12 @@ import {logAgentRequest} from '@proxy/db/audit';
 import {listConnectionsWithCredential, type ConnectionRow} from '@proxy/db/connection';
 import type {Viewer} from '@proxy/db/viewer';
 import {
-	allowedTools,
 	applies,
 	effectiveActions,
 	findCollection,
 	findTool,
+	integrationTools,
+	missingAction,
 	type ApiTool,
 	type Collection,
 	type CollectionTool,
@@ -38,6 +39,7 @@ import {parseRecordValues} from '../records/record-values';
 import {loadConnection} from '../records/target';
 import {log as serverLog} from '../observability/log';
 import {integrationOf} from '../utils/connection-actions';
+import {requireAppUrl} from '../oauth/oauth-config';
 import {ensureSandboxConnection} from '../native/sandbox/connections';
 import type {NativeToolRun} from '../native/tool';
 import {requireOpenTask} from './tasks';
@@ -117,28 +119,47 @@ export function listAgentConnections(signedIn: SignedInAgent): Promise<Result<z.
 }
 
 /**
- * The tools the agent has with one connection: none for one it can't use. A custom server's are
- * asked for again first where they are an hour old (connections/custom/refresh-tools.ts).
+ * A tool of a connection as the agent is given it: one it can run, `off` null, or one it can't,
+ * `off` saying why, so it knows the tool is there and can ask the person rather than give up.
  */
-export function listAgentTools(signedIn: SignedInAgent, connectionId: string): Promise<Result<Tool[], ApiError>> {
+export type AgentTool = {tool: Tool; off: string | null};
+
+/**
+ * Every tool of one connection the agent can use, or could once it is signed in to again: those it
+ * can't run as off, with why; any other connection is not found, as it isn't among the agent's. A
+ * custom server's are asked for again first where they are an hour old
+ * (connections/custom/refresh-tools.ts).
+ */
+export function listAgentTools(signedIn: SignedInAgent, connectionId: string): Promise<Result<AgentTool[], ApiError>> {
 	return Do(async ($) => {
 		const agent = $(await requireAgent(signedIn));
-		const {connection, integration} = await withFreshTools($(await loadConnection(agentViewer(signedIn), connectionId)));
-		return allowedTools(integration, actionsOf(agent, connection, integration, unavailableActions(connection)));
+		const loaded = $(await loadConnection(agentViewer(signedIn), connectionId));
+		if (actionsOf(agent, loaded.connection, loaded.integration, []).length === 0) {
+			return $(Err(ApiErr.notFound('connection', connectionId)));
+		}
+		const {connection, integration} = await withFreshTools(loaded);
+		return agentTools(agent, connection, integration);
 	});
 }
 
-/** A server's tools asked for again: those the agent has now, and the names of the rest, which the person can turn on. */
-export type RefreshedTools = {tools: Tool[]; notAllowed: string[]};
+function agentTools(agent: AgentRow, connection: ConnectionRow & {credential: string | null}, integration: Integration): AgentTool[] {
+	const unavailable = unavailableActions(connection);
+	const actions = actionsOf(agent, connection, integration, unavailable);
+	return integrationTools(integration).map((tool) => {
+		const missing = missingAction(tool, actions);
+		return {tool, off: missing === undefined ? null : offReason(integration, agent, connection, unavailable, missing)};
+	});
+}
 
 /**
  * Asks a connection's server for its tools again and keeps the new list, as the person can a custom
  * server's from the connection's page, for an agent that can use the connection, or could once it
- * is signed in to again; any other is not found, as it isn't among the agent's connections. Only a
- * custom server's tools, and those an integration passes on as its server lists them, are asked
- * for: any other integration's are built in, so there is nothing to ask for.
+ * is signed in to again; any other is not found, as it isn't among the agent's connections. Answers
+ * with every tool, as listAgentTools does. Only a custom server's tools, and those an integration
+ * passes on as its server lists them, are asked for: any other integration's are built in, so there
+ * is nothing to ask for.
  */
-export function refreshAgentTools(signedIn: SignedInAgent, connectionId: string): Promise<Result<RefreshedTools, ApiError>> {
+export function refreshAgentTools(signedIn: SignedInAgent, connectionId: string): Promise<Result<AgentTool[], ApiError>> {
 	return Do(async ($) => {
 		const agent = $(await requireAgent(signedIn));
 		const {connection, integration} = $(await loadConnection(agentViewer(signedIn), connectionId));
@@ -152,11 +173,7 @@ export function refreshAgentTools(signedIn: SignedInAgent, connectionId: string)
 			return $(Err(signInNeededError(integration, connection.account)));
 		}
 		const refreshed = $(await refreshServerTools(connection));
-		const actions = actionsOf(agent, refreshed.connection, refreshed.integration, unavailableActions(refreshed.connection));
-		return {
-			tools: allowedTools(refreshed.integration, actions),
-			notAllowed: refreshed.integration.actions.map((action) => action.id).filter((id) => !actions.includes(id)),
-		};
+		return agentTools(agent, refreshed.connection, refreshed.integration);
 	});
 }
 
@@ -298,7 +315,7 @@ export function runAgentTool(caller: TaskCaller, connectionId: string, toolName:
 			connector: $(requirePresent(connectorFor(integration.id, collection.id), ApiErr.notFound('tool', toolName))),
 			tool,
 			actions: actionsOf(agent, connection, integration, unavailable),
-			refuse: (actionId) => actionRefusal(integration, agent, connection, unavailable, actionId),
+			refuse: (actionId) => actionRefusal(caller.agent, integration, agent, connection, unavailable, actionId),
 			startedAt,
 		};
 
@@ -313,20 +330,76 @@ export function runAgentTool(caller: TaskCaller, connectionId: string, toolName:
 	});
 }
 
+// What the person turns on for the agent, and where: its page's Permissions, at the agent's own
+// address where this server knows its own.
+export function permissionsAt(signedIn: Pick<SignedInAgent, 'orgSlug' | 'agentId'>): string {
+	const appUrl = requireAppUrl();
+	if (appUrl.isErr()) {
+		return 'on your page in Personal Agent Proxy, under Permissions';
+	}
+	return `under Permissions at ${appUrl.value}/${signedIn.orgSlug}/agents/${signedIn.agentId}?tab=permissions`;
+}
+
+/**
+ * The action to name for `actionId` being off: where it only counts with another, as Create files
+ * with Read files, the furthest of those that is off, else itself. `actions` are those the person
+ * turned on, the sign-in's gaps left in, so one they did turn on is never named as off.
+ */
+export function firstOff(integration: Integration, actions: string[], actionId: string, seen: string[] = []): string {
+	const required = integration.actions.find((action) => action.id === actionId)?.requires;
+	if (required === undefined || seen.includes(required) || actions.includes(required)) {
+		return actionId;
+	}
+	return firstOff(integration, actions, required, [...seen, actionId]);
+}
+
+function labelOf(integration: Integration, actionId: string): string {
+	return integration.actions.find((action) => action.id === actionId)?.label ?? actionId;
+}
+
+// Why the agent can't take an action, in a few words, as a tool it can't run is listed with: the
+// connection not signed in, the sign-in not covering it, or the person not having turned it on.
+function offReason(integration: Integration, agent: AgentRow, connection: ConnectionRow & {credential: string | null}, unavailable: string[], actionId: string): string {
+	const chosen = actionsOf(agent, connection, integration, []);
+	if (!chosen.includes(actionId)) {
+		return `needs “${labelOf(integration, firstOff(integration, chosen, actionId))}”, which the person hasn’t turned on for you`;
+	}
+	if (needsSignIn(connection)) {
+		return `${integration.name} isn’t signed in`;
+	}
+	return `needs “${labelOf(integration, unavailableOf(integration, unavailable, actionId))}”, which ${integration.name}’s sign-in didn’t allow`;
+}
+
+// The action the sign-in didn't cover that keeps the agent from `actionId`: itself, or the one it needs.
+function unavailableOf(integration: Integration, unavailable: string[], actionId: string): string {
+	const required = integration.actions.find((action) => action.id === actionId)?.requires;
+	return unavailable.includes(actionId) || required === undefined ? actionId : required;
+}
+
 /**
  * Why an action is refused: the sign-in, naming the action it didn't cover, or the connection
- * having none, where signing in would allow it as the agent's settings stand; else plainly
- * forbidden.
+ * having none, where signing in would allow it as the agent's settings stand; else the action the
+ * person hasn't turned on for the agent, and where they would.
  */
-export function actionRefusal(integration: Integration, agent: AgentRow, connection: ConnectionRow & {credential: string | null}, unavailable: string[], actionId: string): ApiError {
-	if (!actionsOf(agent, connection, integration, []).includes(actionId)) {
-		return ApiErr.forbidden();
+export function actionRefusal(
+	signedIn: Pick<SignedInAgent, 'orgSlug' | 'agentId'>,
+	integration: Integration,
+	agent: AgentRow,
+	connection: ConnectionRow & {credential: string | null},
+	unavailable: string[],
+	actionId: string,
+): ApiError {
+	const chosen = actionsOf(agent, connection, integration, []);
+	if (!chosen.includes(actionId)) {
+		const label = labelOf(integration, firstOff(integration, chosen, actionId));
+		return ApiErr.forbidden(
+			`“${label}” isn’t turned on for you with ${integration.name} (${connection.account}), so nothing was sent. Ask the person to turn it on ${permissionsAt(signedIn)}, rather than working around it.`,
+		);
 	}
 	if (needsSignIn(connection)) {
 		return signInNeededError(integration, connection.account);
 	}
-	const required = integration.actions.find((action) => action.id === actionId)?.requires;
-	return unavailableError(integration, unavailable.includes(actionId) || required === undefined ? actionId : required);
+	return unavailableError(integration, unavailableOf(integration, unavailable, actionId));
 }
 
 function searchOf(params: Record<string, string> | null): string | null {
@@ -453,7 +526,7 @@ function gate<T>(
 		const missing = [action, tool.requires, ...guarded].find((actionId) => actionId !== undefined && !actions.includes(actionId));
 		if (missing !== undefined && !$(await allowedAnyway(integration, tool, run))) {
 			$(await logRun('denied'));
-			return $(Err(actionRefusal(integration, agent, connection, unavailable, missing)));
+			return $(Err(actionRefusal(caller.agent, integration, agent, connection, unavailable, missing)));
 		}
 		const done = await work(entryId);
 		if (done.isErr()) {

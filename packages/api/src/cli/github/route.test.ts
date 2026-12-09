@@ -263,7 +263,7 @@ describe('git', () => {
 
 		expect(res.headers.get('content-type')).toBe('application/x-git-receive-pack-result');
 		expect(text).toContain(
-			'\x03Not allowed: Push to the default branch (pushDefault), which a push to trunk (the default branch) needs, on GitHub connection github-1. The person who made this login can allow it. Push to a branch of your own instead and open a pull request into trunk.',
+			'\x03Not allowed: Push to the default branch (pushDefault), which a push to trunk (the default branch) needs, on GitHub connection github-1. Ask the person to turn it on under Permissions at https://app.example.com/org-1/agents/agent-1?tab=permissions. Push to a branch of your own instead and open a pull request into trunk.',
 		);
 		expect(received.map(({method, url}) => `${method} ${url}`)).toEqual(['GET /repos/acme/demo']);
 		expect(logged()).toEqual([{collectionId: 'git', action: 'pushDefault', recordTitle: 'acme/demo', query: 'fix-login, trunk', outcome: 'denied'}]);
@@ -320,7 +320,9 @@ describe('git', () => {
 
 		expect(res.status).toBe(200);
 		expect(res.headers.get('content-type')).toBe('application/x-git-receive-pack-advertisement');
-		expect(text).toMatch(/^[0-9a-f]{4}ERR Not allowed: Push to branches \(push\), which git push needs, on GitHub connection github-1\. The person who made this login can allow it\.$/);
+		expect(text).toMatch(
+			/^[0-9a-f]{4}ERR Not allowed: Push to branches \(push\), which git push needs, on GitHub connection github-1\. Ask the person to turn it on under Permissions at https:\/\/app\.example\.com\/org-1\/agents\/agent-1\?tab=permissions\.$/,
+		);
 		expect(received).toEqual([]);
 		expect(logged()).toEqual([{collectionId: 'git', action: 'push', recordTitle: 'acme/demo', query: null, outcome: 'denied'}]);
 	});
@@ -395,7 +397,8 @@ describe('the API', () => {
 
 		expect(res.status).toBe(403);
 		expect(await res.json()).toEqual({
-			message: 'Not allowed: Open pull requests and issues (contribute), which POST /repos/acme/demo/pulls needs, on GitHub connection github-1. The person who made this login can allow it.',
+			message:
+				'Not allowed: Open pull requests and issues (contribute), which POST /repos/acme/demo/pulls needs, on GitHub connection github-1. Ask the person to turn it on under Permissions at https://app.example.com/org-1/agents/agent-1?tab=permissions.',
 		});
 		expect(received).toEqual([]);
 		expect(logged()).toEqual([{collectionId: 'api', action: 'contribute', recordTitle: 'acme/demo', query: 'POST /repos/acme/demo/pulls', outcome: 'denied'}]);
@@ -427,7 +430,7 @@ describe('the API', () => {
 		expect(docs.status).toBe(200);
 		expect(main.status).toBe(403);
 		expect(((await main.json()) as {message: string}).message).toBe(
-			'Not allowed: Push to the default branch (pushDefault), which PUT /repos/acme/demo/contents/a.md, a push that may reach the default branch, needs, on GitHub connection github-1. The person who made this login can allow it. Push to a branch of your own instead and open a pull request into the default branch.',
+			'Not allowed: Push to the default branch (pushDefault), which PUT /repos/acme/demo/contents/a.md, a push that may reach the default branch, needs, on GitHub connection github-1. Ask the person to turn it on under Permissions at https://app.example.com/org-1/agents/agent-1?tab=permissions. Push to a branch of your own instead and open a pull request into the default branch.',
 		);
 		expect(received.map(({method, url}) => `${method} ${url}`)).toEqual(['GET /repos/acme/demo', 'PUT /repos/acme/demo/contents/a.md']);
 		expect(received[1]?.body.toString()).toBe(toDocs);

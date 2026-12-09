@@ -121,7 +121,7 @@ describe('handleMcpRoute', () => {
 		expect(result.instructions).toStartWith('You are Claude, signed in to Personal Agent Proxy');
 		expect(result.instructions).toContain('Work in scripts. Start with pap.startTask');
 		expect(result.instructions).toContain('call pap.finishTask when done');
-		expect(result.instructions).toContain('- mail-1: Email (alex@example.com): Read, Archive');
+		expect(result.instructions).toContain('- mail-1: Email (alex@example.com): Read, Archive; not allowed yet: Mark read or unread, Flag, Write drafts, Move to Trash, Send\n');
 		expect(result.instructions).toContain('Check here before saying you can’t reach a service of theirs.');
 		expect(result.instructions).toContain('Connectable here: Email, Google, Granola, Notion, Linear, GitHub, Cloudflare, Exa, Parallel, Plaid, PostgreSQL, MySQL, any custom MCP server.');
 		expect(result.instructions).toContain('https://app.example.com/org-1/connections/new');
@@ -308,10 +308,18 @@ describe('handleMcpRoute', () => {
 	});
 
 	test('lists the connections and their tools, for an open task, and runs tools for it, several at once', async () => {
-		listAgentTools.mockResolvedValue(Ok([{name: 'emails_list', title: 'List emails', description: 'Lists emails', readOnly: true, risk: 'low', inputSchema: {type: 'object', properties: {}}}]));
+		listAgentTools.mockResolvedValue(
+			Ok([
+				{tool: {name: 'emails_list', title: 'List emails', description: 'Lists emails', readOnly: true, risk: 'low', inputSchema: {type: 'object', properties: {}}}, off: null},
+				{
+					tool: {name: 'emails_send', title: 'Send email', description: 'Sends an email', readOnly: false, risk: 'high', inputSchema: {type: 'object', properties: {}}},
+					off: 'needs “Send”, which the person hasn’t turned on for you',
+				},
+			]),
+		);
 		runAgentTool.mockImplementation(async (_caller: unknown, _connection: string, tool: string) => Ok({tool}));
 		const answer = await script(
-			`const [mail] = await pap.connections(); const tools = await pap.tools(mail.connection); const ran = await Promise.all(['emails_list', 'emails_archive'].map((tool) => pap.call(mail.connection, tool, {id: 'inbox-1'}))); return {mail, tools: tools.map((tool) => [tool.name, tool.description]), ran};`,
+			`const [mail] = await pap.connections(); const tools = await pap.tools(mail.connection); const ran = await Promise.all(['emails_list', 'emails_archive'].map((tool) => pap.call(mail.connection, tool, {id: 'inbox-1'}))); return {mail, tools, ran};`,
 			'task-1',
 		);
 
@@ -322,24 +330,33 @@ describe('handleMcpRoute', () => {
 			[{agent: signedIn, via: 'mcp', taskId: 'task-1'}, 'mail-1', 'emails_archive', {id: 'inbox-1'}],
 		]);
 		expect(JSON.parse(answer.text)).toEqual({
-			mail: {connection: 'mail-1', integration: 'Email', account: 'alex@example.com', shared: false, can: 'Read, Archive'},
-			tools: [['emails_list', 'Lists emails']],
+			mail: {connection: 'mail-1', integration: 'Email', account: 'alex@example.com', shared: false, can: 'Read, Archive', off: 'Mark read or unread, Flag, Write drafts, Move to Trash, Send'},
+			tools: [
+				{name: 'emails_list', description: 'Lists emails', params: {type: 'object', properties: {}}},
+				{name: 'emails_send', description: 'Sends an email', off: 'needs “Send”, which the person hasn’t turned on for you'},
+			],
 			ran: [{tool: 'emails_list'}, {tool: 'emails_archive'}],
 		});
 	});
 
-	test('asks a custom server for its tools again, for an open task, answering with those the agent has and the names of the rest', async () => {
+	test('asks a custom server for its tools again, for an open task, answering with its tools as pap.tools does', async () => {
 		refreshAgentTools.mockResolvedValue(
-			Ok({
-				tools: [{name: 'search_docs', title: 'Search docs', description: 'Searches the docs', readOnly: true, risk: 'low', inputSchema: {type: 'object', properties: {}}}],
-				notAllowed: ['get_timeline'],
-			}),
+			Ok([
+				{tool: {name: 'search_docs', title: 'Search docs', description: 'Searches the docs', readOnly: true, risk: 'low', inputSchema: {type: 'object', properties: {}}}, off: null},
+				{
+					tool: {name: 'get_timeline', title: 'Get timeline', description: 'Reads a timeline', readOnly: true, risk: 'low', inputSchema: {type: 'object', properties: {}}},
+					off: 'needs “Get timeline”, which the person hasn’t turned on for you',
+				},
+			]),
 		);
-		const answer = await script(`const {tools, notAllowed} = await pap.refreshTools('mcp-1'); return {tools: tools.map((tool) => tool.name), notAllowed};`, 'task-1');
+		const answer = await script(`const tools = await pap.refreshTools('mcp-1'); return tools.map((tool) => [tool.name, tool.off ?? null]);`, 'task-1');
 
 		expect(requireOpenTask).toHaveBeenCalledWith(signedIn, 'task-1');
 		expect(refreshAgentTools).toHaveBeenCalledWith(signedIn, 'mcp-1');
-		expect(JSON.parse(answer.text)).toEqual({tools: ['search_docs'], notAllowed: ['get_timeline']});
+		expect(JSON.parse(answer.text)).toEqual([
+			['search_docs', null],
+			['get_timeline', 'needs “Get timeline”, which the person hasn’t turned on for you'],
+		]);
 	});
 
 	test('asking for tools again needs an open task, and is refused before the server is asked', async () => {

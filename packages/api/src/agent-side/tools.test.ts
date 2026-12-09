@@ -9,7 +9,7 @@ const getAgentById = mock();
 mock.module('@proxy/db/agent', () => ({getAgentById}));
 
 // A server with no sandbox backend, so no Sandboxes connection is made as the connections are listed.
-mock.module('../utils/env', () => ({env: {}}));
+mock.module('../utils/env', () => ({env: {APP_URL: 'https://app.example.com'}}));
 
 const logAgentRequest = mock();
 
@@ -278,13 +278,28 @@ describe("actions the connection's sign-in didn't cover", () => {
 		expect(result.unwrap().connections.map((connection) => connection.id)).toEqual(['vault-1', 'mail-1']);
 	});
 
-	test('offer no tools', async () => {
+	test('are listed as tools the agent can’t run, saying the sign-in didn’t allow them', async () => {
 		useConnection(googleConnection);
 
 		const {listAgentTools} = await import('./tools');
-		const result = await listAgentTools(signedIn, 'google-1');
+		const tools = (await listAgentTools(signedIn, 'google-1')).unwrap();
 
-		expect(result.unwrap()).toEqual([]);
+		expect(tools.filter((tool) => tool.off === null)).toEqual([]);
+		expect(tools.find(({tool}) => tool.name === 'files_list')?.off).toBe('needs “Read files”, which Google’s sign-in didn’t allow');
+		// Read files, which Create files needs, is turned on: what the person would turn on is Create files.
+		expect(tools.find(({tool}) => tool.name === 'files_copy')?.off).toBe('needs “Create files”, which the person hasn’t turned on for you');
+	});
+
+	test('running one the person hasn’t turned on names it, not the one it needs that they have', async () => {
+		useConnection(googleConnection);
+
+		const {runAgentTool} = await import('./tools');
+		const result = await runAgentTool(caller, 'google-1', 'files_copy', {id: '1Paper'});
+
+		expect(result.unwrapErr()).toMatchObject({
+			kind: 'forbidden',
+			message: `“Create files” isn’t turned on for you with Google (${googleConnection.account}), so nothing was sent. Ask the person to turn it on under Permissions at https://app.example.com/org-1/agents/agent-1?tab=permissions, rather than working around it.`,
+		});
 	});
 
 	test('running one is refused, saying how to allow it, and logged as denied', async () => {
@@ -314,18 +329,42 @@ describe("actions the connection's sign-in didn't cover", () => {
 		expect(logAgentRequest.mock.calls[0]?.[0]).toMatchObject({connectionId: 'notion-1', outcome: 'denied'});
 	});
 
-	test("one the agent's own setting turns off anyway is plainly forbidden", async () => {
+	test("one the agent's own setting turns off anyway is forbidden, saying where the person turns it on", async () => {
 		getAgentById.mockResolvedValue(Ok({...agent, grants: [{connectionId: 'google-1', actionId: 'readFiles', allowed: false}]}));
 		useConnection(googleConnection);
 
 		const {runAgentTool} = await import('./tools');
 		const result = await runAgentTool(caller, 'google-1', 'files_list', {});
 
-		expect(result.unwrapErr().kind).toBe('forbidden');
+		expect(result.unwrapErr()).toMatchObject({
+			kind: 'forbidden',
+			message: `“Read files” isn’t turned on for you with Google (${googleConnection.account}), so nothing was sent. Ask the person to turn it on under Permissions at https://app.example.com/org-1/agents/agent-1?tab=permissions, rather than working around it.`,
+		});
 	});
 });
 
 describe('listAgentTools', () => {
+	test('every tool of the connection, those of actions the agent lacks saying the person hasn’t turned them on', async () => {
+		useConnection(emailConnection);
+		getAgentById.mockResolvedValue(Ok({...agent, grants: []}));
+
+		const {listAgentTools} = await import('./tools');
+		const tools = (await listAgentTools(signedIn, 'mail-1')).unwrap();
+
+		expect(tools.find(({tool}) => tool.name === 'emails_send')?.off).toBe('needs “Send”, which the person hasn’t turned on for you');
+		expect(tools.find(({tool}) => tool.name === 'emails_list')?.off).toBeNull();
+	});
+
+	test('a connection the agent can do nothing with is not found, as it isn’t among its connections', async () => {
+		// The agent's own setting turns off Read, the one action the mailbox allows by default.
+		useConnection(emailConnection);
+
+		const {listAgentTools} = await import('./tools');
+		const result = await listAgentTools(signedIn, 'mail-1');
+
+		expect(result.unwrapErr()).toMatchObject({kind: 'not_found', resource: 'connection'});
+	});
+
 	test("the tools of the connection's actions the agent has", async () => {
 		useConnection(emailConnection);
 		getAgentById.mockResolvedValue(Ok({...agent, grants: [{connectionId: 'mail-1', actionId: 'send', allowed: true}]}));
@@ -333,7 +372,12 @@ describe('listAgentTools', () => {
 		const {listAgentTools} = await import('./tools');
 		const result = await listAgentTools(signedIn, 'mail-1');
 
-		expect(result.unwrap().map((tool) => tool.name)).toEqual(['emails_list', 'emails_get', 'emails_send', 'emails_send_new', 'attachments_read', 'attachments_blob', 'replies_send']);
+		expect(
+			result
+				.unwrap()
+				.filter((tool) => tool.off === null)
+				.map(({tool}) => tool.name),
+		).toEqual(['emails_list', 'emails_get', 'emails_send', 'emails_send_new', 'attachments_read', 'attachments_blob', 'replies_send']);
 	});
 });
 
@@ -778,7 +822,12 @@ describe('custom MCP servers', () => {
 		expect((await listAgentConnections(signedIn)).unwrap().connections).toEqual([
 			{id: 'mcp-1', integrationId: 'mcp', account: 'mcp.example.com/mcp', shared: false, actions: ['search_docs'], name: null, signInNeeded: false},
 		]);
-		expect((await listAgentTools(signedIn, 'mcp-1')).unwrap().map((tool) => tool.name)).toEqual(['search_docs']);
+		expect(
+			(await listAgentTools(signedIn, 'mcp-1'))
+				.unwrap()
+				.filter((tool) => tool.off === null)
+				.map(({tool}) => tool.name),
+		).toEqual(['search_docs']);
 	});
 
 	test('runs a tool the agent may run with its params as given, and logs it by name with them', async () => {
@@ -866,7 +915,12 @@ describe("a custom MCP server's tools asked for again", () => {
 
 	test('an agent reading them has the server asked again once they are an hour old, and keeps what it lists', async () => {
 		const {listAgentTools} = await import('./tools');
-		expect((await listAgentTools(signedIn, 'mcp-1')).unwrap().map((tool) => tool.name)).toEqual(['search_docs']);
+		expect(
+			(await listAgentTools(signedIn, 'mcp-1'))
+				.unwrap()
+				.filter((tool) => tool.off === null)
+				.map(({tool}) => tool.name),
+		).toEqual(['search_docs']);
 		expect(updateConnectionTools).toHaveBeenCalledWith({connectionId: 'mcp-1', tools: JSON.stringify([search, publish, timeline]), actions: ['search_docs', 'publish_doc', 'get_timeline']});
 
 		clock += 59 * 60 * 1000;
@@ -881,7 +935,12 @@ describe("a custom MCP server's tools asked for again", () => {
 	test('a server that can’t be asked leaves the kept list to read, and isn’t asked again at once', async () => {
 		listCustomTools.mockResolvedValue(Err(ApiErr.providerUnreachable(new Error('down'))));
 		const {listAgentTools} = await import('./tools');
-		expect((await listAgentTools(signedIn, 'mcp-1')).unwrap().map((tool) => tool.name)).toEqual(['search_docs']);
+		expect(
+			(await listAgentTools(signedIn, 'mcp-1'))
+				.unwrap()
+				.filter((tool) => tool.off === null)
+				.map(({tool}) => tool.name),
+		).toEqual(['search_docs']);
 		await listAgentTools(signedIn, 'mcp-1');
 
 		expect(listCustomTools).toHaveBeenCalledTimes(1);
@@ -939,14 +998,17 @@ describe("a custom MCP server's tools asked for again", () => {
 		expect(listCustomTools).not.toHaveBeenCalled();
 	});
 
-	test('refreshAgentTools asks the server now, answering with the tools the agent has and the names of the rest', async () => {
+	test('refreshAgentTools asks the server now, answering with every tool, those the agent can’t run saying why', async () => {
 		const {listAgentTools, refreshAgentTools} = await import('./tools');
 		await listAgentTools(signedIn, 'mcp-1');
 		const refreshed = (await refreshAgentTools(signedIn, 'mcp-1')).unwrap();
 
 		expect(listCustomTools).toHaveBeenCalledTimes(2);
-		expect(refreshed.tools.map((tool) => tool.name)).toEqual(['search_docs']);
-		expect(refreshed.notAllowed.toSorted()).toEqual(['get_timeline', 'publish_doc']);
+		expect(refreshed.map(({tool, off}) => [tool.name, off])).toEqual([
+			['search_docs', null],
+			['publish_doc', 'needs “publish_doc”, which the person hasn’t turned on for you'],
+			['get_timeline', 'needs “get_timeline”, which the person hasn’t turned on for you'],
+		]);
 	});
 
 	test('refreshAgentTools passes on what the server failed with, noting a sign-in it turned down', async () => {
@@ -1002,15 +1064,15 @@ describe("an integration that passes its server's tools on", () => {
 		callMcpTool.mockResolvedValue(Ok('{"results":[]}'));
 	});
 
-	test("asks the server for its tools again first, and gives those it names that the agent's actions allow, without the params it hides", async () => {
+	test('asks the server for its tools again first, and gives those it names, without the params it hides', async () => {
 		const {listAgentTools} = await import('./tools');
 		const tools = (await listAgentTools(signedIn, 'notion-1')).unwrap();
 
-		expect(tools.map((tool) => [tool.name, tool.action])).toEqual([
-			['notion-search', 'read'],
-			['notion-update-data-source', 'edit'],
+		expect(tools.map(({tool, off}) => [tool.name, tool.action, off])).toEqual([
+			['notion-search', 'read', null],
+			['notion-update-data-source', 'edit', null],
 		]);
-		expect(Object.keys(tools[0]?.inputSchema.properties ?? {})).toEqual(['query']);
+		expect(Object.keys(tools[0]?.tool.inputSchema.properties ?? {})).toEqual(['query']);
 		expect(listMcpTools).toHaveBeenCalledWith(expect.objectContaining({url: 'https://mcp.notion.com/mcp'}), 'key-1');
 	});
 
@@ -1054,7 +1116,12 @@ describe("an integration that passes its server's tools on", () => {
 		listMcpTools.mockResolvedValue(Ok([saveIssue]));
 		const {listAgentTools, runAgentTool} = await import('./tools');
 
-		expect((await listAgentTools(signedIn, 'linear-1')).unwrap().map((tool) => tool.name)).toEqual(['save_issue']);
+		expect(
+			(await listAgentTools(signedIn, 'linear-1'))
+				.unwrap()
+				.filter((tool) => tool.off === null)
+				.map(({tool}) => tool.name),
+		).toEqual(['save_issue']);
 		const edited = await runAgentTool(caller, 'linear-1', 'save_issue', {id: 'ENG-5', title: 'Fix the login page'});
 		const made = await runAgentTool(caller, 'linear-1', 'save_issue', {team: 'ENG', title: 'Fix the login page'});
 
@@ -1070,8 +1137,10 @@ describe("an integration that passes its server's tools on", () => {
 		const {refreshAgentTools} = await import('./tools');
 		const refreshed = (await refreshAgentTools(signedIn, 'notion-1')).unwrap();
 
-		expect(refreshed.tools.map((tool) => tool.name)).toEqual(['notion-search', 'notion-update-data-source']);
-		expect(refreshed.notAllowed).toEqual(['create', 'comment', 'readCalendar', 'delete', 'writeCalendar', 'customAgents']);
+		expect(refreshed.map(({tool, off}) => [tool.name, off])).toEqual([
+			['notion-search', null],
+			['notion-update-data-source', null],
+		]);
 		// Kept as the integration passes them on, its settings untouched.
 		expect(updateListedTools).toHaveBeenCalledWith({
 			connectionId: 'notion-1',
@@ -1112,19 +1181,19 @@ describe("an integration's own tools", () => {
 	test('are among the tools the agent has with the connection, as far as its actions go', async () => {
 		const {listAgentTools} = await import('./tools');
 
-		expect((await listAgentTools(signedIn, 'vault-1')).unwrap().map((tool) => tool.name)).toEqual([
-			'entries_list',
-			'entries_get',
-			'entries_create',
-			'entries_update',
-			'entries_delete',
-			'secrets_list',
-			'secrets_get',
-			'entries_count',
-			'entries_purge',
-		]);
+		expect(
+			(await listAgentTools(signedIn, 'vault-1'))
+				.unwrap()
+				.filter((tool) => tool.off === null)
+				.map(({tool}) => tool.name),
+		).toEqual(['entries_list', 'entries_get', 'entries_create', 'entries_update', 'entries_delete', 'secrets_list', 'secrets_get', 'entries_count', 'entries_purge']);
 		getAgentById.mockResolvedValue(Ok({...agent, grants: []}));
-		expect((await listAgentTools(signedIn, 'vault-1')).unwrap().map((tool) => tool.name)).toEqual(['entries_list', 'entries_get', 'secrets_list', 'secrets_get', 'entries_count']);
+		expect(
+			(await listAgentTools(signedIn, 'vault-1'))
+				.unwrap()
+				.filter((tool) => tool.off === null)
+				.map(({tool}) => tool.name),
+		).toEqual(['entries_list', 'entries_get', 'secrets_list', 'secrets_get', 'entries_count']);
 	});
 
 	test('run by the runner with the params as given, for the caller on the connection, and logged by name with them', async () => {

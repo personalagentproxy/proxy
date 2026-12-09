@@ -1,7 +1,7 @@
 import {describe, expect, test} from 'bun:test';
 
 import {integrationFor, mcpToolActions, mcpToolRisk, type McpTool} from './mcp-tools';
-import {allowedTools, integrationTools} from './tools';
+import {integrationTools, missingAction} from './tools';
 
 const search: McpTool = {
 	name: 'search_docs',
@@ -147,9 +147,10 @@ describe('an integration that passes its server’s tools on', () => {
 		expect(integrationTools(linear)).toMatchObject([
 			{name: 'save_issue', action: 'create', updating: 'edit'},
 		]);
-		expect(allowedTools(linear, ['read', 'edit']).map((tool) => tool.name)).toEqual(['save_issue']);
-		expect(allowedTools(linear, ['create']).map((tool) => tool.name)).toEqual(['save_issue']);
-		expect(allowedTools(linear, ['read'])).toEqual([]);
+		const [save] = integrationTools(linear);
+		expect(save && missingAction(save, ['read', 'edit'])).toBeUndefined();
+		expect(save && missingAction(save, ['create'])).toBeUndefined();
+		expect(save && missingAction(save, ['read'])).toBe('create');
 	});
 
 	test('has no tools at all, not its collections’, until its server has listed them', () => {

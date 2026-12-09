@@ -2,8 +2,13 @@ import {describe, expect, test} from 'bun:test';
 
 import {effectiveActions} from './access';
 import {findIntegration, INTEGRATIONS} from './catalog';
-import {allowedTools, findTool, integrationTools, toolName} from './tools';
+import {findTool, integrationTools, missingAction, toolName, type Tool} from './tools';
 import type {Integration} from './types';
+
+// The tools an agent with `actions` can run.
+function allowedTools(integration: Integration, actions: string[]): Tool[] {
+	return integrationTools(integration).filter((tool) => missingAction(tool, actions) === undefined);
+}
 
 function integration(id: string): Integration {
 	const found = findIntegration(id);
@@ -167,7 +172,7 @@ test('a reply is sent with the actions sending and reading email, or saved as a 
 	expect(findTool(integration('google'), 'replies_draft')).toMatchObject({action: 'writeEmails'});
 });
 
-describe('allowedTools', () => {
+describe('missingAction', () => {
 	test('only the tools whose action the agent has', () => {
 		expect(allowedTools(email, ['send']).map((tool) => tool.name)).toEqual([
 			'emails_send',
