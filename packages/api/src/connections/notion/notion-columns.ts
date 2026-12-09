@@ -11,7 +11,8 @@ import {ApiErr, type ApiError, Do} from '@proxy/utils';
  * `ADD COLUMN`. One left out stays as it is: columns aren't removed or renamed here.
  *
  * Notion describes a column's type in a database's `<data-source-state>` by its own name for it,
- * `text` or `multi_select`, with a select's options. A type whose settings aren't in it, such as a
+ * `text` or `multi_select`, with a select's options, or a status's in its groups, `to_do`,
+ * `in_progress` and `complete`, which a status's options are written with: `'Lead':gray:to_do`. A type whose settings aren't in it, such as a
  * formula's expression or a relation's database, reads as the type alone, and is only sent back
  * where it is written differently.
  */
@@ -19,7 +20,7 @@ import {ApiErr, type ApiError, Do} from '@proxy/utils';
 const optionSchema = z.object({name: z.string(), color: z.string().optional()});
 
 /** A column as `<data-source-state>` describes it. */
-export const columnStateSchema = z.object({type: z.string(), options: z.array(optionSchema).optional()});
+export const columnStateSchema = z.object({type: z.string(), options: z.array(optionSchema).optional(), groups: z.record(z.string(), z.array(optionSchema)).optional()});
 
 type ColumnState = z.infer<typeof columnStateSchema>;
 
@@ -32,6 +33,11 @@ const DDL_NAMES: Record<string, string> = {text: 'RICH_TEXT', person: 'PEOPLE', 
 // The types whose options are written out with them.
 const WITH_OPTIONS = ['SELECT', 'MULTI_SELECT', 'STATUS'];
 
+// A status's groups, in the order Notion shows them.
+const GROUP_ORDER = ['to_do', 'in_progress', 'complete'];
+
+type Option = z.infer<typeof optionSchema> & {group?: string};
+
 // `'Bob''s'`: a single quote in an option doubled, as SQL writes it.
 function quoted(text: string): string {
 	return `'${text.replace(/'/g, "''")}'`;
@@ -40,11 +46,22 @@ function quoted(text: string): string {
 /** A column's type as Notion's database tools take it: `SELECT('Lead':blue, 'Won':green)`. */
 export function columnType(state: ColumnState): string {
 	const name = DDL_NAMES[state.type] ?? state.type.toUpperCase();
-	const options = state.options ?? [];
+	const options = optionsOf(state);
 	if (!WITH_OPTIONS.includes(name) || options.length === 0) {
 		return name;
 	}
-	return `${name}(${options.map((option) => (option.color ? `${quoted(option.name)}:${option.color}` : quoted(option.name))).join(', ')})`;
+	return `${name}(${options.map((option) => [quoted(option.name), option.color ?? (option.group ? 'default' : null), option.group].filter(Boolean).join(':')).join(', ')})`;
+}
+
+// A select's options, or a status's, each with its group, those of the groups Notion shows first.
+function optionsOf(state: ColumnState): Option[] {
+	const groups = Object.entries(state.groups ?? {}).sort(([a], [b]) => rank(a) - rank(b));
+	return [...(state.options ?? []), ...groups.flatMap(([group, options]) => options.map((option) => ({...option, group})))];
+}
+
+function rank(group: string): number {
+	const index = GROUP_ORDER.indexOf(group);
+	return index === -1 ? GROUP_ORDER.length : index;
 }
 
 /** The columns written out, one "Name: TYPE" a line. */

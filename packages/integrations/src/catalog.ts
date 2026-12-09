@@ -505,7 +505,7 @@ const notion: Integration = {
 					type: 'longtext',
 					action: 'columns',
 					description:
-						"a database’s, one \"Name: TYPE\" a line, in Notion’s types: TITLE, RICH_TEXT, NUMBER, SELECT('Lead', 'Won'), MULTI_SELECT('A', 'B'), STATUS, DATE, PEOPLE, CHECKBOX, URL, EMAIL, PHONE_NUMBER, FILES; an option may take a color, 'Won':green. A new page given columns is made a database, inside a page or at the top. On a database, a column not there yet is added and one written differently changed, to its whole list of options; one left out stays",
+						"a database’s, one \"Name: TYPE\" a line, in Notion’s types: TITLE, RICH_TEXT, NUMBER, SELECT('Lead', 'Won'), MULTI_SELECT('A', 'B'), STATUS('Lead':gray:to_do, 'Won':green:complete), DATE, PEOPLE, CHECKBOX, URL, EMAIL, PHONE_NUMBER, FILES; an option may take a color, 'Won':green. A new page given columns is made a database, inside a page or at the top. On a database, a column not there yet is added and one written differently changed, to its whole list of options; one left out stays",
 				},
 				// Notion-flavored Markdown, child pages and databases as <page> and <database> tags.
 				{key: 'content', label: 'Content', type: 'longtext'},

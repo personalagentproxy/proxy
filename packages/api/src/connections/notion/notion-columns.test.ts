@@ -9,6 +9,9 @@ describe('columnType', () => {
 		expect(columnType({type: 'person'})).toBe('PEOPLE');
 		expect(columnType({type: 'multi_select', options: [{name: 'eng', color: 'blue'}, {name: "Bob's"}]})).toBe("MULTI_SELECT('eng':blue, 'Bob''s')");
 		expect(columnType({type: 'select', options: []})).toBe('SELECT');
+		expect(columnType({type: 'status', groups: {complete: [{name: 'Won', color: 'green'}], in_progress: [], to_do: [{name: 'Lead', color: 'gray'}, {name: 'New'}]}})).toBe(
+			"STATUS('Lead':gray:to_do, 'New':default:to_do, 'Won':green:complete)",
+		);
 		expect(columnType({type: 'formula'})).toBe('FORMULA');
 	});
 });
