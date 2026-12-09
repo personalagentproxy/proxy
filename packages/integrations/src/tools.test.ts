@@ -393,6 +393,7 @@ describe('google', () => {
 			'tasks_complete',
 			'tasks_reopen',
 			'files_copy',
+			'files_move',
 			'files_blob',
 			'files_upload',
 			'files_versions',
@@ -522,6 +523,19 @@ describe('google', () => {
 		});
 		expect(copy?.inputSchema.required).toEqual(['id']);
 		expect(Object.keys(copy?.inputSchema.properties ?? {})).toEqual(['id', 'parent', 'name']);
+	});
+
+	test('moving a file is a tool of its own, needing Edit files, naming the file and the folder it goes into', () => {
+		const move = findTool(google, 'files_move');
+
+		expect(move).toMatchObject({
+			kind: 'native',
+			action: 'editFiles',
+			risk: 'medium',
+			readOnly: false,
+		});
+		expect(move?.inputSchema.required).toEqual(['id', 'parent']);
+		expect(Object.keys(move?.inputSchema.properties ?? {})).toEqual(['id', 'parent', 'name']);
 	});
 
 	test('putting a blob in Drive takes the same params as Files’, and convert, needing Create files; making one of a file needs Read files', () => {

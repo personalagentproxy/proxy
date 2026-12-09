@@ -25,7 +25,7 @@ import {stretch} from '../native/files/text';
 import {readParams, type NativeToolRunner} from '../native/tool';
 import {fileText, readableKind} from './attachment-text';
 import {applyCellsUndo} from './google-cells';
-import {changeBy, changeDriveFile, runActor, type DriveChange, type DriveChangeEntry, type DriveEditor} from './google-history';
+import {changeBy, changeDriveFile, isMoved, runActor, type DriveChange, type DriveChangeEntry, type DriveEditor} from './google-history';
 
 /**
  * The Google tools on a Drive file's history (google-history.ts): `files_versions` lists the
@@ -63,12 +63,22 @@ function whoText(change: FileChangeEntry): string {
 	return change.task === null ? `by ${who}` : `by ${who} for “${change.task.title}”`;
 }
 
+// A move into another folder, a rename, or both: a rename always says the name before it, and a
+// move the folder it left, where it was in one.
+function moveText(change: FileChangeEntry): string {
+	const renamed = change.beforeName === null ? '' : `renamed from “${change.beforeName}”`;
+	if (!isMoved(change)) {
+		return renamed;
+	}
+	return renamed === '' ? 'moved to another folder' : `moved to another folder and ${renamed}`;
+}
+
 function changeText(change: FileChangeEntry): string {
 	if (change.kind === 'create') {
 		return 'made';
 	}
 	if (change.kind === 'move') {
-		return change.beforeName === null ? 'renamed' : `renamed from “${change.beforeName}”`;
+		return moveText(change);
 	}
 	if (change.kind === 'trash') {
 		return 'moved to Trash';

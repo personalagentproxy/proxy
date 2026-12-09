@@ -11,7 +11,16 @@ mock.module('@proxy/db/connection', () => ({markCredentialRejected, updateConnec
 // The history every write goes through (google-history.ts), kept in memory: each task has its copy
 // already, so no copy is taken here (google-history.test.ts takes them), and the changes logged are
 // kept to look at.
-type Logged = {kind: string; fileId: string; name: string; beforeName?: string | null; beforeRevision?: string | null; afterRevision?: string | null; undo?: FileUndo | null};
+type Logged = {
+	kind: string;
+	fileId: string;
+	name: string;
+	beforeName?: string | null;
+	beforeParentId?: string | null;
+	beforeRevision?: string | null;
+	afterRevision?: string | null;
+	undo?: FileUndo | null;
+};
 const history = {logged: [] as Logged[], down: false};
 mock.module('@proxy/db/files', () => ({
 	hasTaskCopied: mock(async () => Ok(true)),
@@ -227,6 +236,11 @@ function answer(request: Request): Response {
 	}
 	if (file && method === 'PATCH') {
 		Object.assign(file, JSON.parse(request.body));
+		const added = url.searchParams.get('addParents');
+		const removed = url.searchParams.get('removeParents')?.split(',') ?? [];
+		if (added) {
+			file.parents = [...file.parents.filter((parent) => !removed.includes(parent) && parent !== added), added];
+		}
 		return Response.json(driveFile(file));
 	}
 	if (file) {
@@ -514,6 +528,89 @@ describe('copying files', () => {
 			'not_found',
 			'files_copy takes id, and parent and name where wanted, each as text',
 			'files_copy takes id, and parent and name where wanted, each as text',
+		]);
+		expect(writes()).toEqual([]);
+	});
+});
+
+describe('moving files', () => {
+	const agent = {agentId: 'agent-1', orgId: 'org-1', ownerUserId: 'user-1', providerId: 'claude', name: 'Claude', orgSlug: 'acme', experiments: []};
+
+	function run(params: Record<string, unknown>) {
+		return {caller: {agent, via: 'mcp' as const, taskId: 'task-1'}, connection: target.connection, params};
+	}
+
+	test('Drive moves a file into the folder given, out of the one it was in, and the move is logged with the folder it left', async () => {
+		const {runFilesMove} = await import('./google-files');
+		const answer = (await runFilesMove(run({id: '1Paper', parent: 'drive-0ATeamDrive'}))).unwrap();
+
+		const [move] = writes();
+		expect([
+			move?.method,
+			move?.url.pathname,
+			move?.url.searchParams.get('addParents'),
+			move?.url.searchParams.get('removeParents'),
+			move?.url.searchParams.get('supportsAllDrives'),
+			JSON.parse(move?.body ?? ''),
+		]).toEqual(['PATCH', '/drive/v3/files/1Paper', '0ATeamDrive', '1Projects', 'true', {}]);
+		expect(writes()).toHaveLength(1);
+		expect(answer).toBe(['Moved “Paper.pdf” into the folder given.', 'Id: 1Paper', 'Link: https://drive.google.com/open?id=1Paper'].join('\n'));
+		expect(history.logged).toMatchObject([{kind: 'move', fileId: '1Paper', name: 'Paper.pdf', beforeName: null, beforeParentId: '1Projects'}]);
+	});
+
+	test('a file named by its link goes to My Drive by its own id, renamed where a name is written', async () => {
+		const {runFilesMove} = await import('./google-files');
+		const answer = (await runFilesMove(run({id: 'https://docs.google.com/document/d/1Plan/edit', parent: 'root', name: 'Plan for the board'}))).unwrap();
+
+		const [move] = writes();
+		expect([move?.url.searchParams.get('addParents'), move?.url.searchParams.get('removeParents'), JSON.parse(move?.body ?? '')]).toEqual([MY_DRIVE_ID, '1Projects', {name: 'Plan for the board'}]);
+		expect(answer).toStartWith('Moved “Plan for the board”, renamed from “Launch plan”, into the folder given.\nId: 1Plan');
+		expect(history.logged).toMatchObject([{kind: 'move', name: 'Plan for the board', beforeName: 'Launch plan', beforeParentId: '1Projects'}]);
+	});
+
+	test('a file already in the folder is left as it is, or only renamed', async () => {
+		const {runFilesMove} = await import('./google-files');
+		const stayed = (await runFilesMove(run({id: '1Paper', parent: '1Projects'}))).unwrap();
+		expect(stayed).toBe('“Paper.pdf” is in that folder already.\nId: 1Paper');
+		expect(writes()).toEqual([]);
+
+		const renamed = (await runFilesMove(run({id: '1Paper', parent: '1Projects', name: 'Paper v2.pdf'}))).unwrap();
+		const [rename] = writes();
+		expect([rename?.url.searchParams.get('addParents'), rename?.url.searchParams.has('removeParents'), JSON.parse(rename?.body ?? '')]).toEqual(['1Projects', false, {name: 'Paper v2.pdf'}]);
+		expect(renamed).toStartWith('Renamed “Paper.pdf” to “Paper v2.pdf”.');
+		expect(history.logged).toMatchObject([{kind: 'move', beforeName: 'Paper.pdf', beforeParentId: null}]);
+	});
+
+	test('a place, a shared drive, a tab, a file that isn’t there, a folder into itself, a folder that isn’t one and params that aren’t text are turned down before anything is written', async () => {
+		const {runFilesMove} = await import('./google-files');
+		const refusals = await Promise.all([
+			runFilesMove(run({id: 'root', parent: '1Projects'})),
+			runFilesMove(run({id: 'drive-0ATeamDrive', parent: '1Projects'})),
+			runFilesMove(run({id: 'sheet-1Budget-0', parent: '1Projects'})),
+			runFilesMove(run({id: 'https://example.com/d/1Plan', parent: '1Projects'})),
+			runFilesMove(run({id: '1Gone', parent: '1Projects'})),
+			runFilesMove(run({id: '1Projects', parent: '1Projects'})),
+			runFilesMove(run({id: '1Paper', parent: 'shared-with-me'})),
+			runFilesMove(run({id: '1Paper', parent: '1Budget'})),
+			runFilesMove(run({id: '1Paper', parent: '1Plan'})),
+			runFilesMove(run({id: '1Paper', parent: '1Projects', name: ' '})),
+			runFilesMove(run({id: '1Paper'})),
+			runFilesMove(run({id: ['1Paper'], parent: '1Projects'})),
+		]);
+
+		expect(refusals.map((result) => messageOf(result))).toEqual([
+			'Only files and folders are moved, not places, shared drives, tabs or rows',
+			'Only files and folders are moved, not places, shared drives, tabs or rows',
+			'Only files and folders are moved, not places, shared drives, tabs or rows',
+			'Say which file or folder to move as id: its id, as files_list gives it, or its link',
+			'There is no file 1Gone to move, or this account can’t open it',
+			'A folder can’t be moved into itself',
+			'Nothing can be made in Shared with me: make it in a folder, My Drive or a shared drive',
+			'A spreadsheet holds tabs: move the file into a folder',
+			'A document holds nothing: make it in a folder',
+			'A file needs a name',
+			'files_move takes id and parent, and name where wanted, each as text',
+			'files_move takes id and parent, and name where wanted, each as text',
 		]);
 		expect(writes()).toEqual([]);
 	});

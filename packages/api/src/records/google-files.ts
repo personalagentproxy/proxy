@@ -18,6 +18,7 @@ import {
 	listFiles,
 	listSharedDrives,
 	MIME_TYPES,
+	moveFile,
 	PAGE_SIZE,
 	updateFile,
 	type DriveFile,
@@ -48,7 +49,8 @@ import {readValueLines, valueLines} from './value-lines';
  * document from Markdown and a spreadsheet from CSV, which Drive converts as it uploads them. Any
  * other file, a PDF or a picture, goes up as its bytes through a URL, on to Drive once finished
  * (`files_upload`, google-uploads.ts), and a file already in Drive is copied into one by Drive
- * itself (`files_copy`), its bytes never passing through here. A row is made inside a tab, its
+ * itself (`files_copy`), its bytes never passing through here, or moved into one, a folder with all
+ * it holds (`files_move`). A row is made inside a tab, its
  * "Header: value" lines put under the headers. Any file can be renamed, and a tab; a row changes
  * only in the cells written differently. A file's content is never written over here: a document
  * replaced whole from Markdown would lose its comments, suggestions and whatever Markdown can't
@@ -897,6 +899,74 @@ export const runFilesCopy: NativeToolRunner = (run) =>
 		const copy = $(parseSchema(copySchema, run.params).mapErr(() => ApiErr.validationError('files_copy takes id, and parent and name where wanted, each as text')));
 		const by = {agentId: run.caller.agent.agentId, taskId: run.caller.taskId};
 		return $(await withDrive({connection: run.connection, by}, (drive) => copyInto(drive, copy)));
+	});
+
+const moveSchema = z.object({id: z.string(), parent: z.string(), name: z.string().optional()}).strict();
+
+type Move = z.infer<typeof moveSchema>;
+
+// The file or folder moved, by its id or its link: a file of Drive's own, not a place, a shared
+// drive, a tab or a row.
+function movedFile(drive: Drive, given: string): Promise<Result<DriveFile, ApiError>> {
+	return Do(async ($) => {
+		const id = fileIdOf(given);
+		if (id === null) {
+			return $(Err(ApiErr.validationError('Say which file or folder to move as id: its id, as files_list gives it, or its link')));
+		}
+		if (parseRef(id)?.kind !== 'file') {
+			return $(Err(ApiErr.validationError('Only files and folders are moved, not places, shared drives, tabs or rows')));
+		}
+		const found = await getFile(drive.token, id);
+		if (found.isErr() && found.error.kind === 'not_found') {
+			return $(Err(ApiErr.validationError(`There is no file ${id} to move, or this account can’t open it`)));
+		}
+		return $(found);
+	});
+}
+
+// The folder's id as Drive writes it in a file's parents: My Drive's own id rather than `root`.
+function parentIdOf(drive: Drive, folder: DriveFolder): Promise<Result<string, ApiError>> {
+	if (folder.id !== MY_DRIVE.id) {
+		return Promise.resolve(Ok(folder.id));
+	}
+	return drive.myDriveId();
+}
+
+// A file or folder moved by Drive into the folder `parent` names, renamed too where a name is
+// written, said as a few lines: where it went, its id, and its link. One already there is left as
+// it is, unless it is renamed.
+function moveInto(drive: Drive, move: Move): Promise<Result<string, ApiError>> {
+	return Do(async ($) => {
+		const file = $(await movedFile(drive, move.id));
+		const folder = $(await folderNamed(drive.token, move.parent, 'A spreadsheet holds tabs: move the file into a folder'));
+		const to = $(await parentIdOf(drive, folder));
+		if (to === file.id) {
+			return $(Err(ApiErr.validationError('A folder can’t be moved into itself')));
+		}
+		const name = $(renamed(file.name, move.name));
+		const from = file.parents ?? [];
+		const there = from.includes(to);
+		if (there && name === null) {
+			return `“${file.name}” is in that folder already.\nId: ${file.id}`;
+		}
+		const editor = $(editorOf(drive));
+		const entry = {kind: 'move' as const, ...(there ? {} : {beforeParentId: from[0] ?? null}), ...(name === null ? {} : {name, beforeName: file.name})};
+		const moved = $(await changeDriveFile(editor, file.id, {content: false}, () => loggedAs(entry, moveFile(drive.token, file.id, {to, from: there ? [] : from, name}))));
+		const link = moved.webViewLink ? [`Link: ${moved.webViewLink}`] : [];
+		const did = there ? `Renamed “${file.name}” to “${moved.name}”.` : `Moved “${moved.name}”${name === null ? '' : `, renamed from “${file.name}”,`} into the folder given.`;
+		return [did, `Id: ${moved.id}`, ...link].join('\n');
+	});
+}
+
+/**
+ * `files_move`: a file or folder moved by Drive into a folder, a shared drive or My Drive, out of
+ * the folders it was in, a folder with everything in it, and renamed too where a name is given.
+ */
+export const runFilesMove: NativeToolRunner = (run) =>
+	Do(async ($) => {
+		const move = $(parseSchema(moveSchema, run.params).mapErr(() => ApiErr.validationError('files_move takes id and parent, and name where wanted, each as text')));
+		const by = {agentId: run.caller.agent.agentId, taskId: run.caller.taskId};
+		return $(await withDrive({connection: run.connection, by}, (drive) => moveInto(drive, move)));
 	});
 
 /** Moves a file or folder to Trash, where Drive keeps it 30 days; it leaves the tree. */

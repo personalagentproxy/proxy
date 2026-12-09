@@ -971,7 +971,8 @@ const FILE_KINDS = ['Folder', 'Document', 'Spreadsheet', 'Presentation', 'Sheet'
 // holding its tabs and a tab its rows. Documents read as Markdown, presentations as text, rows as
 // "Header: value" lines; new documents are written as Markdown and new spreadsheets as CSV, which
 // Drive converts; any other file is put in Drive from a blob (files_upload), and a file's bytes made
-// a blob (files_blob), and a file in Drive is copied into a folder by Drive itself (files_copy). A spreadsheet's ranges
+// a blob (files_blob), and a file in Drive is copied into a folder by Drive itself (files_copy), or
+// moved into one (files_move). A spreadsheet's ranges
 // are read and written in A1 notation as CSV. Files are
 // moved to Trash, never deleted, and neither are events, contacts or tasks. Who is free is asked
 // of Google for the people named, and the people Gmail keeps under Other contacts are only read.
@@ -1115,7 +1116,7 @@ const google: Integration = {
 			id: 'editFiles',
 			label: 'Edit files',
 			description:
-				'Rename files, edit documents’ and presentations’ text, replace a document’s content, and change rows, ranges and tabs',
+				'Rename files and move them between folders, edit documents’ and presentations’ text, replace a document’s content, and change rows, ranges and tabs',
 			risk: 'medium',
 			requires: 'readFiles',
 			group: 'Drive',
@@ -1573,8 +1574,9 @@ const google: Integration = {
 			],
 		},
 	],
-	// Copying a file names both the file and where the copy goes, which no one record's write does.
-	// Drive makes the copy itself, so a file of any size is copied without passing through here. A
+	// Copying or moving a file names both the file and where it goes, which no one record's write
+	// does. Drive makes the copy or the move itself, so a file of any size, or a folder with all it
+	// holds, never passes through here. A
 	// file's bytes are made a blob, and a blob put in Drive, as on every drive: files_upload needs Add
 	// files for a new file and Edit files to write over one, as Files' does. A file's
 	// history, the versions Personal Agent Proxy keeps of it and the changes made through it, is
@@ -1604,6 +1606,30 @@ const google: Integration = {
 					name: {type: 'string', description: 'The copy’s name; left out, the file’s own'},
 				},
 				required: ['id'],
+			},
+		},
+		{
+			name: 'files_move',
+			title: 'Move file',
+			description:
+				'Moves a file or a folder, with everything in it, into another folder, a shared drive or My Drive, as Drive’s Move does, out of the folders it was in, and renames it too where name is given. Moving it into a shared folder or a shared drive shows it to whoever that one is shared with. Answers with its id and its link.',
+			action: 'editFiles',
+			inputSchema: {
+				type: 'object',
+				properties: {
+					id: {
+						type: 'string',
+						description:
+							'The id of the file or folder to move, as files_list gives it, or its link',
+					},
+					parent: {
+						type: 'string',
+						description:
+							'The id of the folder or shared drive to move it into, as files_list gives it, or root for My Drive',
+					},
+					name: {type: 'string', description: 'Its new name; left out, it keeps its own'},
+				},
+				required: ['id', 'parent'],
 			},
 		},
 		{
