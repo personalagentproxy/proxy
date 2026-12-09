@@ -15,6 +15,7 @@ import {
 	isRunning,
 	listAgentsBrowsers,
 	listBrowsers,
+	listChatsBrowsers,
 	listBrowsersToSleep,
 	sleepBrowser,
 	setBrowserUnread,
@@ -95,6 +96,8 @@ describe.skipIf(!databaseUrl)('browser profiles’ browsers, against the databas
 	let made = 0;
 	const open = async (
 		agent: {agentId: string; taskId: string} | null,
+		threadId: string | null = null,
+		inProfile = connectionId,
 	): Promise<BrowserSessionRow> => {
 		made += 1;
 		const id = `${stamp}-${made}`;
@@ -102,9 +105,10 @@ describe.skipIf(!databaseUrl)('browser profiles’ browsers, against the databas
 			await createBrowser({
 				id,
 				orgId,
-				connectionId,
+				connectionId: inProfile,
 				agentId: agent?.agentId ?? null,
 				taskId: agent?.taskId ?? null,
+				threadId,
 				controller: agent === null ? 'person' : 'agent',
 				backendId: 'fake',
 				backendRef: `ref-${id}`,
@@ -347,6 +351,54 @@ describe.skipIf(!databaseUrl)('browser profiles’ browsers, against the databas
 		for (const browser of [...opened, own]) {
 			await close(browser);
 		}
+	});
+
+	test('a chat’s tabs are those its own thread or its sub-agents opened in its member’s profiles, never another chat’s or member’s', async () => {
+		const other = await db.user.create({data: {email: `browser-test-other-${stamp}@example.test`}});
+		const theirs = await db.connection.create({
+			data: {orgId, integrationId: 'browser', account: 'Browser test', ownerUserId: other.id},
+		});
+		const persona = await db.persona.create({
+			data: {orgId, name: 'General', look: '{}', color: 'blue'},
+		});
+		const thread = (userId: string, subAgentOfId: string | null = null) =>
+			db.agentThread.create({data: {orgId, agentId, personaId: persona.id, userId, subAgentOfId}});
+		const chat = await thread(userId);
+		const [first, second] = [await thread(userId, chat.id), await thread(userId, chat.id)];
+		const anotherChat = await thread(userId);
+		const othersChat = await thread(other.id);
+		const othersSub = await thread(other.id, othersChat.id);
+
+		const byChat = await open(await agents(), chat.id);
+		const byFirst = await open(await agents(), first.id);
+		const bySecond = await open(await agents(), second.id);
+		const elsewhere = await open(await agents(), anotherChat.id);
+		const mcp = await open(await agents());
+		const own = await open(null);
+		// Another member's chat's tab, in their own profile.
+		const othersTab = await open(await agents(), othersSub.id, theirs.id);
+		// A tab of another member's profile noting this chat's sub-agent, as nothing should, is not shown.
+		const stray = await open(await agents(), first.id, theirs.id);
+
+		const listed = async (chatId: string, of: string) =>
+			unwrap(await listChatsBrowsers(chatId, of)).map((each) => each.id);
+		expect(await listed(chat.id, userId)).toEqual([byChat.id, byFirst.id, bySecond.id]);
+		expect(await listed(anotherChat.id, userId)).toEqual([elsewhere.id]);
+		expect(await listed(othersChat.id, other.id)).toEqual([othersTab.id]);
+		// Asked for by another member, or by a sub-agent's id as though it were a chat, none.
+		expect(await listed(chat.id, other.id)).toEqual([]);
+		expect(await listed(othersChat.id, userId)).toEqual([]);
+		expect(await listed(first.id, userId)).toEqual([]);
+		expect(await listed('no-such-chat', userId)).toEqual([]);
+
+		// Closed, it is gone from the chat.
+		await close(byFirst);
+		expect(await listed(chat.id, userId)).toEqual([byChat.id, bySecond.id]);
+
+		for (const browser of [byChat, bySecond, elsewhere, mcp, own, othersTab, stray]) {
+			await close(browser);
+		}
+		await db.user.delete({where: {id: other.id}});
 	});
 
 	test('tabs asleep and unused for long are deleted, the others left', async () => {

@@ -1,6 +1,21 @@
-import type {ChatAttachment, ChatHarness, ChatMessage, ChatView} from '@proxy/contracts/harness';
+import type {
+	ChatAttachment,
+	ChatHarness,
+	ChatMessage,
+	ChatTab,
+	ChatView,
+} from '@proxy/contracts/harness';
 import {preview} from '@proxy/utils/harness';
-import {memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {
+	Fragment,
+	memo,
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from 'react';
 import {
 	getChat,
 	postMessage,
@@ -9,7 +24,9 @@ import {
 	setPersonaModel,
 	uploadAttachment,
 } from '@/client/harness-client';
+import {BrowserTabDialog} from '@/components/browser-tab-dialog';
 import {ShownFile} from '@/components/chat/attachments';
+import {BrowserTabCard} from '@/components/chat/browser-tab-card';
 import {Bubble, BubbleContent} from '@/components/chat/bubble';
 import {Composer, type ComposerModel} from '@/components/chat/composer';
 import {CopyButton} from '@/components/copy-button';
@@ -30,8 +47,10 @@ import type {AttachmentInput} from '@/hooks/use-attachments';
 import {useChatDraft} from '@/hooks/use-chat-draft';
 import {useOrgSlug} from '@/hooks/use-org';
 import {useSending} from '@/hooks/use-sending';
+import {useTabSteps} from '@/hooks/use-tab-steps';
 import {useUnread} from '@/hooks/use-unread';
 import {keepEntries, sameJson} from '@/lib/chat-log';
+import {placeTabs} from '@/lib/chat-tabs';
 import {describeApiError} from '@/lib/loader-utils';
 import {marksTime} from '@/lib/chat-time';
 import {markdownPictures, readFileLink} from '@proxy/utils/file-links';
@@ -225,6 +244,8 @@ export function Conversation({
 	const running = sending.waiting || (view.busy && view.state.kind !== 'asleep');
 	// What the chat had as it opened: what comes after it rises into place.
 	const [opened] = useState(() => new Set(loaded.messages.map((message) => message.id)));
+	// The tabs it browsed in as it opened: those opened after rise into place too.
+	const [openedTabs] = useState(() => new Set(loaded.tabs.map((tab) => tab.id)));
 	// The times /trace was sent here since the chat opened, each shown as the chat's id.
 	const [traces, setTraces] = useState<string[]>([]);
 
@@ -278,6 +299,34 @@ export function Conversation({
 				: {...after, messages: keepEntries(before.messages, after.messages)},
 		);
 	}, [org, personaId]);
+
+	// The tabs the agent browses in for the chat, each a card where it was opened among what was
+	// said, read with the chat as often, and the popup over the chat a card opens one in, as the
+	// profile's page has it (BrowserTabDialog): no tab is shown live until it is opened.
+	const steps = useTabSteps(org, readChat);
+	const placed = useMemo(() => placeTabs(sending.entries, view.tabs), [sending.entries, view.tabs]);
+	const shownTab =
+		steps.shown === null ? null : (view.tabs.find((tab) => tab.id === steps.shown?.tabId) ?? null);
+	const onShownTab = (step: (tab: ChatTab) => Promise<void>) => () => {
+		if (shownTab !== null) {
+			void step(shownTab);
+		}
+	};
+	const tabCard = (tab: ChatTab) => (
+		<MessageScrollerItem key={`tab-${tab.id}`}>
+			<div data-enter={openedTabs.has(tab.id) ? undefined : 'rise'}>
+				<BrowserTabCard
+					tab={tab}
+					pending={steps.pending?.tabId === tab.id ? steps.pending.step : null}
+					busy={steps.pending !== null}
+					error={steps.error?.tabId === tab.id ? steps.error.message : null}
+					onOpen={() => steps.show(tab)}
+					onGiveBack={() => void steps.giveBack(tab)}
+					onSkip={() => void steps.skip(tab)}
+				/>
+			</div>
+		</MessageScrollerItem>
+	);
 
 	useEffect(() => {
 		const timer = setInterval(() => void readChat(), running ? BUSY_POLL_MS : IDLE_POLL_MS);
@@ -380,7 +429,12 @@ export function Conversation({
 	// Its column as wide at most, and as far in from the edges, as the input under it.
 	const column = 'page-column mx-auto max-w-3xl';
 	// Nothing said in it yet, nor on its way, nor the agent at work.
-	const empty = sending.entries.length === 0 && traces.length === 0 && !busy && view.alerts === 0;
+	const empty =
+		sending.entries.length === 0 &&
+		traces.length === 0 &&
+		!busy &&
+		view.alerts === 0 &&
+		view.tabs.length === 0;
 
 	return (
 		<>
@@ -391,12 +445,18 @@ export function Conversation({
 						{sending.entries.map((message, index, entries) => {
 							const key = sending.keyOf(message);
 							return (
-								<MessageScrollerItem key={key} scrollAnchor={sending.sentHere(message)}>
-									{marksTime(entries[index - 1]?.at, message.at) && <TimeMarker at={message.at} />}
-									<Said message={message} fresh={!opened.has(key)} />
-								</MessageScrollerItem>
+								<Fragment key={key}>
+									{placed.before[index]?.map(tabCard)}
+									<MessageScrollerItem scrollAnchor={sending.sentHere(message)}>
+										{marksTime(entries[index - 1]?.at, message.at) && (
+											<TimeMarker at={message.at} />
+										)}
+										<Said message={message} fresh={!opened.has(key)} />
+									</MessageScrollerItem>
+								</Fragment>
 							);
 						})}
+						{placed.after.map(tabCard)}
 						{traces.map((key) => (
 							<MessageScrollerItem key={key} scrollAnchor>
 								<ChatIdLine id={view.id} />
@@ -440,6 +500,22 @@ export function Conversation({
 				onFocused={onFocused}
 				onSend={send}
 				className={column}
+			/>
+			<BrowserTabDialog
+				org={org}
+				connectionId={steps.shown?.connectionId ?? ''}
+				open={steps.open}
+				tab={shownTab}
+				pending={steps.pending?.tabId === shownTab?.id ? (steps.pending?.step ?? null) : null}
+				busy={steps.pending !== null}
+				error={steps.error?.tabId === shownTab?.id ? (steps.error?.message ?? null) : null}
+				onTake={onShownTab(steps.take)}
+				onGiveBack={onShownTab(steps.giveBack)}
+				onSkip={onShownTab(steps.skip)}
+				onDone={onShownTab(steps.finish)}
+				onCloseTab={onShownTab(steps.close)}
+				onChanged={() => void readChat()}
+				onClose={steps.hide}
 			/>
 		</>
 	);

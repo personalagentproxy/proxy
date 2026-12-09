@@ -41,7 +41,7 @@ export function isRunning(browser: BrowserSessionRow): browser is RunningBrowser
 
 export type NewBrowserSession = Pick<
 	BrowserSessionRow,
-	'id' | 'orgId' | 'connectionId' | 'agentId' | 'taskId' | 'controller' | 'synced'
+	'id' | 'orgId' | 'connectionId' | 'agentId' | 'taskId' | 'threadId' | 'controller' | 'synced'
 > &
 	RunningBrowser;
 
@@ -84,6 +84,32 @@ export function listBrowsers(connectionId: string): Promise<Result<BrowserSessio
 			orderBy: [{createdAt: 'asc'}, {id: 'asc'}],
 		}),
 	);
+}
+
+/**
+ * The tabs the built-in agent opened working in the member's chat, by the chat or one of its
+ * sub-agents, of the member's own profiles alone, the first opened first: what the chat shows.
+ */
+export function listChatsBrowsers(
+	chatId: string,
+	userId: string,
+): Promise<Result<BrowserSessionRow[], ApiError>> {
+	return wrapDb(async () => {
+		const threads = await db.agentThread.findMany({
+			where: {userId, OR: [{id: chatId, subAgentOfId: null}, {subAgentOfId: chatId}]},
+			select: {id: true},
+		});
+		if (threads.length === 0) {
+			return [];
+		}
+		return db.browserSession.findMany({
+			where: {
+				threadId: {in: threads.map((thread) => thread.id)},
+				connection: {ownerUserId: userId},
+			},
+			orderBy: [{createdAt: 'asc'}, {id: 'asc'}],
+		});
+	});
 }
 
 /** The row of a tab whose browser the backend made, once it is ready. */

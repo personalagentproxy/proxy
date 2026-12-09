@@ -2,6 +2,8 @@ import {AGENT_NAME_MAX} from '@proxy/utils/agent-providers';
 import {AVATAR_COLORS, lookSchema} from '@proxy/utils/harness';
 import {z} from 'zod';
 
+import {browserTabViewSchema} from './connections';
+
 /**
  * The Chat page (`/api/orgs/:org/chat/…`): the personas the person sees in the organization,
  * their own and General, which every member does, each named and given a head, and the person's
@@ -227,6 +229,19 @@ export const chatMessageSchema = z.object({
 export type ChatMessage = z.infer<typeof chatMessageSchema>;
 
 /**
+ * A tab of the person's browser profile the persona browses in for the chat (a sub-agent of it
+ * does), as the chat shows it where the tab was opened, `at`, among what was said: the tab as the
+ * profile's list has it, and the profile it is of, whose routes give it back, skip its step or open
+ * it (`connections/:connectionId/browser/…`). Gone from the chat as the tab is closed.
+ */
+export const chatTabSchema = browserTabViewSchema.extend({
+	connectionId: z.string(),
+	at: z.string(),
+});
+
+export type ChatTab = z.infer<typeof chatTabSchema>;
+
+/**
  * What runs a persona: the harness, by its id, and the model it answers with, one of that
  * harness's, by its id (`chatHarnessSchema`). `PUT chat/personas/:personaId/model`, with this as
  * its body, switches it from its next turn on, in every member's chat with it; anyone who talks to
@@ -239,7 +254,8 @@ export const chatModelSchema = z.object({harness: z.string(), chatModel: z.strin
  * its id, which the page shows when asked for it to pass on; the persona, with what runs it as this server has it; what it is up to, and whether it is at
  * work, asleep until it wakes counting as at work, as against done for now; what was said in it,
  * in order; how many of the person's alerts come to it, those set in it to wake it; and what they
- * typed in it and haven't sent, with the files in its input.
+ * typed in it and haven't sent, with the files in its input; and the tabs of their browser profile
+ * it browses in for them.
  */
 export const chatViewSchema = z.object({
 	id: z.string(),
@@ -255,6 +271,8 @@ export const chatViewSchema = z.object({
 	 * (`POST` and `DELETE chat/personas/:personaId/attachments`), kept as the draft is.
 	 */
 	draftAttachments: z.array(chatAttachmentSchema),
+	/** The tabs it browses in for the chat, the first opened first; none where browser profiles aren't offered. */
+	tabs: z.array(chatTabSchema),
 });
 
 export type ChatView = z.infer<typeof chatViewSchema>;

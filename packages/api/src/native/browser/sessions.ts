@@ -175,7 +175,7 @@ function launch<T>(connection: StoredConnectionRow, tabId: string, url: string, 
 export type Running = {browser: RunningBrowserRow; cdpUrl: string};
 
 // A new tab, `whose` says, in a browser of its own, on no page.
-function startTab(connection: StoredConnectionRow, whose: Pick<NewBrowserSession, 'agentId' | 'taskId' | 'controller'>): Promise<Result<Running, ApiError>> {
+function startTab(connection: StoredConnectionRow, whose: Pick<NewBrowserSession, 'agentId' | 'taskId' | 'threadId' | 'controller'>): Promise<Result<Running, ApiError>> {
 	return Do(async ($) => {
 		const id = randomBytes(10).toString('hex');
 		const started = $(
@@ -343,8 +343,17 @@ export function closeBrowsers(connectionId: string): Promise<Result<void, ApiErr
 }
 
 // What the tab's task is called, for the person and the agent; null for none, or one since deleted.
-function taskTitle(connection: StoredConnectionRow, browser: BrowserSessionRow): Promise<Result<string | null, ApiError>> {
-	return Do(async ($) => (browser.taskId === null ? null : ($(await getHoldingTask(connection.orgId, browser.taskId))?.title ?? null)));
+function taskTitle(browser: BrowserSessionRow): Promise<Result<string | null, ApiError>> {
+	return Do(async ($) => (browser.taskId === null ? null : ($(await getHoldingTask(browser.orgId, browser.taskId))?.title ?? null)));
+}
+
+/** A tab as the person is shown it: whose, for which task and why, and where it was last seen. */
+export function tabView(browser: BrowserSessionRow): Promise<Result<BrowserTabView, ApiError>> {
+	return Do(async ($) => {
+		const {id, controller, reason, url, title} = browser;
+		const task = $(await taskTitle(browser));
+		return {id, controller, agentsTab: browser.agentId !== null, task, reason, url, title, asleep: browser.state === 'asleep'};
+	});
 }
 
 /** The profile's tabs as the person is shown them, the first opened first, each where it was last seen. */
@@ -352,9 +361,7 @@ export function browserView(connection: StoredConnectionRow): Promise<Result<Bro
 	return Do(async ($) => {
 		const tabs: BrowserTabView[] = [];
 		for (const browser of $(await listBrowsers(connection.id))) {
-			const {id, controller, reason, url, title} = browser;
-			const task = $(await taskTitle(connection, browser));
-			tabs.push({id, controller, agentsTab: browser.agentId !== null, task, reason, url, title, asleep: browser.state === 'asleep'});
+			tabs.push($(await tabView(browser)));
 		}
 		return {tabs};
 	});
@@ -362,7 +369,7 @@ export function browserView(connection: StoredConnectionRow): Promise<Result<Bro
 
 /** A tab of the person's own, on a blank page, to sign in to sites in through its live view. */
 export function openTabForPerson(connection: StoredConnectionRow): Promise<Result<{id: string}, ApiError>> {
-	return Do(async ($) => ({id: $(await startTab(connection, {agentId: null, taskId: null, controller: 'person'})).browser.id}));
+	return Do(async ($) => ({id: $(await startTab(connection, {agentId: null, taskId: null, threadId: null, controller: 'person'})).browser.id}));
 }
 
 // Why the person doesn't drive the tab: closed, or an agent's; null where they do, their own or an agent's handed over or taken.
@@ -526,9 +533,9 @@ export function noSuchTab(tabId: string): ApiError {
 // with why, so the agent waits for the person; or taken by them, so it goes on elsewhere meanwhile.
 // `told`, the caller's thread is told when the person is done with it (waiting.ts); otherwise the
 // person is to say so.
-function personsNowError(connection: StoredConnectionRow, browser: BrowserSessionRow, told: boolean): Promise<Result<ApiError, ApiError>> {
+function personsNowError(browser: BrowserSessionRow, told: boolean): Promise<Result<ApiError, ApiError>> {
 	return Do(async ($) => {
-		const task = $(await taskTitle(connection, browser));
+		const task = $(await taskTitle(browser));
 		const by = task === null ? '' : ` for the task “${task}”`;
 		if (browser.reason === null) {
 			const after = told
@@ -545,10 +552,10 @@ function personsNowError(connection: StoredConnectionRow, browser: BrowserSessio
 
 // Refused the agent's tab the person has: its thread noted as waiting on it, where it has one and
 // none waits yet, so the refusal says whether it is told when they are done.
-function refusedWhilePersons(connection: StoredConnectionRow, browser: BrowserSessionRow, user: TabUser): Promise<Result<ApiError, ApiError>> {
+function refusedWhilePersons(browser: BrowserSessionRow, user: TabUser): Promise<Result<ApiError, ApiError>> {
 	return Do(async ($) => {
 		const told = $(await waitOnTab(browser, user));
-		return $(await personsNowError(connection, browser, told));
+		return $(await personsNowError(browser, told));
 	});
 }
 
@@ -560,7 +567,7 @@ function agentsTab(connection: StoredConnectionRow, user: TabUser, tabId: string
 			return $(Err(noSuchTab(tabId)));
 		}
 		if (browser.controller === 'person') {
-			return $(Err($(await refusedWhilePersons(connection, browser, user))));
+			return $(Err($(await refusedWhilePersons(browser, user))));
 		}
 		return browser;
 	});
@@ -621,11 +628,13 @@ export function inAgentsTab<T>(connection: StoredConnectionRow, user: TabUser, t
 
 /**
  * What `use` came to in a new tab of the agent's, for the task it is opened for, in a browser of its
- * own; one `use` fails in is closed again, the agent never having had its id.
+ * own, noting the opener's thread, where it has one, for its chat to show it (chat-tabs.ts); one
+ * `use` fails in is closed again, the agent never having had its id.
  */
 export function inNewTab<T>(connection: StoredConnectionRow, opener: TabUser, use: (tab: AgentTab) => Promise<Result<T, ApiError>>): Promise<Result<T, ApiError>> {
 	return Do(async ($) => {
-		const started = $(await startTab(connection, {...opener, controller: 'agent'}));
+		const threadId = $(await callersThread(opener));
+		const started = $(await startTab(connection, {...opener, threadId, controller: 'agent'}));
 		const used = await inTab({...started, woke: false}, use);
 		if (used.isErr()) {
 			await closeTab(started.browser, {}, false);
@@ -660,7 +669,7 @@ export function closeAgentsTab(connection: StoredConnectionRow, user: TabUser, t
 			return false;
 		}
 		if (browser.controller === 'person') {
-			return $(Err($(await refusedWhilePersons(connection, browser, user))));
+			return $(Err($(await refusedWhilePersons(browser, user))));
 		}
 		return $(await closeTab(browser, {controller: 'agent'}, true));
 	});

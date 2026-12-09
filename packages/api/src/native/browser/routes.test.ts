@@ -126,6 +126,7 @@ async function tasksBrowser(url: string, reason: string | null = null) {
 			connectionId: 'profile-1',
 			agentId: 'agent-1',
 			taskId: 'task-1',
+			threadId: null,
 			controller: 'agent',
 			backendId: 'fake',
 			backendRef: ref,

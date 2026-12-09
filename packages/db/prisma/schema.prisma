@@ -903,6 +903,11 @@ model BrowserSession {
   // had it, woken as they give it back or close it. None for an agent with no thread here, as one
   // over MCP, and none once told.
   wakeThreadId String?
+  // The built-in agent's thread whose call opened it (AgentThread; as a column, as taskId is): a
+  // sub-agent of a member's chat, or the chat itself, so the chat shows it where it was opened,
+  // however its task is made anew. None for the person's own, or an agent's with no thread here,
+  // as one over MCP.
+  threadId     String?
 
   createdAt DateTime @default(now())
 
@@ -913,6 +918,7 @@ model BrowserSession {
   @@index([orgId])
   @@index([connectionId])
   @@index([agentId])
+  @@index([threadId])
   @@index([state, lastUsedAt])
 }
 

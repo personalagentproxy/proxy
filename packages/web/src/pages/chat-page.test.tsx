@@ -5,6 +5,7 @@ import type {
 	ChatAttachment,
 	ChatMessage,
 	ChatPersona,
+	ChatTab,
 	ChatView,
 } from '@proxy/contracts/harness';
 import {ATTACHMENT_MARK} from '@proxy/utils/harness';
@@ -80,6 +81,7 @@ function chat(
 		alerts: 0,
 		draft: null,
 		draftAttachments: [],
+		tabs: [],
 		...over,
 	};
 }
@@ -1242,5 +1244,219 @@ describe('ChatPage', () => {
 			fireEvent.click(within(viewer).getByRole('button', {name: 'Close'}));
 			await waitFor(() => expect(viewer.isConnected).toBe(false));
 		});
+	});
+	describe('the browser tabs it browses in', () => {
+		// Said at a time of its own, minutes past ten.
+		const saidAt = (id: string, kind: ChatMessage['kind'], text: string, minute: number) => ({
+			...said(id, kind, text),
+			at: `2026-10-21T10:${String(minute).padStart(2, '0')}:00.000Z`,
+		});
+		// A tab of the person's profile the agent browses in for the chat, opened minutes past ten.
+		const tabAt = (id: string, minute: number, over: Partial<ChatTab> = {}): ChatTab => ({
+			id,
+			connectionId: 'profile-1',
+			controller: 'agent',
+			agentsTab: true,
+			task: 'Book a table for Friday',
+			reason: null,
+			url: 'https://tables.example.com/book',
+			title: 'Book a table',
+			asleep: false,
+			at: `2026-10-21T10:${String(minute).padStart(2, '0')}:00.000Z`,
+			...over,
+		});
+		const booking = [
+			saidAt('m1', 'person', 'Book a table for Friday', 0),
+			saidAt('m2', 'assistant', 'Booked it for 8pm.', 10),
+		];
+		const waiting = tabAt('tab-2', 4, {
+			controller: 'person',
+			reason: 'Sign in to the booking site, then press Done.',
+			title: 'Sign in',
+		});
+		const cards = (log: HTMLElement) =>
+			[...log.querySelectorAll<HTMLElement>('[data-tab-card]')].map((card) => [
+				card.dataset.tabCard,
+				card.textContent,
+			]);
+		// Whether `first` comes before `then` in the page.
+		const before = (first: Element, then: Element) =>
+			(first.compareDocumentPosition(then) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+		const popup = () => within(screen.getByRole('dialog'));
+		// Waits for the popup to close, looking again every 25ms for a second at most: Testing
+		// Library's waitFor never returns while base-ui's dialog closes under happy-dom.
+		async function popupClosed() {
+			for (let tries = 0; tries < 40 && screen.queryByRole('dialog') !== null; tries += 1) {
+				await act(() => new Promise((resolve) => setTimeout(resolve, 25)));
+			}
+			expect(screen.queryByRole('dialog')).toBeNull();
+		}
+
+		test('each sits where it was opened among what was said, saying where it stands, with Open', async () => {
+			renderChatPage({
+				views: {
+					general: chat(general, booking, {
+						tabs: [
+							tabAt('tab-1', 2),
+							tabAt('tab-3', 3, {asleep: true, url: 'https://maps.example.com/', title: 'Map'}),
+							tabAt('tab-4', 12, {controller: 'person', title: 'Menu'}),
+						],
+					}),
+				},
+			});
+
+			const log = await screen.findByLabelText('Chat');
+			expect(cards(log)).toEqual([
+				['working', 'Book a tableBrowsing · tables.example.comOpen'],
+				['asleep', 'MapAsleep · maps.example.comOpen'],
+				['taken', 'MenuYou took over · tables.example.comOpen'],
+			]);
+			const [working, , taken] = log.querySelectorAll('[data-tab-card]');
+			const asked = within(log).getByText('Book a table for Friday');
+			const answered = within(log).getByText('Booked it for 8pm.');
+			expect(before(asked, working!)).toBe(true);
+			expect(before(working!, answered)).toBe(true);
+			expect(before(answered, taken!)).toBe(true);
+			expect(within(log).getAllByRole('button', {name: /^Open /})).toHaveLength(3);
+			expect(log.querySelector('.text-attention, .bg-attention')).toBeNull();
+		});
+
+		test('one handed to the person needs them, with what the agent asked, Take over, Done and Skip', async () => {
+			renderChatPage({views: {general: chat(general, booking, {tabs: [waiting]})}});
+
+			const log = await screen.findByLabelText('Chat');
+			const card = within(log).getByRole('region', {name: 'Needs you'});
+			expect(card.dataset.tabCard).toBe('waiting');
+			expect(card.getAttribute('aria-describedby')).toBe(
+				within(card).getByText('Sign in to the booking site, then press Done.').id,
+			);
+			expect(within(card).getByText('Needs you').className).toContain('text-attention');
+			expect(within(card).getByText('Sign in · tables.example.com')).toBeTruthy();
+			expect(
+				within(card)
+					.getAllByRole('button')
+					.map((button) => button.textContent),
+			).toEqual(['Skip', 'Done', 'Take over']);
+		});
+
+		test('Done gives it back, Skip and Done held back meanwhile, and the card shows the tab as it is after', async () => {
+			let answer: (response: Response) => void = () => undefined;
+			answering((url, init) =>
+				url.endsWith('/tabs/tab-2/done') && init?.method === 'POST'
+					? new Promise<Response>((resolve) => {
+							answer = resolve;
+						})
+					: null,
+			);
+			renderChatPage({views: {general: chat(general, booking, {tabs: [waiting]})}});
+			const card = within(await screen.findByLabelText('Chat')).getByRole('region', {
+				name: 'Needs you',
+			});
+
+			fireEvent.click(within(card).getByRole('button', {name: 'Done'}));
+			const giving = await within(card).findByRole('button', {name: 'Giving it back…'});
+			expect(giving.hasAttribute('disabled')).toBe(true);
+			expect(within(card).getByRole('button', {name: 'Skip'}).hasAttribute('disabled')).toBe(true);
+			expect(fetchMock).toHaveBeenCalledWith(
+				'/api/orgs/acme/connections/profile-1/browser/tabs/tab-2/done',
+				expect.objectContaining({method: 'POST'}),
+			);
+
+			served.general = chat(general, booking, {
+				tabs: [{...waiting, controller: 'agent', reason: null}],
+			});
+			await act(async () => {
+				answer(new Response(null, {status: 204}));
+			});
+			const log = screen.getByLabelText('Chat');
+			await waitFor(() =>
+				expect(cards(log)).toEqual([['working', 'Sign inBrowsing · tables.example.comOpen']]),
+			);
+		});
+
+		test('Skip gives it back without doing it, by its own route', async () => {
+			renderChatPage({views: {general: chat(general, booking, {tabs: [waiting]})}});
+			const card = within(await screen.findByLabelText('Chat')).getByRole('region', {
+				name: 'Needs you',
+			});
+			served.general = chat(general, booking, {
+				tabs: [{...waiting, controller: 'agent', reason: null}],
+			});
+
+			fireEvent.click(within(card).getByRole('button', {name: 'Skip'}));
+			await waitFor(() =>
+				expect(fetchMock).toHaveBeenCalledWith(
+					'/api/orgs/acme/connections/profile-1/browser/tabs/tab-2/skip',
+					expect.objectContaining({method: 'POST'}),
+				),
+			);
+			const log = screen.getByLabelText('Chat');
+			await waitFor(() => expect(cards(log)[0]?.[0]).toBe('working'));
+		});
+
+		test('a step the api refuses says why on its card', async () => {
+			answering((url) =>
+				url.endsWith('/tabs/tab-2/skip')
+					? Promise.resolve(
+							Response.json(
+								{kind: 'conflict', message: 'The agent has the tab again.'},
+								{status: 409},
+							),
+						)
+					: null,
+			);
+			renderChatPage({views: {general: chat(general, booking, {tabs: [waiting]})}});
+			const card = within(await screen.findByLabelText('Chat')).getByRole('region', {
+				name: 'Needs you',
+			});
+
+			fireEvent.click(within(card).getByRole('button', {name: 'Skip'}));
+			expect((await within(card).findByRole('alert')).textContent).toContain(
+				'The agent has the tab again.',
+			);
+			expect(within(card).getByRole('button', {name: 'Skip'}).hasAttribute('disabled')).toBe(false);
+		});
+
+		test('Open opens the tab in the popup over the chat, watching it; Take over opens one handed over, the person’s to drive', async () => {
+			const {router} = renderChatPage({
+				views: {general: chat(general, booking, {tabs: [tabAt('tab-1', 2), waiting]})},
+			});
+			const log = await screen.findByLabelText('Chat');
+
+			fireEvent.click(within(log).getByRole('button', {name: 'Open Book a table'}));
+			expect(await screen.findByRole('dialog')).toBeTruthy();
+			expect(
+				popup().getByText('tables.example.com · Agent working · Book a table for Friday'),
+			).toBeTruthy();
+			expect(popup().getByText('Watching')).toBeTruthy();
+			expect(popup().getByRole('button', {name: 'Take control'})).toBeTruthy();
+			expect(router.state.location.pathname).toBe('/acme/chat/general');
+			fireEvent.click(popup().getByRole('button', {name: 'Minimize'}));
+			await popupClosed();
+
+			const card = within(log).getByRole('region', {name: 'Needs you'});
+			fireEvent.click(within(card).getByRole('button', {name: 'Take over'}));
+			expect(await screen.findByText('You’re in control')).toBeTruthy();
+			expect(popup().getByRole('button', {name: 'Done'})).toBeTruthy();
+			expect(popup().getByRole('button', {name: 'Skip'})).toBeTruthy();
+		});
+
+		test('one closed is gone from the chat as it is read again', async () => {
+			renderChatPage({
+				views: {
+					general: chat(general, booking, {
+						state: {kind: 'working'},
+						busy: true,
+						tabs: [tabAt('tab-1', 2)],
+					}),
+				},
+			});
+			const log = await screen.findByLabelText('Chat');
+			expect(cards(log)).toHaveLength(1);
+
+			served.general = chat(general, booking, {state: {kind: 'working'}, busy: true});
+			await act(() => new Promise((resolve) => setTimeout(resolve, 1500)));
+			expect(cards(log)).toEqual([]);
+		}, 10000);
 	});
 });

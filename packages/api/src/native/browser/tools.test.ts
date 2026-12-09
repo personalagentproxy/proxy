@@ -204,6 +204,21 @@ describe('opening a page', () => {
 		expect(readPage.mock.calls.map(([, part]) => part)).toEqual([1]);
 	});
 
+	test('a new tab notes the thread whose call opened it, a sub-agent’s, for its chat to show it; one an MCP client opens, none', async () => {
+		const bySubAgent = await newTab('https://shop.example.com/', {taskId: 'task-3'});
+		const byClient = await newTab('https://shop.example.com/');
+		const own = (await openTabForPerson({...profile})).unwrap().id;
+
+		expect(rows.browsers.get(bySubAgent)?.threadId).toBe('sub-agent-3');
+		expect(rows.browsers.get(byClient)?.threadId).toBeNull();
+		expect(rows.browsers.get(own)?.threadId).toBeNull();
+		// Its task made anew later, the tab still notes the thread.
+		threads.set('agent-1/task-4', 'sub-agent-3');
+		(await runBrowserRead(run({tab: bySubAgent}, {taskId: 'task-4'}))).unwrap();
+		expect(rows.browsers.get(bySubAgent)).toMatchObject({taskId: 'task-3', threadId: 'sub-agent-3'});
+		threads.delete('agent-1/task-4');
+	});
+
 	test('a new tab’s answer says once where the person can watch it, where the server has an address of its own', async () => {
 		mockEnv.APP_URL = 'https://app.example.com';
 		const answer = (await runBrowserOpen(run({url: 'https://shop.example.com/account'}))).unwrap();

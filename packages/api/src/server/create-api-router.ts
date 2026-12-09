@@ -30,6 +30,7 @@ import {handleGitHubApiRoute, handleGitHubGitRoute, handleGitHubIdentityRoute} f
 import {handleCliCallRoute} from '../cli/route';
 import {handleEditCustomMcpServerRoute, handleGetCustomMcpServerRoute, handleRefreshCustomMcpToolsRoute} from '../connections/custom/route';
 import {handleGitHubInstallationsRoute} from '../connections/github/route';
+import {chatTabs} from '../native/browser/chat-tabs';
 import {handleCloseTabRoute, handleFinishTabRoute, handleGetBrowserRoute, handleOpenTabRoute, handleSkipTabRoute, handleTakeTabRoute} from '../native/browser/routes';
 import type {ApiIntegration} from '../connections/integration';
 import {apiIntegrations} from '../connections/integrations';
@@ -299,7 +300,7 @@ export function createApiRouter(): express.Router {
 	// The Chat page: the organization's built-in agents and the member's chats with them, each one
 	// conversation. Nothing here runs the model: the worker in each api instance does
 	// (harness/worker.ts); a message queues its work.
-	const chat = chatRoutes(harnessStore, serverHarnesses, chatFiles);
+	const chat = chatRoutes(harnessStore, serverHarnesses, chatFiles, chatTabs);
 	org.get('/chat/personas', withAuthResult('List personas route', chat.handleListPersonasRoute));
 	org.get('/chat/answers', withAuthResult('List answers route', chat.handleListAnswersRoute));
 	org.post('/chat/personas', withAuthResult('Create persona route', chat.handleCreatePersonaRoute));
