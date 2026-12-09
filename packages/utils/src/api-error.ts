@@ -5,7 +5,8 @@ export type ApiError =
 	| {kind: 'not_found'; statusCode: 404; resource: string; id?: string; message?: string}
 	// `message`, where there is one, says how to sign in again, as for a sandbox command's expired token.
 	| {kind: 'unauthenticated'; statusCode: 401; message?: string}
-	| {kind: 'forbidden'; statusCode: 403}
+	// `message`, where there is one, says what isn't allowed and who can allow it, as to an agent.
+	| {kind: 'forbidden'; statusCode: 403; message?: string}
 	| {kind: 'conflict'; statusCode: 409; message: string}
 	| {kind: 'internal_error'; statusCode: 500; cause: unknown}
 	| {kind: 'db_error'; statusCode: 500; cause: unknown}
@@ -38,7 +39,10 @@ export const ApiErr = {
 		message === undefined
 			? {kind: 'unauthenticated', statusCode: 401}
 			: {kind: 'unauthenticated', statusCode: 401, message},
-	forbidden: (): ApiError => ({kind: 'forbidden', statusCode: 403}),
+	forbidden: (message?: string): ApiError =>
+		message === undefined
+			? {kind: 'forbidden', statusCode: 403}
+			: {kind: 'forbidden', statusCode: 403, message},
 	conflict: (message: string): ApiError => ({kind: 'conflict', statusCode: 409, message}),
 	internalError: (cause: unknown): ApiError => ({kind: 'internal_error', statusCode: 500, cause}),
 	dbError: (cause: unknown): ApiError => ({kind: 'db_error', statusCode: 500, cause}),

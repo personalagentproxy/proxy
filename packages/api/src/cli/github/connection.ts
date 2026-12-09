@@ -1,12 +1,12 @@
 import {Err, type Result} from 'ts-results-es';
 
 import {ApiErr, type ApiError, Do} from '@proxy/utils';
-import type {AgentRow} from '@proxy/db/agent';
+import type {AgentRow, SignedInAgent} from '@proxy/db/agent';
 import {type ConnectionRow, listConnectionsWithCredential} from '@proxy/db/connection';
 import {PAP_CONNECTION_HEADER} from '@proxy/contracts/cli-github';
 import type {Integration} from '@proxy/integrations';
 
-import {actionRefusal, actionsOf, agentViewer, requireAgent} from '../../agent-side/tools';
+import {actionRefusal, actionsOf, agentViewer, firstOff, permissionsAt, requireAgent} from '../../agent-side/tools';
 import {unavailableActions} from '../../connections/unavailable';
 import {loadConnection} from '../../records/target';
 import {integrationOf} from '../../utils/connection-actions';
@@ -21,6 +21,7 @@ import type {CliCaller} from '../authenticate';
  */
 
 export type GitHubTarget = {
+	signedIn: SignedInAgent;
 	agent: AgentRow;
 	connection: ConnectionRow & {credential: string | null};
 	integration: Integration;
@@ -33,9 +34,9 @@ const GITHUB = 'github';
 
 const NAME_ONE = `Name one with pap --connection <id> git … or pap --connection <id> gh …, which send it as the ${PAP_CONNECTION_HEADER} header.`;
 
-function targetOf(agent: AgentRow, connection: ConnectionRow & {credential: string | null}, integration: Integration): GitHubTarget {
+function targetOf(signedIn: SignedInAgent, agent: AgentRow, connection: ConnectionRow & {credential: string | null}, integration: Integration): GitHubTarget {
 	const unavailable = unavailableActions(connection);
-	return {agent, connection, integration, actions: actionsOf(agent, connection, integration, unavailable), unavailable};
+	return {signedIn, agent, connection, integration, actions: actionsOf(agent, connection, integration, unavailable), unavailable};
 }
 
 function namedTarget(caller: CliCaller, agent: AgentRow, connectionId: string): Promise<Result<GitHubTarget, ApiError>> {
@@ -44,7 +45,7 @@ function namedTarget(caller: CliCaller, agent: AgentRow, connectionId: string): 
 		if (integration.id !== GITHUB) {
 			return $(Err(ApiErr.validationError(`${connectionId} is ${integration.name}, not GitHub: name a GitHub connection, or none to use your only one.`)));
 		}
-		return targetOf(agent, connection, integration);
+		return targetOf(caller.agent, agent, connection, integration);
 	});
 }
 
@@ -54,7 +55,7 @@ function onlyTarget(caller: CliCaller, agent: AgentRow): Promise<Result<GitHubTa
 	return Do(async ($) => {
 		const reached = $(await listConnectionsWithCredential(agentViewer(caller.agent))).flatMap((connection) => {
 			const integration = connection.integrationId === GITHUB ? integrationOf(connection) : undefined;
-			return integration ? [targetOf(agent, connection, integration)] : [];
+			return integration ? [targetOf(caller.agent, agent, connection, integration)] : [];
 		});
 		const usable = reached.filter((target) => target.actions.length > 0);
 		const candidates = usable.length > 0 ? usable : reached;
@@ -79,27 +80,17 @@ export function githubTarget(caller: CliCaller, named: string | undefined): Prom
 	});
 }
 
-// The action to name for `actionId` being off: where it only counts with another, as Push with
-// Read and Push to the default branch with Push, the furthest of those that is off, else itself.
-function firstOff(integration: Integration, actions: string[], actionId: string, seen: string[]): string {
-	const required = integration.actions.find((action) => action.id === actionId)?.requires;
-	if (required === undefined || seen.includes(required) || actions.includes(required)) {
-		return actionId;
-	}
-	return firstOff(integration, actions, required, [...seen, actionId]);
-}
-
 /**
  * Why the agent can't take `actionId` on the connection, in words for a model: what the sign-in
  * didn't cover, or the action it doesn't have, with what needed it.
  */
 export function refusalMessage(target: GitHubTarget, actionId: string, neededFor: string): string {
-	const {integration, agent, connection, unavailable, actions} = target;
-	const refused = actionRefusal(integration, agent, connection, unavailable, actionId);
+	const {signedIn, integration, agent, connection, unavailable, actions} = target;
+	const refused = actionRefusal(signedIn, integration, agent, connection, unavailable, actionId);
 	if (refused.kind !== 'forbidden' && 'message' in refused && refused.message) {
 		return refused.message;
 	}
-	const missing = firstOff(integration, actions, actionId, []);
+	const missing = firstOff(integration, actions, actionId);
 	const label = integration.actions.find((action) => action.id === missing)?.label ?? missing;
-	return `Not allowed: ${label} (${missing}), which ${neededFor} needs, on GitHub connection ${connection.id}. The person who made this login can allow it.`;
+	return `Not allowed: ${label} (${missing}), which ${neededFor} needs, on GitHub connection ${connection.id}. Ask the person to turn it on ${permissionsAt(signedIn)}.`;
 }

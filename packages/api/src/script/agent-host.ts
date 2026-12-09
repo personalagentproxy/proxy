@@ -121,6 +121,9 @@ export function agentErrorMessage(error: ApiError, via: ScriptVia, tool?: string
 	if (error.kind === 'not_found') {
 		return `No ${error.resource}${error.id ? ` ${error.id}` : ''}.`;
 	}
+	if (error.kind === 'forbidden' && error.message) {
+		return error.message;
+	}
 	if (error.kind === 'forbidden') {
 		return `Not allowed: ${tool ?? 'that'}. The person who made this login can allow it.`;
 	}
@@ -218,8 +221,7 @@ function answer(signedIn: SignedInAgent, options: HostOptions, state: HostState,
 			}
 			// The task first, as asking the server changes what the connection keeps.
 			$(await requireOpenTask(signedIn, taskId));
-			const {tools, notAllowed} = $(await refreshAgentTools(signedIn, connection));
-			return {tools: tools.map(toolSummary), notAllowed};
+			return $(await refreshAgentTools(signedIn, connection)).map(toolSummary);
 		}
 		const [connection, tool, params] = $(argsOf(options.via, method, ARGS.call, args));
 		if (!options.sandboxes) {

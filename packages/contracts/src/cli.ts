@@ -24,9 +24,10 @@ export {
  * arguments as a script passes them:
  * - `{method: 'connections', args: []}`: the connections the agent can use, a sandbox's own
  *   Sandboxes connection left out.
- * - `{method: 'tools', args: [connection]}`: a connection's tools.
+ * - `{method: 'tools', args: [connection]}`: a connection's tools, each the agent can't run with
+ *   `off`, why, in place of its params.
  * - `{method: 'refreshTools', args: [connection]}`: a custom MCP server's tools asked for again,
- *   `{tools, notAllowed}`: those the agent has now, and the names of the rest.
+ *   answered as `tools`.
  * - `{method: 'call', args: [connection, tool, params?]}`: runs a tool, logged under the token's task.
  * - `{method: 'feedback', args: [{message, connection?, tool?}]}`: feedback for the makers.
  * - `{method: 'upload', args: []}`: a URL to PUT files to, each made a blob of the agent's

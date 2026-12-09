@@ -56,9 +56,9 @@ export function scriptToolDescription(via: 'mcp' | 'web' | 'harness'): string {
 					'pap.startTask({title, goal}) → {task}: what you will do for the person; `goal` without their private details. The script’s later calls are for it, and this page sends it with your later scripts until you finish it or start another.',
 				]
 			: []),
-		'pap.connections() → [{connection, integration, name?, account, shared, can}]',
-		'pap.tools(connection) → [{name, description, params}], params as JSON Schema',
-		'pap.refreshTools(connection) → {tools, notAllowed}: asks a custom MCP server for its tools again, when they seem out of date; notAllowed names the ones the person hasn’t turned on for you.',
+		'pap.connections() → [{connection, integration, name?, account, shared, can, off?}]: off, what you can’t do with it yet',
+		'pap.tools(connection) → [{name, description, params} | {name, description, off}], params as JSON Schema; a tool with off is there but not allowed, off saying why. Ask the person to allow it rather than work around it.',
+		'pap.refreshTools(connection) → the tools, as pap.tools: asks a custom MCP server for its tools again, when they seem out of date.',
 		'pap.call(connection, tool, params?) → what the tool answers',
 		...(withTasks ? ['pap.finishTask({outcome?}): ends the task, saying what was done.'] : []),
 		'pap.feedback({message, connection?, tool?}): tells the makers of Personal Agent Proxy what didn’t work as expected.',
@@ -234,12 +234,12 @@ export function agentInstructions(signedIn: SignedInAgent, flow: string, folder?
 		const appUrl = $(requireAppUrl());
 		const {connections} = $(await listAgentConnections(signedIn));
 		const lines = connections.map((connection) => {
-			const {integration, account, can} = connectionSummary(connection);
+			const {integration, account, can, off} = connectionSummary(connection);
 			const called = connection.name === null ? `${integration} (${account})` : `${connection.name} (${integration}, ${account})`;
 			if (connection.signInNeeded) {
 				return `- ${connection.id}: ${called}${connection.shared ? ', shared' : ''}: not signed in, so nothing can be done with it until whoever connected it signs in again at ${appUrl}/${signedIn.orgSlug}/connections/${connection.id}. If the person asks for something from it, tell them so.`;
 			}
-			return `- ${connection.id}: ${called}${connection.shared ? ', shared' : ''}: ${can}`;
+			return `- ${connection.id}: ${called}${connection.shared ? ', shared' : ''}: ${can}${off ? `; not allowed yet: ${off}` : ''}`;
 		});
 		return [
 			`You are ${signedIn.name}, signed in to Personal Agent Proxy, which holds the person’s accounts and lets you do what they allowed.`,

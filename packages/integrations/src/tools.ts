@@ -353,11 +353,12 @@ export function findTool(integration: Integration, name: string): Tool | undefin
 	return integrationTools(integration).find((tool) => tool.name === name);
 }
 
-/** The tools the actions allow, as `effectiveActions` gives them for an agent. */
-export function allowedTools(integration: Integration, actions: string[]): Tool[] {
-	return integrationTools(integration).filter(
-		(tool) =>
-			actions.includes(tool.action) &&
-			(tool.requires === undefined || actions.includes(tool.requires)),
+/**
+ * The action, of those a tool needs, that `actions`, as `effectiveActions` gives them for an agent,
+ * lack: none where the agent can run it.
+ */
+export function missingAction(tool: Tool, actions: string[]): string | undefined {
+	return [tool.action, tool.requires].find(
+		(actionId) => actionId !== undefined && !actions.includes(actionId),
 	);
 }

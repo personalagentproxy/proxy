@@ -22,7 +22,7 @@ export {
 	VAULT_INTEGRATION_ID,
 	VAULT_SECRETS_COLLECTION_ID,
 } from './catalog';
-export {allowedTools, findTool, integrationTools, toolName} from './tools';
+export {findTool, integrationTools, missingAction, toolName} from './tools';
 export type {
 	ApiTool,
 	CollectionTool,
