@@ -111,7 +111,7 @@ async function answer(path: string, method: string): Promise<Response> {
 				id: 't1',
 				title: 'Plan my trip',
 				state: {kind: 'working'},
-				opener: {kind: 'person', text: '', attachments: []},
+				opener: {text: '', attachments: []},
 				latest: null,
 				latestEntryId: null,
 				messageCount: 1,

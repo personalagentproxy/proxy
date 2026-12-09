@@ -37,7 +37,7 @@ import {
 	Waiting,
 } from '@/components/app-shell';
 import {Composer, type ComposerModel} from '@/components/chat/composer';
-import {AlertsLine, InProgress, ThreadStateIcon} from '@/components/chat/thread-parts';
+import {InProgress, ThreadStateIcon} from '@/components/chat/thread-parts';
 import {ConfirmDialog} from '@/components/confirm-dialog';
 import {Dialog, DialogContent, DialogTitle} from '@proxy/ui/components/dialog';
 import {LiveHead} from '@/components/head';
@@ -663,9 +663,10 @@ function OpenChat(opened: Opened) {
 	return <Chat key={chat.persona.id} loaded={chat} harnesses={harnesses} {...opened} />;
 }
 
-// What the person said in the chat to open a thread; null for a thread something else opened.
+// What the person said in the chat to open a thread; null for one an alert opened, as alerts once
+// did.
 function openerText(thread: ChatThread): string | null {
-	return thread.opener?.kind === 'person' ? thread.opener.text : null;
+	return thread.opener?.text ?? null;
 }
 
 // One thread in the chat's list, on one line, a row opening it beside the list: an icon that turns
@@ -685,7 +686,7 @@ const ThreadItem = memo(function ThreadItem({
 	// Whether its turn ended with an answer the person hasn't opened it to see.
 	unread: boolean;
 }) {
-	const title = thread.title || (thread.opener?.kind === 'event' ? thread.opener.text : 'Thread');
+	const title = thread.title || 'Thread';
 	return (
 		<div
 			className={cn(
@@ -734,11 +735,10 @@ function inOrder(threads: ChatThread[], fresher: ChatThread | null): ChatThread[
 }
 
 // The person's chat with one of the personas they see, as a second sidebar beside the thread open:
-// its threads, the newest on top, read again while one of them is in progress, under them the
-// chat's own alerts, those that open a thread of their own each time, as a line to the Alerts page
-// showing them, and at its foot the button that starts a new task. While no thread is open, the
-// box that starts one is in the thread's place (`newTaskSlot`): what is sent there shows at once
-// on top of the list, before the server has it, and opens as the server has it. Each thread's agent
+// its threads, the newest on top, read again while one of them is in progress, and at its foot the
+// button that starts a new task. While no thread is open, the box that starts one is in the
+// thread's place (`newTaskSlot`): what is sent there shows at once on top of the list, before the
+// server has it, and opens as the server has it. Each thread's agent
 // acts as the person through the organization's built-in login, whose calls go through the same
 // gate as any agent's, so its activity is in the log by the thread's task.
 const Chat = memo(function Chat({
@@ -844,7 +844,7 @@ const Chat = memo(function Chat({
 			id: key,
 			title: preview(message),
 			state: {kind: 'working'},
-			opener: {kind: 'person', text: message, attachments: files},
+			opener: {text: message, attachments: files},
 			latest: null,
 			latestEntryId: null,
 			messageCount: 1,
@@ -905,14 +905,6 @@ const Chat = memo(function Chat({
 						);
 					})}
 				</ul>
-				{loaded.alerts > 0 && (
-					<div className="px-2 pt-2">
-						<AlertsLine
-							count={loaded.alerts}
-							to={`/${org}/alerts?chat=${encodeURIComponent(personaId)}`}
-						/>
-					</div>
-				)}
 			</nav>
 			<div className="flex shrink-0 p-2">
 				<AddButton

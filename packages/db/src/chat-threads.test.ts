@@ -551,7 +551,7 @@ describe.skipIf(!databaseUrl)('a chat’s threads, against the database', () => 
 		unwrap(
 			await completeSetAlert(
 				{jobId: tool.id, workerId: 'worker-al', threadId: thread.id, callId: 'c1'},
-				{kind: 'time', opens: 'this_thread', title: 'Pricing review', brief: 'Remind them.', at},
+				{kind: 'time', title: 'Pricing review', brief: 'Remind them.', at, every: null},
 				(made) => `Set ${made.id}.`,
 				readyForInference,
 			),
@@ -572,7 +572,7 @@ describe.skipIf(!databaseUrl)('a chat’s threads, against the database', () => 
 		// The member's alerts have it, with the thread it was set in, where it comes, and whom with.
 		const alerts = unwrap(await listMemberAlerts(orgId, userId));
 		expect(
-			alerts.map((one) => [one.threadId, one.title, one.thread?.title, one.persona.id]),
+			alerts.map((one) => [one.threadId, one.title, one.thread.title, one.persona.id]),
 		).toEqual([
 			[thread.id, 'Pricing review', 'Remind me about the pricing review tomorrow', chat.personaId],
 		]);
@@ -582,12 +582,7 @@ describe.skipIf(!databaseUrl)('a chat’s threads, against the database', () => 
 		}
 		expect(
 			unwrap(
-				await fireAlert(
-					alert,
-					{text: 'The alert “Pricing review” is due now.', opening: null},
-					null,
-					readyForInference,
-				),
+				await fireAlert(alert, 'The alert “Pricing review” is due now.', null, readyForInference),
 			),
 		).toBe(true);
 		expect(unwrap(await listEntries(thread.id)).at(-1)).toMatchObject({

@@ -88,10 +88,9 @@ function alertToSet(store: ToolAnswerStore, thread: ThreadRow, spec: AlertSpec):
 	});
 }
 
-/** How a set_alert call is answered, with the alert it set and where it comes. */
+/** How a set_alert call is answered, with the alert it set. */
 export function setText(alert: AlertRow): string {
-	const where = alert.threadId === null ? 'It opens a new thread each time it comes.' : 'It comes to this thread.';
-	return `Set the alert ${describeAlert(alert)}. ${where}`;
+	return `Set the alert ${describeAlert(alert)}. It comes to this thread.`;
 }
 
 /** A thread's alert calls: a cancel answered, of any of the member's alerts, whichever of their threads it was set in; or the alert to set, in this one. */

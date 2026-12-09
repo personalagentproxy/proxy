@@ -250,27 +250,18 @@ export type ThreadMessage = z.infer<typeof threadMessageSchema>;
 
 /**
  * One of the chat's threads, as the chat lists it: its title, a line of the message that opened
- * it, or the alert's title for one an alert opened; what it is up to (`chatThreadStateSchema`);
- * what opened it, the person's message with the files they attached, or an event's text; the start
- * of the latest thing the persona said in it, cut to a line, null before it said anything, and the
- * entry that came from, an answer or one whose step told the person something as it went; how many
- * messages it holds (`threadMessageSchema`), and when the last came; and how many of the person's
- * alerts come to it, those set in it to wake it rather than open a thread of their own.
+ * it; what it is up to (`chatThreadStateSchema`); what opened it, the person's message with the
+ * files they attached, null for one an alert opened, as alerts once did; the start of the latest
+ * thing the persona said in it, cut to a line, null before it said anything, and the entry that
+ * came from, an answer or one whose step told the person something as it went; how many messages
+ * it holds (`threadMessageSchema`), and when the last came; and how many of the person's alerts
+ * come to it, those set in it to wake it.
  */
 export const chatThreadSchema = z.object({
 	id: z.string(),
 	title: z.string(),
 	state: chatThreadStateSchema,
-	opener: z
-		.discriminatedUnion('kind', [
-			z.object({
-				kind: z.literal('person'),
-				text: z.string(),
-				attachments: z.array(chatAttachmentSchema),
-			}),
-			z.object({kind: z.literal('event'), text: z.string()}),
-		])
-		.nullable(),
+	opener: z.object({text: z.string(), attachments: z.array(chatAttachmentSchema)}).nullable(),
 	latest: z.string().nullable(),
 	latestEntryId: z.string().nullable(),
 	messageCount: z.number(),
@@ -295,8 +286,6 @@ export const chatThreadsSchema = z.object({
 	 */
 	draftAttachments: z.array(chatAttachmentSchema),
 	threads: z.array(chatThreadSchema),
-	/** How many of the person's alerts are the chat's: those that open a new thread in it each time, rather than come to one. */
-	alerts: z.number(),
 });
 
 export type ChatThreads = z.infer<typeof chatThreadsSchema>;

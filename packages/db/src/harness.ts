@@ -1394,16 +1394,10 @@ export function tellParentInline(
 	});
 }
 
-/**
- * Makes a thread in the chat, with its task, as the member's message opens one, or an alert that
- * opens new threads does; what opens it is the caller's to land. With the chat locked.
- * It runs on what its persona does now, and goes on with that until the member picks another in it.
- */
-export async function openThreadIn(
-	tx: Tx,
-	chat: ThreadRow,
-	opening: ThreadOpening,
-): Promise<ThreadRow> {
+// Makes a thread in the chat, with its task, as the member's message opens one; the message is the
+// caller's to land. With the chat locked. It runs on what its persona does now, and goes on with
+// that until the member picks another in it.
+async function openThreadIn(tx: Tx, chat: ThreadRow, opening: ThreadOpening): Promise<ThreadRow> {
 	const persona = await tx.persona.findUnique({
 		where: {id: chat.personaId},
 		select: {harness: true, chatModel: true},

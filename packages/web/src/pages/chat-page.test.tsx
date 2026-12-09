@@ -67,7 +67,7 @@ function thread(id: string, over: Partial<ChatThread> = {}): ChatThread {
 		id,
 		title: 'Pricing review with Dana',
 		state: {kind: 'stopped'},
-		opener: {kind: 'person', text: 'Move the pricing review', attachments: []},
+		opener: {text: 'Move the pricing review', attachments: []},
 		latest: 'Moved it to Thursday.',
 		latestEntryId: 'm2',
 		messageCount: 2,
@@ -83,7 +83,7 @@ function opened(text: string, attachments: ChatAttachment[] = []): ChatThread {
 	return thread('t-new', {
 		title: text,
 		state: {kind: 'working'},
-		opener: {kind: 'person', text, attachments},
+		opener: {text, attachments},
 		latest: null,
 		latestEntryId: null,
 		messageCount: 1,
@@ -102,11 +102,11 @@ function said(
 }
 
 const pricing = thread('t1');
-// One an alert opened, at work.
+// One woken by an alert set in it, at work.
 const backup = thread('t2', {
 	title: 'Morning check',
 	state: {kind: 'working'},
-	opener: {kind: 'event', text: 'Every weekday at 9:00, as you asked'},
+	opener: {text: 'Check the backups every weekday at 9:00', attachments: []},
 	latest: null,
 	latestEntryId: null,
 	messageCount: 1,
@@ -174,7 +174,6 @@ function renderChatPage({
 	open = 'general',
 	draft = null,
 	draftAttachments = [],
-	chatAlerts = 0,
 	answered = () => Promise.resolve(),
 	threadAnswered = () => Promise.resolve(),
 	initial,
@@ -191,8 +190,6 @@ function renderChatPage({
 	draft?: string | null;
 	// The files put in the open chat's box and not sent, as the server keeps them.
 	draftAttachments?: ChatThreads['draftAttachments'];
-	// How many of the open chat's alerts open threads of their own.
-	chatAlerts?: number;
 	// When the api answers for a chat: at once, unless a test holds it back.
 	answered?: (personaId: string) => Promise<void>;
 	// When the api answers for a thread: at once, unless a test holds it back.
@@ -218,7 +215,6 @@ function renderChatPage({
 									draft,
 									draftAttachments,
 									threads: listThreads(),
-									alerts: chatAlerts,
 								},
 								personas: listPersonas(),
 								harnesses,
@@ -830,7 +826,7 @@ describe('ChatPage', () => {
 		const asleep = thread('t3', {
 			title: 'Train tickets',
 			state: {kind: 'asleep', until: '2026-10-21T12:00:00Z'},
-			opener: {kind: 'person', text: 'Book the train to Porto', attachments: []},
+			opener: {text: 'Book the train to Porto', attachments: []},
 			latest: 'Waiting for the fares to drop.',
 			latestEntryId: 'm7',
 			messageCount: 1,
@@ -856,13 +852,12 @@ describe('ChatPage', () => {
 		expect(within(stopped as HTMLElement).queryByText('In progress')).toBeNull();
 		expect(within(working as HTMLElement).getByText('In progress')).toBeTruthy();
 		expect(within(sleeping as HTMLElement).getByText('In progress')).toBeTruthy();
-		// Named by its title; what opened it, what the person said or what an alert brought, is the
-		// thread's to show.
+		// Named by its title; what the person said to open it is the thread's to show.
 		expect(within(stopped as HTMLElement).getByText('Pricing review with Dana')).toBeTruthy();
 		expect(within(stopped as HTMLElement).queryByText('Move the pricing review')).toBeNull();
 		expect(within(working as HTMLElement).getByText('Morning check')).toBeTruthy();
 		expect(
-			within(working as HTMLElement).queryByText('Every weekday at 9:00, as you asked'),
+			within(working as HTMLElement).queryByText('Check the backups every weekday at 9:00'),
 		).toBeNull();
 		// One line: the latest answer is the thread's to show too.
 		expect(within(stopped as HTMLElement).queryByText('Moved it to Thursday.')).toBeNull();
@@ -916,24 +911,6 @@ describe('ChatPage', () => {
 				expect(within(screen.getByLabelText('Thread')).getByText('Thursday')).toBeTruthy(),
 			);
 			expect(screen.queryByText(/in the background/)).toBeNull();
-		});
-
-		test('the chat’s own alerts, which open threads of their own, are a line at its end to the Alerts page showing them', async () => {
-			renderChatPage({threads: [pricing], chatAlerts: 2});
-
-			const chat = await screen.findByLabelText('Tasks');
-			const line = await within(chat).findByRole('link', {
-				name: 'Watching 2 things in the background',
-			});
-			expect(line.getAttribute('href')).toBe('/acme/alerts?chat=general');
-		});
-
-		test('a chat without alerts of its own has no line for them', async () => {
-			renderChatPage({threads: [pricing]});
-
-			const chat = await screen.findByLabelText('Tasks');
-			await within(chat).findByRole('link', {name: pricing.title});
-			expect(within(chat).queryByText(/in the background/)).toBeNull();
 		});
 	});
 

@@ -82,15 +82,6 @@ export function threadOpening(chat: ThreadRow, said: {text: string; files: strin
 	return {title, task: taskFor(chat, {title, goal: words === '' ? title : cut(withFileNames(said.text, said.files), MAX_TASK_TEXT)})};
 }
 
-/**
- * A thread as an alert that opens new threads opens one in the chat: titled `title`, cut, the
- * alert's or the record's that came; its task the alert's work, its brief the goal.
- */
-export function alertOpening(chat: ThreadRow, alert: {title: string; brief: string}): ThreadOpening {
-	const title = cut(folded(alert.title), MAX_THREAD_TITLE);
-	return {title, task: taskFor(chat, {title, goal: cut(alert.brief, MAX_TASK_TEXT)})};
-}
-
 /** What a sub-agent's answer is followed by when it stops, so the thread's agent knows it did and how to go on. */
 export const STOPPED_NOTE = '(It has stopped; a message takes it up again.)';
 

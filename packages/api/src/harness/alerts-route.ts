@@ -34,12 +34,9 @@ function toAlert(alert: MemberAlertRow, connections: Map<string, ConnectionRow>)
 		title: alert.title,
 		brief: alert.brief,
 		persona: {id: alert.persona.id, name: alert.persona.name, look: alert.persona.look, color: toAvatarColor(alert.persona.color)},
-		opens: alert.threadId === null ? 'new_thread' : 'this_thread',
 		thread: alert.thread,
-		setIn: alert.setIn,
 		at: nextAt(alert)?.toISOString() ?? null,
 		every: alert.every === null ? null : everyText(alert.every, alert.timeZone ?? DEFAULT_TIME_ZONE),
-		split: alert.split,
 		collection: collectionName(alert.collectionId),
 		connections: alert.connectionIds.flatMap((id) => {
 			const connection = connections.get(id);

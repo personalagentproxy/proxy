@@ -63,7 +63,6 @@ export function fakeStore(): FakeStore {
 		getUserTimeZone: mock<HarnessStore['getUserTimeZone']>(async () => Ok(null)),
 		deleteAlert: mock<HarnessStore['deleteAlert']>(),
 		listMemberAlerts: mock<HarnessStore['listMemberAlerts']>(),
-		countChatAlerts: mock<HarnessStore['countChatAlerts']>(async () => Ok(0)),
 		listConnectionsByIds: mock<HarnessStore['listConnectionsByIds']>(),
 		claimDueAlerts: mock<HarnessStore['claimDueAlerts']>(),
 		fireAlert: mock<HarnessStore['fireAlert']>(),

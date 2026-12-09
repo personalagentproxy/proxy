@@ -485,7 +485,10 @@ describe('the chat’s threads', () => {
 		title: 'Tell me when Dana writes',
 		createdAt: later(-10),
 		state: {kind: 'asleep', until: later(60)},
-		entries: [logEntry({id: 'e4', seq: 3, threadId: 'thread-3', kind: 'event', text: 'The alert “Dana” matched a new one of the emails.', createdAt: later(30)})],
+		entries: [
+			logEntry({id: 'e0', seq: 0, threadId: 'thread-3', kind: 'person', text: 'Tell me when Dana writes', createdAt: later(-10)}),
+			logEntry({id: 'e4', seq: 3, threadId: 'thread-3', kind: 'event', text: 'The alert “Dana” matched a new one of the emails.', createdAt: later(30)}),
+		],
 	});
 
 	beforeEach(() => {
@@ -502,12 +505,8 @@ describe('the chat’s threads', () => {
 		store.getMemberChat.mockResolvedValue(Ok(null));
 		store.getChatDraft.mockResolvedValue(Ok('Move the review'));
 		store.listDraftAttachments.mockResolvedValue(Ok([{connectionId: 'drive-1', fileId: 'file-1', version: 'v1', name: 'pricing.md', type: 'text/markdown', size: 42}]));
-		store.countChatAlerts.mockResolvedValue(Ok(2));
 
 		const listed = (await handleListThreadsRoute(request({personaId: 'persona-1'}))).unwrap();
-		// The chat's own alerts, which open threads of their own, as against those of its threads.
-		expect(store.countChatAlerts).toHaveBeenCalledWith('chat-1');
-		expect(listed.alerts).toBe(2);
 
 		expect(store.ensureMemberChat).toHaveBeenCalledWith({orgId: 'org-1', agentId: 'login-1', personaId: 'persona-1', userId: 'user-1'});
 		expect(store.listChatThreads).toHaveBeenCalledWith('chat-1', ['send_to_person', 'create_subagent', 'send_to_subagent'], expect.any(Date));
@@ -519,10 +518,10 @@ describe('the chat’s threads', () => {
 				id: 'thread-3',
 				title: 'Tell me when Dana writes',
 				state: {kind: 'asleep', until: later(60).toISOString()},
-				opener: {kind: 'event', text: 'The alert “Dana” matched a new one of the emails.'},
+				opener: {text: 'Tell me when Dana writes', attachments: []},
 				latest: null,
 				latestEntryId: null,
-				messageCount: 1,
+				messageCount: 2,
 				lastMessageAt: later(30).toISOString(),
 				createdAt: later(-10).toISOString(),
 				alerts: 0,
@@ -531,7 +530,7 @@ describe('the chat’s threads', () => {
 				id: 'thread-2',
 				title: 'Pricing review with Dana',
 				state: {kind: 'stopped'},
-				opener: {kind: 'person', text: 'Find the pricing review with Dana', attachments: [shownAttachment]},
+				opener: {text: 'Find the pricing review with Dana', attachments: [shownAttachment]},
 				latest: 'It moved to Friday, with the new prices attached.',
 				latestEntryId: 'e3',
 				messageCount: 3,
@@ -646,7 +645,7 @@ describe('the chat’s threads', () => {
 		});
 
 		store.getChatThread.mockResolvedValue(Ok(watch));
-		expect((await handleGetChatThreadRoute(request({personaId: 'persona-1', threadId: 'thread-3'}))).unwrap().messages.map((message) => message.kind)).toEqual(['event']);
+		expect((await handleGetChatThreadRoute(request({personaId: 'persona-1', threadId: 'thread-3'}))).unwrap().messages.map((message) => message.kind)).toEqual(['person', 'event']);
 
 		store.getChatThread.mockResolvedValue(Ok(null));
 		expect((await handleGetChatThreadRoute(request({personaId: 'persona-1', threadId: 'thread-9'}))).unwrapErr()).toMatchObject({kind: 'not_found', resource: 'thread'});

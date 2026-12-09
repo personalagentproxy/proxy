@@ -51,65 +51,44 @@ function matched(alert: Alert): string {
 	return alert.lastMatchedAt === null ? 'Never' : formatAgo(alert.lastMatchedAt);
 }
 
-// A link back to the thread or the chat the page is narrowed to.
+// A link back to the thread the page is narrowed to.
 const BACK_LINK = 'text-foreground underline-offset-4 hover:underline';
 
 // The alerts the address narrows the page to: those that come to one thread (`?thread=`), as a
-// thread's line of its alerts links here, or those of one agent's chat that open threads of their
-// own (`?chat=`, the agent's id), as the chat's line links here; null for every one. It says which,
-// by the thread's title or the agent's name, a link back there.
+// thread's line of its alerts links here; null for every one. It says which, by the thread's
+// title, a link back there.
 function filterOf(
 	org: string,
 	params: URLSearchParams,
 	all: Alert[],
 ): {keeps: (alert: Alert) => boolean; label: ReactNode; none: string} | null {
 	const threadId = params.get('thread');
-	if (threadId !== null) {
-		const comes = all.find((alert) => alert.thread?.id === threadId);
-		return {
-			keeps: (alert) => alert.thread?.id === threadId,
-			label:
-				comes === undefined || comes.thread === null ? (
-					'Alerts of one thread'
-				) : (
-					<>
-						Alerts of the thread{' '}
-						<Link to={threadTo(org, comes)} className={BACK_LINK}>
-							“{comes.thread.title || 'Thread'}”
-						</Link>
-					</>
-				),
-			none: 'No alerts come to this thread.',
-		};
-	}
-	const personaId = params.get('chat');
-	if (personaId === null) {
+	if (threadId === null) {
 		return null;
 	}
-	const persona = all.find((alert) => alert.persona.id === personaId)?.persona ?? null;
+	const comes = all.find((alert) => alert.thread.id === threadId);
 	return {
-		keeps: (alert) => alert.opens === 'new_thread' && alert.persona.id === personaId,
+		keeps: (alert) => alert.thread.id === threadId,
 		label:
-			persona === null ? (
-				'Alerts of one chat'
+			comes === undefined ? (
+				'Alerts of one thread'
 			) : (
 				<>
-					Alerts that open threads in the chat with{' '}
-					<Link to={`/${org}/chat/${persona.id}`} className={BACK_LINK}>
-						{persona.name}
+					Alerts of the thread{' '}
+					<Link to={threadTo(org, comes)} className={BACK_LINK}>
+						“{comes.thread.title || 'Thread'}”
 					</Link>
 				</>
 			),
-		none: 'No alerts open threads in this chat.',
+		none: 'No alerts come to this thread.',
 	};
 }
 
 // The person's alerts in the organization, newest first: each what an agent set in one of the
-// threads of the person's conversation with it, and where it comes, into that thread or as a new
-// one, when it is due or something matches. Those of one thread or one chat alone where the
-// address says (`filterOf`), with a way back to them all. A row
-// opens the alert in full, and its menu the thread it comes to; the person deletes them here, and
-// asks the agent for new ones.
+// threads of the person's conversation with it, coming back to that thread when it is due or
+// something matches. Those of one thread alone where the address says (`filterOf`), with a way
+// back to them all. A row opens the alert in full, and its menu the thread it comes to; the person
+// deletes them here, and asks the agent for new ones.
 export function AlertsPage() {
 	return (
 		<AppShell title={<PageTitle>Alerts</PageTitle>}>
@@ -130,7 +109,6 @@ function Alerts() {
 		setParams((before) => {
 			const after = new URLSearchParams(before);
 			after.delete('thread');
-			after.delete('chat');
 			return after;
 		});
 	const [shown, setShown] = useState<Alert | null>(null);
@@ -226,18 +204,10 @@ function Alerts() {
 							</>
 						}
 						menu={
-							alert.thread === null ? undefined : (
-								<ContextMenuItem
-									onClick={() => {
-										if (alert.thread !== null) {
-											void navigate(threadTo(org, alert));
-										}
-									}}
-								>
-									<MessageSquareIcon />
-									Open thread
-								</ContextMenuItem>
-							)
+							<ContextMenuItem onClick={() => void navigate(threadTo(org, alert))}>
+								<MessageSquareIcon />
+								Open thread
+							</ContextMenuItem>
 						}
 						after={
 							<IconButton label={`Delete ${alert.title}`} onClick={() => setDeleting(alert)}>

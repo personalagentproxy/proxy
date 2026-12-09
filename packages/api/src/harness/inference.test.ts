@@ -126,7 +126,6 @@ describe('runInference', () => {
 			userId: 'user-1',
 			chatId: 'chat-1',
 			threadId: 'thread-1',
-			setInThreadId: 'thread-1',
 			title: 'Check the review',
 			brief: 'See whether Dana moved it.',
 			at: new Date('2026-10-22T07:30:00Z'),
@@ -136,7 +135,6 @@ describe('runInference', () => {
 			collectionId: null,
 			connectionIds: [],
 			terms: [],
-			split: null,
 			lastMatchedAt: null,
 			createdAt: now,
 			persona: {
@@ -151,7 +149,6 @@ describe('runInference', () => {
 				createdAt: now,
 			},
 			thread: {id: 'thread-1', title: 'Find the invoices'},
-			setIn: {id: 'thread-1', title: 'Find the invoices'},
 		};
 		// One of the person's set in another thread is told of too.
 		store.listMemberAlerts.mockResolvedValue(
@@ -161,10 +158,8 @@ describe('runInference', () => {
 					...alert,
 					id: 'alert-2',
 					threadId: 'thread-2',
-					setInThreadId: 'thread-2',
 					title: 'Morning check',
 					thread: {id: 'thread-2', title: 'Check the review every morning'},
-					setIn: {id: 'thread-2', title: 'Check the review every morning'},
 				},
 			]),
 		);

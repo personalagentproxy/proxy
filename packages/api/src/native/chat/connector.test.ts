@@ -179,7 +179,6 @@ describe('the Chat connection’s alerts', () => {
 		userId: 'user-1',
 		chatId: 'chat-1',
 		threadId: 'thread-2',
-		setInThreadId: 'thread-2',
 		title: 'Morning check',
 		brief: 'See whether Dana moved the review.',
 		at: at(30),
@@ -189,12 +188,10 @@ describe('the Chat connection’s alerts', () => {
 		collectionId: null,
 		connectionIds: [],
 		terms: [],
-		split: null,
 		lastMatchedAt: null,
 		createdAt: at(0),
 		persona: {id: 'persona-1', name: 'Finance', look, color: 'teal', harness: 'proxy', chatModel: 'claude', ownerUserId: null, createdById: null, createdAt: at(0)},
 		thread: {id: 'thread-2', title: 'Check the review every morning'},
-		setIn: {id: 'thread-2', title: 'Check the review every morning'},
 	};
 	const record = {
 		id: 'alert-1',

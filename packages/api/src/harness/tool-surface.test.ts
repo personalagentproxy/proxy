@@ -40,7 +40,7 @@ describe('a thread’s tools', () => {
 		expect(tool('send_to_subagent').parameters.required).toEqual(['subagent', 'text']);
 		expect(tool('send_to_person').parameters.required).toEqual(['text']);
 		expect(tool('send_to_person').description).toContain('Tells the person something while you go on');
-		expect(tool('set_alert').parameters.required).toEqual(['title', 'brief', 'opens']);
+		expect(tool('set_alert').parameters.required).toEqual(['title', 'brief']);
 		expect(tool('cancel_alert').parameters.required).toEqual(['id']);
 	});
 
@@ -124,7 +124,6 @@ describe('running a call inline', () => {
 		userId: 'user-1',
 		chatId: 'chat-1',
 		threadId: 'thread-1',
-		setInThreadId: 'thread-1',
 		title: 'Call Dana',
 		brief: 'Remind them.',
 		at: new Date('2026-10-22T07:30:00Z'),
@@ -134,7 +133,6 @@ describe('running a call inline', () => {
 		collectionId: null,
 		connectionIds: [],
 		terms: [],
-		split: null,
 		lastMatchedAt: null,
 		createdAt: now,
 	};
@@ -274,16 +272,15 @@ describe('running a call inline', () => {
 	});
 
 	test('set_alert sets the alert on its own, fenced by the job, a watch on the connections the agent may read with the collection, and answers with it; cancel_alert deletes one', async () => {
-		expect((await run('set_alert', '{"title":"Call Dana","brief":"Remind them.","opens":"this_thread","at":"2026-10-22T07:30:00Z"}')).unwrap()).toEqual({
+		expect((await run('set_alert', '{"title":"Call Dana","brief":"Remind them.","at":"2026-10-22T07:30:00Z"}')).unwrap()).toEqual({
 			text: 'Set the alert alert-1: “Call Dana”, due 2026-10-22T07:30:00.000Z. It comes to this thread.',
 			isError: false,
 		});
-		expect(store.setAlertInline).toHaveBeenCalledWith(job, {kind: 'time', opens: 'this_thread', title: 'Call Dana', brief: 'Remind them.', at: new Date('2026-10-22T07:30:00Z')});
+		expect(store.setAlertInline).toHaveBeenCalledWith(job, {kind: 'time', title: 'Call Dana', brief: 'Remind them.', at: new Date('2026-10-22T07:30:00Z'), every: null});
 
-		await run('set_alert', '{"title":"Bank","brief":"Tell me.","opens":"this_thread","collection":"emails","terms":["Loan"]}');
+		await run('set_alert', '{"title":"Bank","brief":"Tell me.","collection":"emails","terms":["Loan"]}');
 		expect(store.setAlertInline).toHaveBeenLastCalledWith(job, {
 			kind: 'watch',
-			opens: 'this_thread',
 			title: 'Bank',
 			brief: 'Tell me.',
 			collectionId: 'emails',
@@ -291,18 +288,18 @@ describe('running a call inline', () => {
 			terms: ['loan'],
 		});
 
-		expect((await run('set_alert', '{"title":"Bank","brief":"Tell me.","opens":"this_thread","collection":"emails","connections":["conn-b"]}')).unwrap()).toEqual({
+		expect((await run('set_alert', '{"title":"Bank","brief":"Tell me.","collection":"emails","connections":["conn-b"]}')).unwrap()).toEqual({
 			text: 'You may not watch conn-b for emails. The connections you may watch for it: conn-a (Google (a@example.com)).',
 			isError: true,
 		});
-		expect((await run('set_alert', '{"title":"Bank","brief":"Tell me.","opens":"this_thread"}')).unwrap()).toEqual({
+		expect((await run('set_alert', '{"title":"Bank","brief":"Tell me."}')).unwrap()).toEqual({
 			text: 'Give at, for a message at that time, or collection, for a watch: one of the two.',
 			isError: true,
 		});
 		expect(store.setAlertInline).toHaveBeenCalledTimes(2);
 
 		store.setAlertInline.mockResolvedValue(Ok(null));
-		expect((await run('set_alert', '{"title":"Call Dana","brief":"Remind them.","opens":"this_thread","at":"2026-10-22T07:30:00Z"}')).unwrapErr().kind).toBe('conflict');
+		expect((await run('set_alert', '{"title":"Call Dana","brief":"Remind them.","at":"2026-10-22T07:30:00Z"}')).unwrapErr().kind).toBe('conflict');
 
 		expect((await run('cancel_alert', '{"id":"alert-1"}')).unwrap()).toEqual({text: 'Cancelled the alert alert-1.', isError: false});
 		expect(store.deleteAlert).toHaveBeenCalledWith('alert-1', {orgId: 'org-1', userId: 'user-1'});
@@ -317,7 +314,7 @@ describe('running a call inline', () => {
 		await run('script', '{"code":"return 1"}');
 		await run('sleep_until', '{"seconds":60}');
 		await run('send_to_person', '{"text":"Hi"}');
-		await run('set_alert', '{"title":"Call Dana","brief":"Remind them.","opens":"this_thread","at":"2026-10-22T07:30:00Z"}');
+		await run('set_alert', '{"title":"Call Dana","brief":"Remind them.","at":"2026-10-22T07:30:00Z"}');
 		expect(store.appendTurnEntries).not.toHaveBeenCalled();
 		expect(store.completeToolJob).not.toHaveBeenCalled();
 		expect(store.completeSetAlert).not.toHaveBeenCalled();

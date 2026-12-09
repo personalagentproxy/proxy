@@ -4,7 +4,7 @@ import type {ApiError} from '@proxy/utils';
 import {readyForInference} from '@proxy/utils/harness';
 import type {EntryAttachment} from '@proxy/utils/harness-context';
 import * as alerts from '@proxy/db/alerts';
-import type {AlertRow, Landing, MemberAlertRow, NewAlert, PollRow, WatchMatch} from '@proxy/db/alerts';
+import type {AlertRow, MemberAlertRow, NewAlert, PollRow, WatchMatch} from '@proxy/db/alerts';
 import {type ConnectionRow, getConnectionWithCredentialById, listConnectionsByIds} from '@proxy/db/connection';
 import * as harness from '@proxy/db/harness';
 import type {
@@ -124,11 +124,9 @@ export type HarnessStore = {
 	getUserTimeZone: (userId: string) => Promise<Result<string | null, ApiError>>;
 	deleteAlert: (alertId: string, owner: {orgId: string; userId: string}) => Promise<Result<boolean, ApiError>>;
 	listMemberAlerts: (orgId: string, userId: string) => Promise<Result<MemberAlertRow[], ApiError>>;
-	/** How many of the chat's alerts open a new thread in it each time. */
-	countChatAlerts: (chatId: string) => Promise<Result<number, ApiError>>;
 	listConnectionsByIds: (orgId: string, ids: string[]) => Promise<Result<ConnectionRow[], ApiError>>;
 	claimDueAlerts: (everyMs: number, limit: number) => Promise<Result<AlertRow[], ApiError>>;
-	fireAlert: (alert: AlertRow, landing: Landing, next: Date | null) => Promise<Result<boolean, ApiError>>;
+	fireAlert: (alert: AlertRow, text: string, next: Date | null) => Promise<Result<boolean, ApiError>>;
 	claimDuePolls: (everyMs: number, limit: number) => Promise<Result<PollRow[], ApiError>>;
 	listWatches: (connectionId: string, collectionId: string) => Promise<Result<AlertRow[], ApiError>>;
 	recordLook: (poll: PollRow, cursor: string, matched: WatchMatch[], at: Date) => Promise<Result<boolean, ApiError>>;
@@ -201,10 +199,9 @@ export const harnessStore: HarnessStore = {
 	getUserTimeZone,
 	deleteAlert: alerts.deleteAlert,
 	listMemberAlerts: alerts.listMemberAlerts,
-	countChatAlerts: alerts.countChatAlerts,
 	listConnectionsByIds,
 	claimDueAlerts: alerts.claimDueAlerts,
-	fireAlert: (alert, landing, next) => alerts.fireAlert(alert, landing, next, readyForInference),
+	fireAlert: (alert, text, next) => alerts.fireAlert(alert, text, next, readyForInference),
 	claimDuePolls: alerts.claimDuePolls,
 	listWatches: alerts.listWatches,
 	recordLook: (poll, cursor, matched, at) => alerts.recordLook(poll, cursor, matched, at, readyForInference),

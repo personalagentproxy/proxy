@@ -184,7 +184,6 @@ describe('a thread’s alert calls', () => {
 		userId: 'user-1',
 		chatId: 'chat-1',
 		threadId: 'thread-1',
-		setInThreadId: 'thread-1',
 		title: 'Call Dana',
 		brief: 'Remind them.',
 		at: new Date('2026-10-22T07:30:00Z'),
@@ -194,7 +193,6 @@ describe('a thread’s alert calls', () => {
 		collectionId: null,
 		connectionIds: [],
 		terms: [],
-		split: null,
 		lastMatchedAt: null,
 		createdAt: now,
 	};
@@ -214,30 +212,26 @@ describe('a thread’s alert calls', () => {
 
 	test('set_alert with a time sets a timed alert as the call is answered, saying so with its id', async () => {
 		const {runToolJob} = await import('./tool-job');
-		getEntry.mockResolvedValue(Ok(entryWith([{id: 'c1', name: 'set_alert', arguments: '{"title":"Call Dana","brief":"Remind them.","opens":"this_thread","at":"2026-10-22T07:30:00Z"}'}])));
+		getEntry.mockResolvedValue(Ok(entryWith([{id: 'c1', name: 'set_alert', arguments: '{"title":"Call Dana","brief":"Remind them.","at":"2026-10-22T07:30:00Z"}'}])));
 
 		await runToolJob(store, job('c1'), 'w1', now);
 
-		expect(store.completeSetAlert).toHaveBeenCalledWith(
-			set,
-			{kind: 'time', opens: 'this_thread', title: 'Call Dana', brief: 'Remind them.', at: new Date('2026-10-22T07:30:00Z')},
-			expect.any(Function),
-		);
+		expect(store.completeSetAlert).toHaveBeenCalledWith(set, {kind: 'time', title: 'Call Dana', brief: 'Remind them.', at: new Date('2026-10-22T07:30:00Z'), every: null}, expect.any(Function));
 		expect(answered(alert)).toBe('Set the alert alert-1: “Call Dana”, due 2026-10-22T07:30:00.000Z. It comes to this thread.');
 		expect(completeToolJob).not.toHaveBeenCalled();
 	});
 
 	test('set_alert with a collection sets a watch on the connections the agent may read with it, or those named among them', async () => {
 		const {runToolJob} = await import('./tool-job');
-		getEntry.mockResolvedValue(Ok(entryWith([{id: 'c1', name: 'set_alert', arguments: '{"title":"Bank","brief":"Tell me.","opens":"this_thread","collection":"emails","terms":["Loan"]}'}])));
+		getEntry.mockResolvedValue(Ok(entryWith([{id: 'c1', name: 'set_alert', arguments: '{"title":"Bank","brief":"Tell me.","collection":"emails","terms":["Loan"]}'}])));
 		await runToolJob(store, job('c1'), 'w1', now);
 		expect(store.completeSetAlert).toHaveBeenLastCalledWith(
 			set,
-			{kind: 'watch', opens: 'this_thread', title: 'Bank', brief: 'Tell me.', collectionId: 'emails', connectionIds: ['conn-a'], terms: ['loan']},
+			{kind: 'watch', title: 'Bank', brief: 'Tell me.', collectionId: 'emails', connectionIds: ['conn-a'], terms: ['loan']},
 			expect.any(Function),
 		);
 
-		getEntry.mockResolvedValue(Ok(entryWith([{id: 'c1', name: 'set_alert', arguments: '{"title":"Bank","brief":"Tell me.","opens":"this_thread","collection":"emails","connections":["conn-b"]}'}])));
+		getEntry.mockResolvedValue(Ok(entryWith([{id: 'c1', name: 'set_alert', arguments: '{"title":"Bank","brief":"Tell me.","collection":"emails","connections":["conn-b"]}'}])));
 		await runToolJob(store, job('c1'), 'w1', now);
 		expect(completeToolJob).toHaveBeenLastCalledWith('job-1', 'w1', 'thread-1', {
 			callId: 'c1',
@@ -256,7 +250,7 @@ describe('a thread’s alert calls', () => {
 
 	test('bad arguments are refused, saying what is wrong', async () => {
 		const {runToolJob} = await import('./tool-job');
-		getEntry.mockResolvedValue(Ok(entryWith([{id: 'c1', name: 'set_alert', arguments: '{"title":"Bank","brief":"Tell me.","opens":"this_thread"}'}])));
+		getEntry.mockResolvedValue(Ok(entryWith([{id: 'c1', name: 'set_alert', arguments: '{"title":"Bank","brief":"Tell me."}'}])));
 		await runToolJob(store, job('c1'), 'w1', now);
 		expect(completeToolJob).toHaveBeenLastCalledWith('job-1', 'w1', 'thread-1', {
 			callId: 'c1',

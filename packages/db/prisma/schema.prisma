@@ -861,8 +861,8 @@ model AgentThread {
   // A thread's chat (AgentThread; as a column, as a task's parent is, since its agent, member and
   // organization are the same, and go with them). Null for a chat.
   parentThreadId String?
-  // A thread's title: a line of the message that opened it, what the alert that opened it names
-  // it, or, a sub-agent's, what its agent called it; null for a chat.
+  // A thread's title: a line of the message that opened it, or, a sub-agent's, what its agent
+  // called it; null for a chat.
   title   String?
   // No longer read or written: what said a thread's title was a small model's or the member's.
   // Dropped once no instance running reads it.
@@ -1115,18 +1115,17 @@ model AgentJobEvent {
   @@index([threadId, at])
 }
 
-// How a watch that opens new threads splits what one look found: a thread for the look, or one
-// for each record.
+// No longer read or written: how a watch that opened new threads split what one look found, a
+// thread for the look or one for each record. Dropped once no instance running reads it.
 enum AlertSplit {
   per_check
   per_record
 }
 
 // An alert the built-in agent set in a thread of a member's chat, to wake it from outside: it comes
-// either to that thread (`threadId`), or to the chat, where each time it opens a new thread
-// (`threadId` null), as the agent chose. Both kinds are taken by the alerts' sweep (api
-// harness/alert-sweep.ts), which moves what it takes on as it takes it, so one api instance takes
-// each. A timed alert (`at`) is due at `nextAt`, its time at first, and lands what the agent noted
+// back to that thread (`threadId`), and goes with it. Both kinds are taken by the alerts' sweep
+// (api harness/alert-sweep.ts), which moves what it takes on as it takes it, so one api instance
+// takes each. A timed alert (`at`) is due at `nextAt`, its time at first, and lands what the agent noted
 // as an event in the transaction that deletes it, or, one that repeats, moves it on to its next
 // time. A watch (`collectionId`) is a rule on a collection of some connections, each read through
 // its poll (ConnectionPoll), which every watch on it shares; a record new or changed there that
@@ -1140,21 +1139,20 @@ model AgentAlert {
   userId   String
   // The member's chat (AgentThread) it was set in a thread of; it goes with the chat.
   chatId   String
-  // The thread it comes to, the one it was set in; null for one that opens a new thread in the chat
-  // each time.
-  threadId String?
-  // The thread it was set in, where what it comes to can be read up on; null once that is gone.
+  // The thread it comes to, the one it was set in.
+  threadId String
+  // No longer read or written: the thread it was set in, for one that opened new threads. Dropped
+  // once no instance running reads it.
   setInThreadId String?
   title    String
-  // What the agent noted: what to tell the person at the time, or what the watch is for; all the
-  // agent of a new thread it opens knows of why.
+  // What the agent noted: what to tell the person at the time, or what the watch is for.
   brief    String
   // A timed alert's time, its next where it repeats, and when it is next due: its time, then again
   // a while after a turn that failed; null for a watch.
   at       DateTime?
   nextAt   DateTime?
-  // How a timed alert that opens new threads repeats: an RFC 5545 RRULE, read in `timeZone`, the
-  // member's when it was set; null for one that comes once, and for a watch.
+  // How a timed alert repeats: an RFC 5545 RRULE, read in `timeZone`, the member's when it was
+  // set; null for one that comes once, and for a watch.
   every    String?
   timeZone String?
   // A watch: the collection watched (emails, issues or events), the connections watched, as plain
@@ -1162,7 +1160,8 @@ model AgentAlert {
   collectionId  String?
   connectionIds String[] @default([])
   terms         String[] @default([])
-  // How a watch that opens new threads splits what a look found; null otherwise.
+  // No longer read or written: how a watch that opened new threads split what a look found.
+  // Dropped once no instance running reads it.
   split         AlertSplit?
   // When a watch last matched a record; null for a timed alert, and before the first match.
   lastMatchedAt DateTime?
@@ -1171,7 +1170,7 @@ model AgentAlert {
 
   org    Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
   chat   AgentThread  @relation("AlertChat", fields: [chatId], references: [id], onDelete: Cascade)
-  thread AgentThread? @relation("AlertThread", fields: [threadId], references: [id], onDelete: Cascade)
+  thread AgentThread  @relation("AlertThread", fields: [threadId], references: [id], onDelete: Cascade)
   setIn  AgentThread? @relation("AlertSetIn", fields: [setInThreadId], references: [id], onDelete: SetNull)
 
   @@index([chatId])

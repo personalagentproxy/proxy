@@ -111,11 +111,7 @@ describe('contracts', () => {
 			id: 't1',
 			title: 'add a date filter to the activity log, plan first',
 			state: {kind: 'stopped'},
-			opener: {
-				kind: 'person',
-				text: 'add a date filter to the activity log, plan first',
-				attachments: [],
-			},
+			opener: {text: 'add a date filter to the activity log, plan first', attachments: []},
 			latest: 'I have a plan, and one question before I build.',
 			latestEntryId: 'e2',
 			messageCount: 2,

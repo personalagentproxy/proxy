@@ -78,7 +78,6 @@ export type ChatStore = Pick<
 	| 'hasChatThread'
 	| 'getThreadModel'
 	| 'setThreadModel'
-	| 'countChatAlerts'
 >;
 
 /** What the routes need of where a chat's files are kept: putting one there, naming those attached, and showing one; reading a picture for a model is the worker's. */
@@ -424,7 +423,7 @@ function toChatThread(thread: ChatThreadRow, shown: Shown[]): ChatThread {
 	const messages = shown.map(({message}) => message);
 	const first = messages[0];
 	const latest = shown.findLast(({message}) => message.kind === 'assistant');
-	const opener = first?.kind === 'person' ? {kind: 'person' as const, text: first.text, attachments: first.attachments} : first?.kind === 'event' ? {kind: 'event' as const, text: first.text} : null;
+	const opener = first?.kind === 'person' ? {text: first.text, attachments: first.attachments} : null;
 	const {state} = thread;
 	return {
 		id: thread.id,
@@ -463,12 +462,7 @@ function handleListThreadsRoute(store: ChatStore, harnesses: Harnesses, files: R
 		const persona = $(await requirePersona(store, viewer, request));
 		const chat = $(await ensureChat(store, viewer, persona));
 		const now = new Date();
-		const [threads, draft, waiting, alerts] = await Promise.all([
-			store.listChatThreads(chat.id, THREAD_CALLS, now),
-			store.getChatDraft(chat.id),
-			store.listDraftAttachments(chat.id),
-			store.countChatAlerts(chat.id),
-		]);
+		const [threads, draft, waiting] = await Promise.all([store.listChatThreads(chat.id, THREAD_CALLS, now), store.getChatDraft(chat.id), store.listDraftAttachments(chat.id)]);
 		const listed = $(threads).map((thread) => toChatThread(thread, threadShown(thread, files)));
 		return {
 			persona: toPersona(harnesses, viewer, persona),
@@ -476,7 +470,6 @@ function handleListThreadsRoute(store: ChatStore, harnesses: Harnesses, files: R
 			// Put in the input from the person's drive, where a file is kept as long as it waits there.
 			draftAttachments: $(waiting).map((attachment) => files.shown({...attachment, gone: false})),
 			threads: listed.toSorted((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
-			alerts: $(alerts),
 		};
 	});
 }

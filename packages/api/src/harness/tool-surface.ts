@@ -101,7 +101,7 @@ const SLEEP: ModelTool = {
 const SET_ALERT: ModelTool = {
 	name: SET_ALERT_TOOL,
 	description:
-		'Sets an alert, which comes to you as a message and is on the person’s Alerts page: at `at`; or, for a watch, for each new record in `collection` containing any of `terms`. Choose `opens`: this_thread wakes this thread, for a follow-up of its work (check back Friday, remind them after the call); new_thread opens a new thread in the chat each time, for a standing rule or work of its own (whenever X emails, every Monday), whose agent knows only the brief. A new_thread alert may repeat (`every`), and a new_thread watch needs `split`. Terms match as written, not by meaning: give the ways it may be written, concrete ones such as a sender’s address. To change an alert, cancel it and set a new one.',
+		'Sets an alert, which wakes this thread with a message and is on the person’s Alerts page: at `at`, again and again where it repeats (`every`: every Monday, each weekday at 9); or, for a watch, for each new record in `collection` containing any of `terms`. Terms match as written, not by meaning: give the ways it may be written, concrete ones such as a sender’s address. To change an alert, cancel it and set a new one.',
 	parameters: SET_ALERT_PARAMETERS,
 };
 
