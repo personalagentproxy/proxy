@@ -17,18 +17,12 @@ import {InputGroup, InputGroupAddon} from '@proxy/ui/components/input-group';
 import {PillButton} from '@proxy/ui/components/pill-button';
 import {cn} from '@proxy/ui/lib/utils';
 
-// Nothing to wait for before a send, where nothing typed is kept on the server.
-const settled = () => Promise.resolve();
-
 /**
- * What runs the agent the box writes to, as its switcher shows it: the persona's under the chat,
- * which the threads opened from it take, and a thread's own under the thread.
+ * What runs the agent the box writes to, as its switcher shows it: the persona's, which anyone
+ * who talks to it may switch, for every chat with it.
  */
 export type ComposerModel = {
 	chosen: ModelChoice;
-	// Whether the person may switch it: in the chat, where they may change the persona; in a thread
-	// of theirs, always.
-	mayChange: boolean;
 	// Switches it, once picked: what it failed with, or null.
 	onSwitch: (choice: ModelChoice) => Promise<string | null>;
 };
@@ -45,14 +39,12 @@ type Props = {
 	keptFiles: ChatAttachment[];
 	// What it opens holding.
 	openingText: string;
-	// What is typed, kept on the server as the chat's or the thread's draft; null where nothing
-	// typed is kept. A thread's keeps the words alone: its files the page alone holds.
-	kept: ChatDraft | null;
+	// What is typed, kept on the server as the chat's draft, with the files in the box.
+	kept: ChatDraft;
 	// What is typed, as it is typed, and what waits in the box, the files' names where nothing is.
-	onTyped?: (text: string) => void;
-	onWaiting?: (waiting: string) => void;
-	// Something is over the box in a dialog: an agent made, changed or deleted, or a new task's box
-	// over a thread's.
+	onTyped: (text: string) => void;
+	onWaiting: (waiting: string) => void;
+	// Something is over the box in a dialog: an agent made, changed or deleted.
 	managing: boolean;
 	// Whether the box should take the keyboard's focus, once it can.
 	focusRequested: boolean;
@@ -64,14 +56,12 @@ type Props = {
 		files: ChatAttachment[],
 		settle: () => Promise<void>,
 	) => Promise<string | null>;
-	// Once a send has gone and the box is done with it, its draft forgotten.
-	onSent?: () => void;
 	className?: string;
 };
 
 /**
- * The box a message is written in, under the chat and under a thread, the same in both: the words
- * with the files placed among them, what runs the agent, a paperclip, and Send. What is typed is its own, so typing draws the box, not the chat over it. A
+ * The box a message is written in, under the chat: the words with the files placed among them,
+ * what runs the agent, a paperclip, and Send. What is typed is its own, so typing draws the box, not the chat over it. A
  * message sent leaves the box at once, its files with it, and comes back to it where the send
  * fails.
  */
@@ -91,7 +81,6 @@ export function Composer({
 	focusRequested,
 	onFocused,
 	onSend,
-	onSent,
 	className,
 }: Props) {
 	// What goes with the next message: the files the person put in the box. Sent once none is
@@ -127,9 +116,7 @@ export function Composer({
 			: ran;
 	// A chat is open all day: a new release is loaded while it is out of view, as long as what is
 	// in the box is kept, or there is nothing in it, and no dialog is open.
-	const keptAll =
-		(kept === null ? text === '' : text === kept.saved) &&
-		(kept?.keepsFiles === true || attachments.pending.length === 0);
+	const keptAll = text === kept.saved;
 	useReloadWhileHidden(keptAll && !sending && !managing && !attachments.uploading);
 
 	// What waits in the box: what is typed, or, with nothing typed, the files' names. Said as it is
@@ -137,7 +124,7 @@ export function Composer({
 	const words = text.replaceAll(ATTACHMENT_MARK, '').trim();
 	const waiting = words === '' ? attachments.pending.map((one) => one.name).join(', ') : text;
 	useLayoutEffect(() => {
-		onWaiting?.(waiting);
+		onWaiting(waiting);
 	}, [onWaiting, waiting]);
 
 	useEffect(() => {
@@ -160,11 +147,11 @@ export function Composer({
 		setText(typed.text);
 		setPlaced(typed.files);
 		typedNow.current = typed;
-		onTyped?.(typed.text);
+		onTyped(typed.text);
 	};
 	const type = (typed: Typed) => {
 		show(typed);
-		kept?.typed(typed.text, typed.files);
+		kept.typed(typed.text, typed.files);
 	};
 
 	// Switches what runs the agent, the harness and the model, from the box's switcher: shown at
@@ -203,7 +190,7 @@ export function Composer({
 		editor.current?.clear();
 		attachments.sent();
 		show({text: '', files: []});
-		const failed = await onSend(message, files, kept?.settle ?? settled);
+		const failed = await onSend(message, files, kept.settle);
 		setSending(false);
 		if (failed !== null) {
 			setError(failed);
@@ -221,11 +208,10 @@ export function Composer({
 			type(back);
 			return;
 		}
-		kept?.sent();
+		kept.sent();
 		if (typedNow.current.text !== '') {
-			kept?.typed(typedNow.current.text, typedNow.current.files);
+			kept.typed(typedNow.current.text, typedNow.current.files);
 		}
-		onSent?.();
 	};
 
 	const shownError = error ?? attachments.refused ?? failedUpload;
@@ -270,7 +256,6 @@ export function Composer({
 					<ModelSwitcher
 						harnesses={harnesses}
 						chosen={runsOn}
-						mayChange={model.mayChange}
 						onPick={(choice) => void switchModel(choice)}
 					/>
 					<PillButton

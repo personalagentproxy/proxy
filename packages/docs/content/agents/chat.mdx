@@ -29,19 +29,15 @@ member's own [Claude account](#your-claude-subscription).
 ## What runs an agent
 
 Under the message box, a chat says what runs its agent: the **model**, and beside it the
-**harness**, the loop that runs its turns. For whoever may change the agent, you for one of your
-own and the organization's owner for General, it opens the harnesses down the side, each by its
-mark, with the models of the one you look at beside them to switch between. The choice is the
-agent's: every thread opened from then on, in any member's chat with the agent, starts with it.
-Threads already open keep what they run on.
-
-A thread's own message box says what runs it, and you can switch it there, in any thread of yours,
-General's included: it holds for that thread alone from its next turn on, and the thread goes on
-from where it was. The agent, and its other threads, stay as they are.
+**harness**, the loop that runs its turns. It opens the harnesses down the side, each by its mark,
+with the models of the one you look at beside them to switch between. The choice is the agent's,
+not your conversation's: it holds for everyone who chats with the agent, from its next turn on, and
+each conversation goes on from where it was. Any member who can chat with an agent may switch it
+there, General included, and an agent they couldn't rename too.
 
 - **Claude** runs on each member's own [Claude account](#your-claude-subscription), with
   Claude Sonnet 5.5, Claude Opus 5.5 or Claude Fable 5.2, and counts against that member's plan.
-  A member who hasn't connected a Claude account is told to, in the thread, and nothing of theirs
+  A member who hasn't connected a Claude account is told to, in the chat, and nothing of theirs
   runs on the server's key in its place.
 - **OpenRouter** runs on the server's key, for every member alike, with Claude Sonnet 5.5 or
   GLM 5.3, each only on hosts that keep nothing of what is sent. It is only offered to an
@@ -51,104 +47,72 @@ A new agent runs on the first harness offered, Claude where the server has it, w
 first model. A harness that isn't offered can't be chosen, and an agent that was set to one runs on
 the first that is.
 
-Whichever harness runs an agent, each [thread](#threads)'s title, and where it stands, its icon
-and the sentence under its title, are written by a small model on the server's OpenRouter key,
-gpt-oss-120b, as the command bar's reading of what you type is: it reads what the thread shows,
-what you said, with the names of the files you attached, what the agent answered and the alerts
-that came into it, never the calls the agent made, and only on hosts that keep nothing of what is
-sent. A server without an `OPENROUTER_KEY` writes none: a thread is named by a line of your message,
-and is **Done** once the agent stops, with the start of its latest answer in place of the sentence.
+## Your conversation
 
-## Threads
+Choose an agent in the list to open your conversation with it: everything you and it have said,
+with the message box at its foot. It is one conversation for as long as the agent is there, not a
+list of separate ones. Say what you want done, and the agent works on it and answers there, telling
+you what it found as it goes on longer work; the calls it made to get there are in the activity log,
+not on the page. While the agent is at work, or asleep until it goes on, a **Working** line shows at
+the end of the conversation.
 
-Say what you want done. Every message you send in the chat opens a thread of its own, about that
-one piece of work, and the agent works on it there. The chat lists its threads in the order you
-opened them, the newest at the bottom, so none moves as the agent works: each a row with an icon
-saying where it stands, its title, when something was last said in it, and a sentence saying where
-it is. The title, a few words naming the work, such as "Overdue invoices from Acme", is written
-once, as the agent starts on the thread; until it comes, a moment later, the thread is named by a
-line of your message. A thread an alert opened has a bell by its title, and keeps
-the name the alert gives it. A thread is:
+You can write while it is working: the agent reads your message as soon as the step it is on is
+done, and goes on with it in mind. Everything keeps running after you leave the page, and the chat
+shows the conversation as it is when you come back.
 
-- **In progress** while the agent is at work on it, a turning ring, or asleep until it goes on, a
-  dashed one.
-- **Waiting for you** once the agent has stopped and can't go on until you answer or do something,
-  as when it asks whether its plan should cover one more thing: an orange ring, its sentence in
-  full ink.
-- **Done** once the agent has stopped and needs nothing more of you: a check.
+The agent works with your connections as the permissions say, through the same gate as any agent:
+a call it is not allowed is refused and logged as blocked. In the activity log, each stretch of its
+work is one task, with the agent's head beside it and every call it made under it. A task starts
+with the message, or the alert, that sets the agent working, and is finished each time the agent
+answers, with what it answered as the outcome. A reply, or an alert that comes, within twenty
+minutes takes the same task up again; after that, a new task starts, named from your new message or
+the alert.
 
-The sentence is about the thread as a whole, such as "Merged #412 once its checks passed.", and is
-written as the agent's turn ends, with whether the thread waits for you, by a
-[small model](#what-runs-an-agent). On longer work it is written while the thread is in progress
-too, each time the agent tells you something and goes on, saying what it is doing and what it has
-found so far. Once something more is said in the thread, by you, the agent or an alert, the start
-of the latest thing the agent said takes its place until the next is written.
-A thread waiting for you has a **Done** button, at the end of its row as you point at it and in the
-title bar when it is open: press it when there is nothing more to answer, and the thread is done. A reply, or an alert
-that comes into the thread, takes it up again, and it no longer waits.
+The agent can also wait: asked to check on something later, or to do something at a time, it
+sleeps until then, and the conversation shows it working meanwhile. It wakes with the conversation
+and nothing else, so it says what it will do before it sleeps; a message from you wakes it earlier.
 
-Several threads can be in progress at once, each on its own; everything keeps running after you
-leave the page, and the chat shows each thread as it is when you come back.
+A conversation can go on for as long as you like. Once it has grown long, the agent reads a summary
+of the earlier part in place of it, and keeps the last turns as they were; the chat shows everything
+said in it as before.
 
-Choose a thread to open it beside the chat, or across the whole page, and reply in it with the box
-at its foot: a reply goes on with the same work, and the agent reads it with everything said in the
-thread before. The chat's own box always opens a new thread. A thread shows what you said and what
-the agent answered, and what it told you as it went on longer work; the calls it made to get there
-are in the activity log, not on the page.
+### Alerts
 
-In a thread, the agent works with your connections as the permissions say, through the same gate
-as any agent: a call it is not allowed is refused and logged as blocked. Each thread's work is one
-task in the activity log, under the thread's title and with the agent's head
-beside it, with every call it made under it: finished, with what the agent answered as the
-outcome, each time it answers, and under way again when you reply.
-
-A thread can also wait: asked to check on something later, or to do something at a time, the agent
-sleeps until then, and the thread stays in progress meanwhile. It wakes with the thread and nothing
-else, so it says what it will do before it sleeps; a reply wakes it earlier.
-
-The agent can also come back to you later. Ask to be told at a time, and it sets an alert, which
-wakes the thread it was set in then, with what it noted, so it can tell you or do what you asked.
+The agent can come back to you later. Ask to be told at a time, once or again and again, such as
+every Monday at 9 in your time zone, and it sets an alert, which comes back to the chat it was set
+in each time, waking the agent there with what it noted, so it can tell you or do what you asked.
 Ask to be told when something happens in your accounts, such as an email from a certain sender
 arriving, an issue changing or a meeting being moved, and it sets a watch on the connections it may
 read: each new email, issue or calendar event there that contains any of the words the agent noted
-comes into that thread, with a link, for it to pass on. A watch matches words, not meaning, so say
-what to look for the way it will be written. **Alerts** in the sidebar lists what is set, with the
-agent that set each; delete one there, or ask the agent to cancel it, in any thread: an agent is
-told of all your alerts, whichever thread each was set in.
+comes into the chat, with a link, for it to pass on. A watch matches words, not meaning, so say
+what to look for the way it will be written. When an alert comes, the agent may tell you, act on
+it, or let it pass without a word when nothing needs saying.
 
-### Asking about your other threads
+The agent is told of the alerts set in its chat, and cancels one when you ask. **Alerts** in the
+sidebar lists every alert of yours, with the agent each came from and **Open chat** to go to its
+chat; delete one there.
 
-Since every message opens a thread of its own, what you ask about earlier work, such as "what is
-waiting for me?" or "what did we decide about the pricing review?", is a thread too. Its agent
-reads your other threads, with every agent of yours, through your
-[Chat connection](/connections/chat): each by its title, where it stands and the sentence that says
-so, and what was said in the ones that matter. It answers with what it found and a link to the
-thread, which opens beside the chat; to go on with that work, reply there. An agent never writes
-into another thread.
+### Sub-agents
 
-A thread can go on for as long as you like. Once it has grown long, the agent reads a summary of
-the earlier part in place of it, and keeps the last turns as they were; the thread shows everything
-said in it as before.
-
-What you said in a chat before it was made of threads is kept as threads too: the conversation
-itself as one thread, **Earlier conversation**, and each piece of work the agent did in it as a
-thread of its own, under its title, opened by what you said that led to it. They read as any thread
-does, are **Done**, and a reply in one goes on from what it shows.
+For larger work whose parts can run side by side, the agent may start sub-agents, each working on
+a brief of its own with the agent's access, on the agent's model or a weaker one. They show in the
+conversation as quiet lines, each by its title, spinning while it is at work. What they find comes
+back to the agent, which passes on what matters; you don't talk to them yourself. Their calls are
+in the activity log under the chat's task.
 
 ## Unread and notifications
 
-Each thread is read on its own: what the agent says in a thread is unread until you open that
-thread. In the chat, each thread whose turn ended with an answer you haven't opened has its sentence
-in bold and a dot at the end of its row, until you open it. The agent's row in the list counts its marked threads,
-and **Chat** in the sidebar and the window's title count them across every agent. An agent whose
-only news is from a thread still at work has a plain mark on its row instead.
+What an agent says is unread until you open its chat. Each agent's row in the list has a mark while
+its last answer is unread, and **Chat** in the sidebar and the window's title count the agents whose
+turn ended with an answer you haven't seen. An answer with no words, as when the agent lets an
+alert pass, is never unread.
 
 To be told as an agent finishes, turn on notifications on the **Account** page: a notification of
-the system's, on that device, once for each thread as the agent's turn in it ends, with the agent's
-name and the last thing it said, not at each thing it says along the way. It opens the chat when
-clicked. A thread that ends while you are looking at its chat isn't told of: you see it end there.
-In the browser this asks the browser's leave, which it asks you for once; in the desktop app the
-count is on the app's icon too.
+the system's, on that device, once for each agent as its turn ends with an answer you haven't seen,
+with the agent's name and the last thing it said, not at each thing it says along the way. It opens
+the chat when clicked. Nothing is told while you are looking at that agent's chat, where you see
+the answer come, and an answer with no words is never told of. In the browser this asks the
+browser's leave, which it asks you for once; in the desktop app the count is on the app's icon too.
 
 ## Your Claude subscription
 
@@ -173,15 +137,13 @@ token: when the year is up, the card says so and you connect again. The card als
 your plan's five-hour and seven-day windows is used, as Anthropic reported it during the agent's
 last turn on your account, so it is as of that turn, not live.
 
-The threads of your chat with such an agent run on the
+Your chat with such an agent runs on the
 [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview) under your account: what you
 say goes to Anthropic directly, as it would from Claude Code, not through OpenRouter, on the model
-chosen for the agent. Only where each thread stands is written on the server's OpenRouter key,
-from what the thread shows, as for any agent ([What runs an agent](#what-runs-an-agent)).
-Everything else is the same: the agent's tools, sleeping, alerts, the activity log and what a
-thread shows. Connecting an account moves nothing by itself: an
+chosen for the agent. Everything else is the same: the agent's tools, sleeping, alerts, the activity log and what the
+chat shows. Connecting an account moves nothing by itself: an
 agent on OpenRouter stays there until it is set to Claude. When the token has run out
-or Anthropic refused it, the agent says so in the thread and the card shows it, and nothing
+or Anthropic refused it, the agent says so in the chat and the card shows it, and nothing
 more is asked of Anthropic with it; connecting again takes it up. When your plan's limit is
 reached, the agent says so, with when the limit resets, and goes on when you write again after
 that. **Disconnect** on the card deletes the credential, and deleting your account deletes it too;

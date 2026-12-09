@@ -26,7 +26,7 @@ import {requireFileSize, sendContent} from './content';
  * URL pap.upload() answers with (blobs/), and the blob put in the drive here, as the agent's, for
  * that task, in the drive's history. A file written over is written by whoever names
  * the version it holds, as the write tool has it, unless the push says to write over what is
- * there. A file the person attached in the thread is read at that version whatever the agent may
+ * there. A file the person attached in the chat is read at that version whatever the agent may
  * do in the drive otherwise, as the read tool reads it (attached.ts).
  */
 
@@ -110,7 +110,7 @@ export async function handleCliPullFileRoute(request: CliRequest, response: Resp
 		const found = byPath?.isOk() && byPath.value.missing.length === 0 ? (byPath.value.found.at(-1) ?? null) : null;
 		const fileId = id ?? found?.id ?? '';
 		const params = {id: fileId, ...(version === undefined ? {} : {version}), ...(as === undefined ? {} : {as}), ...(tab === undefined ? {} : {tab})};
-		// A file the person attached in the thread is read whatever the agent may do in the drive otherwise (attached.ts).
+		// A file the person attached in the chat is read whatever the agent may do in the drive otherwise (attached.ts).
 		const tool = $(toolOf(target, drive.reads.pull));
 		return $(
 			await gateRun(target, tool, params, entryOf(tool, params), () =>

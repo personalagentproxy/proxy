@@ -22,7 +22,7 @@ describe('PersonaDialog', () => {
 		expect(onClose).toHaveBeenCalledTimes(1);
 	});
 
-	test('says nothing of what runs the agent, which the conversation’s switcher chooses, and sends none', async () => {
+	test('says nothing of what runs the agent, which the chat’s switcher chooses, and sends none', async () => {
 		const onSave = mock(async () => null);
 		const look = {nose: 0.48, noseOut: 0.35, eye: 27, eyeTheta: 55, eyeLat: 8, eyes: 2 as const};
 		render(

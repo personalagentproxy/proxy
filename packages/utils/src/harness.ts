@@ -3,9 +3,9 @@ import {z} from 'zod';
 
 /**
  * The built-in agent's log, as the api writes it and the web app reads it: what is shared between
- * them. Each thread of a chat has a log, and the log is the transcript: the person's messages, the
- * model's answers with the tool calls it made, what each call answered, events that came since (an
- * alert set in the thread that came), and, once it has grown long, summaries of it up to a point,
+ * them. Each chat has a log, and so does each sub-agent of one, and the log is the transcript: the
+ * person's messages, the model's answers with the tool calls it made, what each call answered,
+ * events that came since (an alert set in the chat that came, or what a sub-agent said), and, once it has grown long, summaries of it up to a point,
  * which the model reads in place of what they cover. A call is pending until its result is in the
  * log, and the model is run again only once none is.
  */
@@ -71,15 +71,15 @@ export function readyForInference(entries: LogEntry[]): boolean {
 	return last.kind !== 'assistant';
 }
 
-/** The names of a thread's two tools beyond its connections and its alerts: a wake-up later, and a message to the person while it goes on. */
+/** The names of a chat's two tools beyond its connections and its alerts: a wake-up later, and a message to the person while it goes on. */
 export const SLEEP_TOOL = 'sleep_until';
 export const SEND_TO_PERSON_TOOL = 'send_to_person';
 
-/** The names of a thread's two tools for sub-agents: one started on a brief, and a message to one. */
+/** The names of a chat's two tools for sub-agents: one started on a brief, and a message to one. */
 export const CREATE_SUBAGENT_TOOL = 'create_subagent';
 export const SEND_TO_SUBAGENT_TOOL = 'send_to_subagent';
 
-/** The name of a sub-agent's tool beyond its connections and a sleep: a message to the thread's agent it works for. */
+/** The name of a sub-agent's tool beyond its connections and a sleep: a message to the chat's agent it works for. */
 export const SEND_TO_PARENT_TOOL = 'send_to_parent';
 
 // How long a sub-agent's title may be: a task's.
@@ -155,11 +155,11 @@ export function sleepUntil(args: unknown, now: Date): Date | null {
 	return new Date(Math.min(earliest, now.getTime() + MAX_SLEEP_MS));
 }
 
-/** What a job of a thread's agent is: a turn of the model, one tool call of its, or a wake-up of it after a sleep. */
+/** What a job of a chat's agent, or a sub-agent, is: a turn of the model, one tool call of its, or a wake-up of it after a sleep. */
 export type JobKind = 'inference' | 'tool' | 'wake';
 
 /**
- * What a thread's agent is up to, by the jobs still to run or running on it: at work; asleep,
+ * What the agent of a chat, or a sub-agent, is up to, by the jobs still to run or running on it: at work; asleep,
  * when every one of them is a sleep due later, the sleep's own tool job or the wake-up that
  * answers it, until the first is due; or stopped, with nothing to run, until something lands in
  * its log. A turn due later is a turn to be tried again in a moment, work under way, not sleep.
@@ -195,15 +195,15 @@ export const jsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
 );
 
 /**
- * What a harness keeps per thread between turns (@proxy/backends/harness): its id for the
- * session and whatever state it wants back, opaque to the api, which keeps it on the thread as
+ * What a harness keeps per chat, or sub-agent, between turns (@proxy/backends/harness): its id for
+ * the session and whatever state it wants back, opaque to the api, which keeps it on the chat as
  * JSON; null for a harness that keeps nothing, and before the first turn.
  */
 export type HarnessSession = {id: string; state: unknown} | null;
 
 const harnessSessionSchema = z.object({id: z.string(), state: jsonValueSchema});
 
-/** A harness's session from the JSON the thread keeps it as; null where there is none, or it isn't one. */
+/** A harness's session from the JSON the chat keeps it as; null where there is none, or it isn't one. */
 export function parseHarnessSession(json: string | null): HarnessSession {
 	if (json === null) {
 		return null;

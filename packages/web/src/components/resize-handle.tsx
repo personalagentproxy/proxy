@@ -3,9 +3,6 @@ import {cn} from '@proxy/ui/lib/utils';
 
 type Props = {
 	label: string;
-	// Which way the column grows as the handle moves right: the navigation, at the window's left,
-	// with it; a column at the right, as a thread beside its chat, against it.
-	grows: 'right' | 'left';
 	// The column's width now, in pixels, as a drag starts.
 	measure: () => number;
 	// The narrowest and the widest the column may be, as a drag starts.
@@ -23,16 +20,15 @@ type Props = {
 const STEP = 16;
 
 /**
- * A line between two columns the person drags to make one wider or narrower, or moves with the
- * arrow keys once focused. While it is dragged the page is marked (`data-resizing` on the root,
+ * A line at the right of a column, the navigation at the window's left, the person drags to make
+ * it wider or narrower, or moves with the arrow keys once focused. While it is dragged the page is marked (`data-resizing` on the root,
  * index.css): the pointer stays a resize cursor wherever it goes, nothing is selected, and what
  * slides as the navigation folds keeps up with the pointer rather than easing after it.
  */
-export function ResizeHandle({label, grows, measure, bounds, apply, commit, className}: Props) {
+export function ResizeHandle({label, measure, bounds, apply, commit, className}: Props) {
 	const drag = useRef<{x: number; width: number; min: number; max: number; last: number} | null>(
 		null,
 	);
-	const sign = grows === 'right' ? 1 : -1;
 
 	const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
 		if (event.button !== 0) {
@@ -51,7 +47,7 @@ export function ResizeHandle({label, grows, measure, bounds, apply, commit, clas
 		if (!start) {
 			return;
 		}
-		const width = clamp(start.width + sign * (event.clientX - start.x), start.min, start.max);
+		const width = clamp(start.width + (event.clientX - start.x), start.min, start.max);
 		start.last = width;
 		apply(width);
 	};
@@ -79,7 +75,7 @@ export function ResizeHandle({label, grows, measure, bounds, apply, commit, clas
 		event.preventDefault();
 		const {min, max} = bounds();
 		const towards = event.key === 'ArrowRight' ? 1 : -1;
-		commit(clamp(measure() + sign * towards * STEP, min, max));
+		commit(clamp(measure() + towards * STEP, min, max));
 	};
 
 	return (

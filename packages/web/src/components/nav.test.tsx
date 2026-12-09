@@ -17,7 +17,7 @@ afterEach(() => {
 	cleanup();
 });
 
-// What is unread, as the provider around the human side would have it: the threads ended unread,
+// What is unread, as the provider around the human side would have it: the chats ended unread,
 // and the agents with something unread.
 function unreadOf(count: number, ids: string[]): Unread {
 	return {
@@ -114,14 +114,14 @@ describe('AppSidebar', () => {
 		expect(settings.getAttribute('href')).toBe('/acme/settings');
 	});
 
-	test('lights Chat in a conversation', async () => {
+	test('lights Chat in a chat', async () => {
 		renderSidebar(testHuman(), '/acme/chat/general');
 		// Under its agents, which the sidebar shows on Chat.
 		const chat = await screen.findByRole('link', {name: 'Chat', hidden: true});
 		expect(chat.hasAttribute('data-active')).toBe(true);
 	});
 
-	test('counts the threads ended unread on Chat, across the agents', async () => {
+	test('counts the chats ended unread on Chat', async () => {
 		renderSidebar(testHuman(), '/acme/connections', unreadOf(3, ['general', 'finance']));
 		await screen.findByRole('link', {name: 'Chat'});
 

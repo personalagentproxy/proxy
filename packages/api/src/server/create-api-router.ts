@@ -287,8 +287,8 @@ export function createApiRouter(): express.Router {
 	org.get('/widgets/accounts', withAuthResult('Widget bank accounts route', handleBankAccountsRoute));
 	org.get('/widgets/transactions', withAuthResult('Widget bank transactions route', handleBankTransactionsRoute));
 
-	// The Chat page: the organization's built-in agents and the member's chats with them, each a list
-	// of threads. Nothing here runs the model: the worker in each api instance does
+	// The Chat page: the organization's built-in agents and the member's chats with them, each one
+	// conversation. Nothing here runs the model: the worker in each api instance does
 	// (harness/worker.ts); a message queues its work.
 	const chat = chatRoutes(harnessStore, serverHarnesses, chatFiles);
 	org.get('/chat/personas', withAuthResult('List personas route', chat.handleListPersonasRoute));
@@ -300,17 +300,10 @@ export function createApiRouter(): express.Router {
 	org.delete('/chat/personas/:personaId/attachments', withAuthResult('Remove chat attachment route', chat.handleRemoveAttachmentRoute));
 	org.post('/chat/personas/:personaId/read', withAuthResult('Mark chat read route', chat.handleMarkReadRoute));
 	org.put('/chat/personas/:personaId/draft', withAuthResult('Save chat draft route', chat.handleSaveDraftRoute));
-	org.get('/chat/personas/:personaId/threads', withAuthResult('List chat threads route', chat.handleListThreadsRoute));
-	org.post('/chat/personas/:personaId/threads', withAuthResult('Open chat thread route', chat.handleOpenThreadRoute));
-	org.get('/chat/personas/:personaId/threads/:threadId', withAuthResult('Get chat thread route', chat.handleGetChatThreadRoute));
-	org.post('/chat/personas/:personaId/threads/:threadId/messages', withAuthResult('Reply in chat thread route', chat.handleReplyInThreadRoute));
-	org.post('/chat/personas/:personaId/threads/:threadId/attachments', withAuthResult('Upload chat thread attachment route', chat.handleUploadThreadAttachmentRoute));
-	org.put('/chat/personas/:personaId/threads/:threadId/draft', withAuthResult('Save chat thread draft route', chat.handleSaveThreadDraftRoute));
-	org.put('/chat/personas/:personaId/threads/:threadId/model', withAuthResult('Switch chat thread model route', chat.handleSetThreadModelRoute));
-	org.put('/chat/personas/:personaId/threads/:threadId/title', withAuthResult('Rename chat thread route', chat.handleRenameThreadRoute));
-	org.post('/chat/personas/:personaId/threads/:threadId/done', withAuthResult('Mark chat thread done route', chat.handleMarkThreadDoneRoute));
-	org.post('/chat/personas/:personaId/threads/:threadId/archive', withAuthResult('Archive chat thread route', chat.handleArchiveThreadRoute));
-	// The Alerts page: what the agents set in the member's threads, to be woken outside them.
+	org.get('/chat/personas/:personaId', withAuthResult('Get chat route', chat.handleGetChatRoute));
+	org.post('/chat/personas/:personaId/messages', withAuthResult('Post chat message route', chat.handlePostMessageRoute));
+	org.put('/chat/personas/:personaId/model', withAuthResult('Switch persona model route', chat.handleSetModelRoute));
+	// The Alerts page: what the agents set in the member's chats, to be woken outside them.
 	const alerts = alertRoutes(harnessStore);
 	org.get('/alerts', withAuthResult('List alerts route', alerts.handleListAlertsRoute));
 	org.delete('/alerts/:alertId', withAuthResult('Delete alert route', alerts.handleDeleteAlertRoute));

@@ -1,10 +1,10 @@
-// When things were said in a thread, marked between its messages as a chat app marks them: over the
-// first, and over any that came after the thread had gone quiet for a while.
+// When things were said in a chat, marked between its messages as a chat app marks them: over the
+// first, and over any that came after the chat had gone quiet for a while.
 
-/** How long a thread is quiet before what comes next is marked with its time. */
+/** How long a chat is quiet before what comes next is marked with its time. */
 export const QUIET_MS = 30 * 60 * 1000;
 
-/** Whether a message is marked with its time: the thread's first, or one after a quiet spell since the message before. */
+/** Whether a message is marked with its time: the chat's first, or one after a quiet spell since the message before. */
 export function marksTime(before: string | undefined, at: string): boolean {
 	if (before === undefined) {
 		return true;
@@ -32,7 +32,7 @@ function daysBack(date: Date, now: Date): number {
 }
 
 /**
- * When a message came, as the thread marks it: "Today 2:51 PM", "Yesterday 2:51 PM", the weekday
+ * When a message came, as the chat marks it: "Today 2:51 PM", "Yesterday 2:51 PM", the weekday
  * within the week, "Tuesday 2:51 PM", and the date before that, "Mon, Nov 17 at 2:51 PM", with
  * the year once it is not this year's.
  */

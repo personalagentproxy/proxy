@@ -87,7 +87,7 @@ function found(typed: string): string[] {
 }
 
 describe('destinationsOf', () => {
-	test('lists the pages, the conversations, the connections and the external agents not revoked, each where it is', () => {
+	test('lists the pages, the chats, the connections and the external agents not revoked, each where it is', () => {
 		const to = Object.fromEntries(
 			everywhere.map((destination) => [destination.label, destination.to]),
 		);
@@ -223,7 +223,7 @@ describe('personaFor', () => {
 		expect(personaFor('ask finance team about the budget', personas)?.id).toBe('p-team');
 	});
 
-	test('is the oldest of those every member sees, else the conversation last active, else none', () => {
+	test('is the oldest of those every member sees, else the chat last active, else none', () => {
 		const older = persona('p-older', 'Everyone', true, '2025-06-01T00:00:00Z');
 		expect(personaFor('hello', [finance, general, older])?.id).toBe('p-older');
 		expect(personaFor('hello', [team, finance])?.id).toBe('p-team');

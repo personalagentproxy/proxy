@@ -1,6 +1,6 @@
 import {Trace, TraceLine, TraceTitle} from '@/components/chat/trace';
 
-/** That the agent is at work, at the end of a thread. */
+/** That the agent is at work, at the end of a chat. */
 export function WorkingLine() {
 	return (
 		<Trace>

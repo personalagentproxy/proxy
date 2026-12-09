@@ -15,7 +15,7 @@ import type {HarnessRegistry} from './harness';
  * where there is a key for it; the Claude Agent SDK's, for personas set to run on their members'
  * own Claude accounts, unless it is turned off. The worker runs turns on them, and the Chat
  * page's routes list them, with their models, for a persona to choose from. The SDK's
- * subprocesses work and keep their config under the temp directory, each thread in a directory of
+ * subprocesses work and keep their config under the temp directory, each chat in a directory of
  * its own; their transcripts go to the database.
  */
 

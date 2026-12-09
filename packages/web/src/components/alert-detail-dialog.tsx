@@ -13,7 +13,7 @@ import {IntegrationLogo} from '@/components/brand-logo';
 import {Head} from '@/components/head';
 import {useOrgSlug} from '@/hooks/use-org';
 import {formatDateTime} from '@/lib/format';
-import {threadTo} from '@/lib/alerts';
+import {chatTo} from '@/lib/alerts';
 import {findIntegration} from '@/lib/integrations';
 
 type Props = {
@@ -55,15 +55,9 @@ function comes(alert: Alert): string {
 	return `Once, ${formatMoment(alert.at)}`;
 }
 
-// How a watch that opens new threads splits what it finds, in words.
-function splitText(split: NonNullable<Alert['split']>): string {
-	return split === 'per_record' ? 'A thread for each record' : 'A thread for each check';
-}
-
 // An alert in full: what it is, when it comes again where it repeats, where it watches and for
-// which words, where it comes, into its thread, with a link to it, or as a new thread each time,
-// and the thread it was set in, what the agent noted for it, who set it, with a link to the chat,
-// and when it last matched.
+// which words, what the agent noted for it, who set it, with a link to the chat it comes to, and
+// when it last matched.
 export function AlertDetailDialog({alert, onClose}: Props) {
 	return (
 		<Dialog
@@ -121,39 +115,12 @@ function AlertDetailContent({alert}: {alert: Alert}) {
 						))}
 					</Detail>
 				)}
-				<Detail label="Comes to">
-					{alert.thread === null ? (
-						<span>A new thread each time</span>
-					) : (
-						<Link to={threadTo(org, alert)} className="min-w-0 truncate hover:underline">
-							{alert.thread.title || 'Thread'}
-						</Link>
-					)}
-				</Detail>
-				{alert.split !== null && <Detail label="Threads">{splitText(alert.split)}</Detail>}
-				{alert.thread?.id !== alert.setIn?.id && (
-					<Detail label="Set in">
-						{alert.setIn === null ? (
-							<span className="text-muted-foreground">A thread that is gone</span>
-						) : (
-							<Link
-								to={`/${org}/chat/${alert.persona.id}/threads/${alert.setIn.id}`}
-								className="min-w-0 truncate hover:underline"
-							>
-								{alert.setIn.title || 'Thread'}
-							</Link>
-						)}
-					</Detail>
-				)}
 				<Detail label="Note">
 					<span className="min-w-0 break-words">{alert.brief}</span>
 				</Detail>
 				<Detail label="Agent">
 					<Head look={alert.persona.look} color={alert.persona.color} size={20} />
-					<Link
-						to={`/${org}/chat/${alert.persona.id}`}
-						className="min-w-0 truncate hover:underline"
-					>
+					<Link to={chatTo(org, alert)} className="min-w-0 truncate hover:underline">
 						{alert.persona.name}
 					</Link>
 				</Detail>

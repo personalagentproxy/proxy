@@ -11,7 +11,7 @@ const proxyOnly = {proxy, claudeAgentSdk: null};
 const token = {kind: 'setup_token' as const, token: 'tok'};
 const asAuth = {kind: 'oauth' as const, accessToken: 'tok', scopes: []};
 
-describe('which harness runs a thread', () => {
+describe('which harness runs a chat', () => {
 	test('a persona runs on the harness it chose with the model it chose of that harness’s, the harness’s first where it has none of that name', () => {
 		expect(chosenFor(both, {harness: 'proxy', chatModel: 'other'})).toEqual({harness: proxy, model: 'other'});
 		expect(chosenFor(both, {harness: 'claude-agent-sdk', chatModel: 'claude'})).toEqual({harness: sdk, model: 'claude'});

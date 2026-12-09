@@ -15,17 +15,16 @@ import {
 } from 'lucide-react';
 import {connectionLabel} from '@/lib/access';
 import {integrationOf} from '@/lib/integrations';
-import {personaChatPath} from '@/lib/last-thread';
 import {accountPath} from '@/lib/orgs';
 
 /**
  * What the command bar works out itself, without the api: where what is typed leads (a page, a
- * conversation, a connection, an external agent), and which of Chat's agents a message is for.
+ * chat, a connection, an external agent), and which of Chat's agents a message is for.
  */
 
 /**
  * The history state of a page the bar went to, so the page can tell it was picked there: Chat
- * then puts the caret in the conversation's input, as a click in its list does.
+ * then puts the caret in the chat's input, as a click in its list does.
  */
 export const FROM_COMMAND_BAR = 'command-bar';
 
@@ -147,7 +146,7 @@ function accountOf(connection: Connection, label: string): string | null {
 }
 
 /**
- * Everywhere the bar goes in the organization `org`: its pages, the person's conversations with
+ * Everywhere the bar goes in the organization `org`: its pages, the person's chats with
  * Chat's agents, their connections, and the external agents that aren't revoked. A list still
  * loading, or that couldn't be, is left out.
  */
@@ -183,7 +182,7 @@ export function destinationsOf(lists: {
 			kind: 'chat',
 			label: persona.name,
 			detail: null,
-			to: personaChatPath(org, persona.id),
+			to: `/${org}/chat/${persona.id}`,
 			keywords: ['agent', 'chat'],
 			mark: {kind: 'persona', persona},
 		})),
@@ -340,7 +339,7 @@ function mentionedPersona(text: string, personas: ChatPersona[]): ChatPersona | 
 }
 
 // The persona a message goes to when it names none: General, which is the one every member
-// sees, the oldest of them; without one, the conversation last active.
+// sees, the oldest of them; without one, the chat last active.
 function defaultPersona(personas: ChatPersona[]): ChatPersona | null {
 	const [general] = personas
 		.filter((persona) => persona.shared)

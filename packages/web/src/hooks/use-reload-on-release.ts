@@ -13,7 +13,7 @@ let partsSafeToReload = 0;
 
 /**
  * Whether the page in view says a reload loses it nothing, for now (`useReloadWhileHidden`): every
- * part of it that says so at all does, as a chat's box and its open thread's each do, and one
+ * part of it that says so at all does, as a chat's input does, and one
  * holding something unsent keeps the page.
  */
 export function pageSaysSafeToReload(): boolean {

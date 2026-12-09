@@ -1,6 +1,6 @@
 import type {ChatPersona} from '@proxy/contracts/harness';
 import {useRef, useState} from 'react';
-import {openThread} from '@/client/harness-client';
+import {postMessage} from '@/client/harness-client';
 import {Head} from '@/components/head';
 import {EnterButton} from '@/components/widgets/enter-button';
 import {WidgetFrame} from '@/components/widgets/widget-frame';
@@ -51,7 +51,7 @@ function AgentPicker({
 // to, beside the Send button, the card's main one. What no quick action does is sent as it was typed ("Send this to General"); what was
 // said to an agent by name, without the name ("Send “pay the invoice” to Finance"). The agent is
 // `suggested`, or another picked in the line. Enter in the bar's input sends it, as in Chat, and
-// the app goes to the conversation, where the agent answers.
+// the app goes to the chat, where the agent answers.
 export function AgentWidget({
 	text,
 	quoted = false,
@@ -81,7 +81,7 @@ export function AgentWidget({
 		}
 		sending.current = true;
 		setStatus({kind: 'saving'});
-		void openThread(org, persona.id, text).then((result) => {
+		void postMessage(org, persona.id, text).then((result) => {
 			if (result.isErr()) {
 				sending.current = false;
 				setStatus({kind: 'failed', message: writeErrorMessage(result.error)});

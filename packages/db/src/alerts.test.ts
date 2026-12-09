@@ -10,7 +10,6 @@ import {
 	claimDueAlerts,
 	claimDuePolls,
 	completeSetAlert,
-	countChatAlerts,
 	deleteAlert,
 	fireAlert,
 	type NewAlert,
@@ -25,13 +24,9 @@ import {
 	ensureMemberChat,
 	finishJob,
 	type JobRow,
-	archiveThread,
-	dismissThreadInline,
-	listAnswers,
 	listEntries,
-	markThreadDone,
-	openThread,
-	type ThreadOpening,
+	postMessage,
+	type TaskWork,
 	type ThreadRow,
 } from './harness';
 
@@ -49,9 +44,15 @@ function unwrap<T>(result: Result<T, ApiError>): T {
 	return result.value;
 }
 
-// The alerts set in a thread, oldest first, as an AlertRow has each.
-function alertsIn(threadId: string): Promise<AlertRow[]> {
-	return db.agentAlert.findMany({where: {threadId}, orderBy: {createdAt: 'asc'}});
+// The alerts set in a chat, oldest first, as an AlertRow has each.
+function alertsIn(chatId: string): Promise<AlertRow[]> {
+	return db.agentAlert.findMany({where: {chatId}, orderBy: {createdAt: 'asc'}});
+}
+
+// The piece of work an alert is, as the api composes it, for a task of the chat's ended long
+// before to be made anew as.
+function workOf(alert: {title: string; brief: string}): TaskWork {
+	return {title: alert.title, goal: alert.brief};
 }
 
 const TEN_MINUTES = 10 * 60 * 1000;
@@ -61,11 +62,8 @@ describe.skipIf(!databaseUrl)('the alerts, against the database', () => {
 	let userId = '';
 	let orgId = '';
 	let connectionId = '';
-	let agentId = '';
-	// Two of the member's chats, each with a thread an alert is set in.
+	// Two of the member's chats, each with alerts set in it.
 	let chat: ThreadRow;
-	let otherChat: ThreadRow;
-	let thread: ThreadRow;
 	let other: ThreadRow;
 	let timed: AlertRow;
 	let watch: AlertRow;
@@ -87,7 +85,6 @@ describe.skipIf(!databaseUrl)('the alerts, against the database', () => {
 				passwordHash: '',
 			},
 		});
-		agentId = agent.id;
 		const connection = await db.connection.create({
 			data: {orgId, integrationId: 'google', account: 'dana@example.com'},
 		});
@@ -100,7 +97,7 @@ describe.skipIf(!databaseUrl)('the alerts, against the database', () => {
 		const second = await db.persona.create({
 			data: {orgId, name: 'Second', look: JSON.stringify(persona.look), color: persona.color},
 		});
-		otherChat = unwrap(
+		other = unwrap(
 			await ensureMemberChat({orgId, agentId: agent.id, personaId: second.id, userId}),
 		);
 	});
@@ -115,35 +112,24 @@ describe.skipIf(!databaseUrl)('the alerts, against the database', () => {
 		await db.$disconnect();
 	});
 
-	// Opens a thread in the chat with what the member says, which wakes it.
-	async function open(of: ThreadRow, text: string): Promise<ThreadRow> {
-		const task = {
-			orgId,
-			agentId,
-			ownerUserId: userId,
-			personaId: of.personaId,
-			parentId: null,
-			title: text,
-			goal: text,
-			via: 'harness' as const,
-		};
-		const opened = unwrap(await openThread(of.id, text, {title: text, task}, readyForInference));
-		if (!opened) {
+	// What the member says in the chat, which wakes it.
+	async function post(of: ThreadRow, text: string): Promise<void> {
+		const work = {title: text, goal: text};
+		if (!unwrap(await postMessage(of.id, text, work, readyForInference))) {
 			throw new Error('no chat');
 		}
-		return opened.thread;
 	}
 
-	// The kinds and texts of the thread's last `count` entries.
+	// The kinds and texts of the chat's last `count` entries.
 	async function lastTexts(of: ThreadRow, count: number): Promise<Array<[string, string]>> {
 		return unwrap(await listEntries(of.id))
 			.slice(-count)
 			.map((entry) => [entry.kind, entry.text]);
 	}
 
-	// The tool jobs of a turn of the thread's that made the calls, one each.
+	// The tool jobs of a turn of the chat's that made the calls, one each.
 	async function toolJobs(callIds: string[]): Promise<JobRow[]> {
-		thread = await open(chat, 'Tell me when the bank writes');
+		await post(chat, 'Tell me when the bank writes');
 		const turn = unwrap(await claimJob('worker-a', 60_000));
 		if (!turn) {
 			throw new Error('nothing to claim');
@@ -156,7 +142,7 @@ describe.skipIf(!databaseUrl)('the alerts, against the database', () => {
 			await completeInference(
 				turn.id,
 				'worker-a',
-				thread.id,
+				chat.id,
 				{text: '', toolCalls, inputTokens: 1, outputTokens: 1, system: null},
 				{plans},
 				readyForInference,
@@ -182,19 +168,18 @@ describe.skipIf(!databaseUrl)('the alerts, against the database', () => {
 		const call = (job: JobRow, workerId: string) => ({
 			jobId: job.id,
 			workerId,
-			threadId: thread.id,
+			threadId: chat.id,
 			callId: job.callId ?? '',
 		});
 		const time: NewAlert = {
 			kind: 'time',
-			opens: 'this_thread',
 			title: 'Call Dana',
 			brief: 'Remind them.',
 			at,
+			every: null,
 		};
 		const bank: NewAlert = {
 			kind: 'watch',
-			opens: 'this_thread',
 			title: 'Bank',
 			brief: 'Tell me.',
 			collectionId: 'emails',
@@ -207,7 +192,7 @@ describe.skipIf(!databaseUrl)('the alerts, against the database', () => {
 				await completeSetAlert(call(first, 'worker-a'), time, () => 'Set.', readyForInference),
 			),
 		).toBe(false);
-		expect(await alertsIn(thread.id)).toEqual([]);
+		expect(await alertsIn(chat.id)).toEqual([]);
 
 		const answer = (alert: AlertRow) => `Set ${alert.title}.`;
 		expect(
@@ -216,11 +201,11 @@ describe.skipIf(!databaseUrl)('the alerts, against the database', () => {
 		expect(
 			unwrap(await completeSetAlert(call(second, 'worker-b'), bank, answer, readyForInference)),
 		).toBe(true);
-		expect(await lastTexts(thread, 2)).toEqual([
+		expect(await lastTexts(chat, 2)).toEqual([
 			['tool_result', 'Set Call Dana.'],
 			['tool_result', 'Set Bank.'],
 		]);
-		const alerts = await alertsIn(thread.id);
+		const alerts = await alertsIn(chat.id);
 		expect(alerts.map((alert) => [alert.title, alert.at, alert.connectionIds])).toEqual([
 			['Call Dana', at, []],
 			['Bank', null, [connectionId]],
@@ -237,12 +222,12 @@ describe.skipIf(!databaseUrl)('the alerts, against the database', () => {
 		expect(
 			unwrap(await completeSetAlert(call(first, 'worker-b'), time, answer, readyForInference)),
 		).toBe(false);
-		expect(await alertsIn(thread.id)).toHaveLength(2);
+		expect(await alertsIn(chat.id)).toHaveLength(2);
 	});
 
 	test('an alert set inline, from the turn’s job, is set alone, nothing written to the log and the job still running; a worker that lost the job sets none', async () => {
-		other = await open(otherChat, 'Remind me tomorrow');
-		// The next job due that is the other thread's turn; whatever else is due is finished.
+		await post(other, 'Remind me tomorrow');
+		// The next job due that is the other chat's turn; whatever else is due is finished.
 		let turn: JobRow | null = null;
 		while (turn === null) {
 			const claimed = unwrap(await claimJob('worker-c', 60_000));
@@ -258,14 +243,13 @@ describe.skipIf(!databaseUrl)('the alerts, against the database', () => {
 		const at = new Date(Date.now() + 60 * 60 * 1000);
 		const time: NewAlert = {
 			kind: 'time',
-			opens: 'this_thread',
 			title: 'Tomorrow',
 			brief: 'Remind them.',
 			at,
+			every: null,
 		};
 		const bank: NewAlert = {
 			kind: 'watch',
-			opens: 'this_thread',
 			title: 'Bank again',
 			brief: 'Tell me.',
 			collectionId: 'emails',
@@ -279,7 +263,7 @@ describe.skipIf(!databaseUrl)('the alerts, against the database', () => {
 
 		const made = unwrap(await setAlertInline(job('worker-c'), time));
 		const madeWatch = unwrap(await setAlertInline(job('worker-c'), bank));
-		expect(made).toMatchObject({threadId: other.id, title: 'Tomorrow', at, connectionIds: []});
+		expect(made).toMatchObject({chatId: other.id, title: 'Tomorrow', at, connectionIds: []});
 		expect(madeWatch).toMatchObject({title: 'Bank again', at: null, connectionIds: [connectionId]});
 		expect((await alertsIn(other.id)).map((alert): string | undefined => alert.id)).toEqual([
 			made?.id,
@@ -323,18 +307,19 @@ describe.skipIf(!databaseUrl)('the alerts, against the database', () => {
 			unwrap(
 				await fireAlert(
 					timed,
-					{text: 'The alert “Call Dana” is due now.', opening: null},
+					'The alert “Call Dana” is due now.',
+					workOf(timed),
 					null,
 					readyForInference,
 				),
 			),
 		).toBe(true);
-		expect(await lastTexts(thread, 1)).toEqual([['event', 'The alert “Call Dana” is due now.']]);
-		expect(
-			unwrap(await fireAlert(timed, {text: 'Again.', opening: null}, null, readyForInference)),
-		).toBe(false);
-		expect(await lastTexts(thread, 1)).toEqual([['event', 'The alert “Call Dana” is due now.']]);
-		expect((await alertsIn(thread.id)).map((alert) => alert.id)).toEqual([watch.id]);
+		expect(await lastTexts(chat, 1)).toEqual([['event', 'The alert “Call Dana” is due now.']]);
+		expect(unwrap(await fireAlert(timed, 'Again.', workOf(timed), null, readyForInference))).toBe(
+			false,
+		);
+		expect(await lastTexts(chat, 1)).toEqual([['event', 'The alert “Call Dana” is due now.']]);
+		expect((await alertsIn(chat.id)).map((alert) => alert.id)).toEqual([watch.id]);
 	});
 
 	test('a poll a watch is on is taken once, moved on as it is taken', async () => {
@@ -348,63 +333,55 @@ describe.skipIf(!databaseUrl)('the alerts, against the database', () => {
 			data: {
 				orgId,
 				userId,
-				chatId: otherChat.id,
-				threadId: other.id,
+				chatId: other.id,
 				title: 'Bank too',
 				brief: 'Tell me.',
 				collectionId: 'emails',
 				connectionIds: [connectionId],
 			},
 		});
-		const second = {
-			...watch,
-			id: elsewhere.id,
-			chatId: otherChat.id,
-			threadId: other.id,
-			setInThreadId: other.id,
-			title: 'Bank too',
-		};
+		const second = {...watch, id: elsewhere.id, chatId: other.id, title: 'Bank too'};
 		const at = new Date();
 		expect(unwrap(await recordLook(poll, 'h1', [], at, readyForInference))).toBe(true);
 
 		const looked = {...poll, cursor: 'h1'};
 		const matched = [
-			{alert: second, landings: [{text: 'The alert “Bank too” matched.', opening: null}]},
-			{alert: watch, landings: [{text: 'The alert “Bank” matched.', opening: null}]},
+			{alert: second, text: 'The alert “Bank too” matched.', work: workOf(second)},
+			{alert: watch, text: 'The alert “Bank” matched.', work: workOf(watch)},
 		];
 		expect(unwrap(await recordLook(looked, 'h2', matched, at, readyForInference))).toBe(true);
-		expect(await lastTexts(thread, 1)).toEqual([['event', 'The alert “Bank” matched.']]);
+		expect(await lastTexts(chat, 1)).toEqual([['event', 'The alert “Bank” matched.']]);
 		expect(await lastTexts(other, 1)).toEqual([['event', 'The alert “Bank too” matched.']]);
 		expect(
 			(await db.connectionPoll.findMany({where: {connectionId}, select: {cursor: true}}))[0]
 				?.cursor,
 		).toBe('h2');
-		expect((await alertsIn(thread.id))[0]?.lastMatchedAt).toEqual(at);
+		expect((await alertsIn(chat.id))[0]?.lastMatchedAt).toEqual(at);
 
 		expect(
 			unwrap(
 				await recordLook(
 					looked,
 					'h3',
-					[{alert: watch, landings: [{text: 'Again.', opening: null}]}],
+					[{alert: watch, text: 'Again.', work: workOf(watch)}],
 					at,
 					readyForInference,
 				),
 			),
 		).toBe(false);
-		expect(await lastTexts(thread, 1)).toEqual([['event', 'The alert “Bank” matched.']]);
+		expect(await lastTexts(chat, 1)).toEqual([['event', 'The alert “Bank” matched.']]);
 
 		// A watch cancelled since the look began is told nothing; the others still are.
 		unwrap(await deleteAlert(elsewhere.id, {orgId, userId}));
 		const again = [
-			{alert: second, landings: [{text: 'Gone.', opening: null}]},
-			{alert: watch, landings: [{text: 'The alert “Bank” matched again.', opening: null}]},
+			{alert: second, text: 'Gone.', work: workOf(second)},
+			{alert: watch, text: 'The alert “Bank” matched again.', work: workOf(watch)},
 		];
 		expect(
 			unwrap(await recordLook({...poll, cursor: 'h2'}, 'h3', again, at, readyForInference)),
 		).toBe(true);
 		expect(await lastTexts(other, 1)).toEqual([['event', 'The alert “Bank too” matched.']]);
-		expect(await lastTexts(thread, 1)).toEqual([['event', 'The alert “Bank” matched again.']]);
+		expect(await lastTexts(chat, 1)).toEqual([['event', 'The alert “Bank” matched again.']]);
 	});
 
 	test('a poll no watch is on has its cursor cleared as it is taken, and is taken no more', async () => {
@@ -432,40 +409,13 @@ describe.skipIf(!databaseUrl)('the alerts, against the database', () => {
 		expect(still[0]?.nextAt.getTime()).toBeLessThan(Date.now());
 	});
 
-	// A thread an alert that opens new threads opens in the chat, titled `title`.
-	function opening(title: string): ThreadOpening {
-		return {
-			title,
-			task: {
-				orgId,
-				agentId,
-				ownerUserId: userId,
-				personaId: chat.personaId,
-				parentId: null,
-				title,
-				goal: 'Sum up my week.',
-				via: 'harness',
-			},
-		};
-	}
-
-	// The chat's threads an alert opened, oldest first.
-	function openedByAlerts() {
-		return db.agentThread.findMany({
-			where: {parentThreadId: chat.id, openedByAlert: true},
-			select: {id: true, title: true, archived: true},
-			orderBy: {createdAt: 'asc'},
-		});
-	}
-
-	test('a timed alert that opens new threads opens one in its chat each time it fires, its agent woken; one that repeats is due again, until it comes no more', async () => {
+	test('a timed alert that repeats lands in its chat each time and is due again, until it comes no more', async () => {
 		const at = new Date(Date.now() - 1000);
 		const made = await db.agentAlert.create({
 			data: {
 				orgId,
 				userId,
 				chatId: chat.id,
-				setInThreadId: thread.id,
 				title: 'Week ahead',
 				brief: 'Sum up my week.',
 				at,
@@ -475,129 +425,39 @@ describe.skipIf(!databaseUrl)('the alerts, against the database', () => {
 			},
 		});
 		const next = new Date(Date.now() + 24 * 60 * 60 * 1000);
-		const due = {text: 'The alert “Week ahead” is due now.', opening: opening('Week ahead')};
 
-		// The chat's own, which no thread of it counts.
-		expect(unwrap(await countChatAlerts(chat.id))).toBe(1);
-		expect(unwrap(await countChatAlerts(otherChat.id))).toBe(0);
-		expect(unwrap(await fireAlert(made, due, next, readyForInference))).toBe(true);
-		expect(await db.agentAlert.findUnique({where: {id: made.id}})).toMatchObject({nextAt: next});
-		const [first] = await openedByAlerts();
-		expect(first).toMatchObject({title: 'Week ahead', archived: false});
-		const log = unwrap(await listEntries(first?.id ?? ''));
-		expect(log.map((entry) => [entry.kind, entry.text])).toEqual([
-			['event', 'The alert “Week ahead” is due now.'],
-		]);
-		expect(
-			await db.agentJob.count({where: {threadId: first?.id, kind: 'inference', status: 'queued'}}),
-		).toBe(1);
-
-		// The last time: deleted as it lands, in a thread of its own again.
-		expect(unwrap(await fireAlert(made, due, null, readyForInference))).toBe(true);
-		expect(await db.agentAlert.findUnique({where: {id: made.id}})).toBeNull();
-		expect(await openedByAlerts()).toHaveLength(2);
-		expect(unwrap(await fireAlert(made, due, null, readyForInference))).toBe(false);
-		expect(await openedByAlerts()).toHaveLength(2);
-	});
-
-	test('a watch that opens new threads lands each of what a look found in a thread of its own', async () => {
-		const made = await db.agentAlert.create({
-			data: {
-				orgId,
-				userId,
-				chatId: chat.id,
-				setInThreadId: thread.id,
-				title: 'Bank',
-				brief: 'Tell me.',
-				collectionId: 'emails',
-				connectionIds: [connectionId],
-				split: 'per_record',
-			},
-		});
-		const [current] = await db.connectionPoll.findMany({
-			where: {connectionId},
-			select: {cursor: true},
-		});
-		const landings = [
-			{text: 'Your loan.', opening: opening('Bank: Your loan')},
-			{text: 'Your rate.', opening: opening('Bank: Your rate')},
-		];
-		const looked = {...poll, cursor: current?.cursor ?? null};
 		expect(
 			unwrap(
-				await recordLook(looked, 'h9', [{alert: made, landings}], new Date(), readyForInference),
+				await fireAlert(
+					made,
+					'The alert “Week ahead” is due now.',
+					workOf(made),
+					next,
+					readyForInference,
+				),
 			),
 		).toBe(true);
-		expect((await openedByAlerts()).map((opened) => opened.title).slice(-2)).toEqual([
-			'Bank: Your loan',
-			'Bank: Your rate',
-		]);
-		unwrap(await deleteAlert(made.id, {orgId, userId}));
-	});
+		expect(await db.agentAlert.findUnique({where: {id: made.id}})).toMatchObject({nextAt: next});
+		expect(await lastTexts(chat, 1)).toEqual([['event', 'The alert “Week ahead” is due now.']]);
 
-	test('the agent of a thread an alert opened dismisses it, archived and its answer told nowhere; one the member opened it can’t', async () => {
-		const [opened] = await openedByAlerts();
-		let turn: JobRow | null = null;
-		while (turn === null) {
-			const claimed = unwrap(await claimJob('worker-d', 60_000));
-			if (!claimed) {
-				throw new Error('nothing to claim');
-			}
-			if (claimed.threadId === opened?.id) {
-				turn = claimed;
-				continue;
-			}
-			unwrap(await finishJob(claimed.id, 'worker-d'));
-		}
-		const job = {jobId: turn.id, workerId: 'worker-d', threadId: turn.threadId};
-		expect(unwrap(await dismissThreadInline({...job, workerId: 'worker-z'}))).toBe(false);
-		expect(unwrap(await dismissThreadInline(job))).toBe(true);
-		unwrap(
-			await completeInference(
-				turn.id,
-				'worker-d',
-				turn.threadId,
-				{text: 'Nothing new.', toolCalls: [], inputTokens: 1, outputTokens: 1, system: null},
-				{plans: {}},
-				readyForInference,
+		// The last time: deleted as it lands, in the same chat.
+		expect(
+			unwrap(
+				await fireAlert(
+					made,
+					'The alert “Week ahead” is due again.',
+					workOf(made),
+					null,
+					readyForInference,
+				),
 			),
+		).toBe(true);
+		expect(await db.agentAlert.findUnique({where: {id: made.id}})).toBeNull();
+		expect(await lastTexts(chat, 1)).toEqual([['event', 'The alert “Week ahead” is due again.']]);
+		expect(unwrap(await fireAlert(made, 'Once more.', workOf(made), null, readyForInference))).toBe(
+			false,
 		);
-		expect((await openedByAlerts())[0]).toMatchObject({id: opened?.id, archived: true});
-		const answers = unwrap(await listAnswers(orgId, userId));
-		expect(answers.find((answer) => answer.personaId === chat.personaId)?.answer.text).not.toBe(
-			'Nothing new.',
-		);
-
-		// A thread the member opened is not the agent's to dismiss.
-		expect(unwrap(await dismissThreadInline({...job, threadId: thread.id}))).toBe(false);
-	});
-
-	test('marking a thread done cancels the alerts that come to it where asked; archiving it always does', async () => {
-		const at = new Date(Date.now() + 60 * 60 * 1000);
-		const data = {
-			orgId,
-			userId,
-			chatId: chat.id,
-			setInThreadId: thread.id,
-			title: 'Check',
-			brief: 'B.',
-			at,
-			nextAt: at,
-		};
-		const comes = await db.agentAlert.create({data: {...data, threadId: thread.id}});
-		const opens = await db.agentAlert.create({data});
-
-		expect(unwrap(await markThreadDone(chat.id, thread.id))).toBe(true);
-		expect(await db.agentAlert.count({where: {id: comes.id}})).toBe(1);
-		expect(unwrap(await markThreadDone(chat.id, thread.id, true))).toBe(true);
-		expect(await db.agentAlert.count({where: {id: comes.id}})).toBe(0);
-
-		const again = await db.agentAlert.create({data: {...data, threadId: thread.id}});
-		expect(unwrap(await archiveThread(chat.id, thread.id))).toBe(true);
-		expect(await db.agentAlert.count({where: {id: again.id}})).toBe(0);
-		// One that opens new threads is the chat's, and stays.
-		expect(await db.agentAlert.count({where: {id: opens.id}})).toBe(1);
-		expect(unwrap(await markThreadDone(otherChat.id, thread.id, true))).toBe(false);
+		expect(await lastTexts(chat, 1)).toEqual([['event', 'The alert “Week ahead” is due again.']]);
 	});
 
 	test('a poll goes with its connection', async () => {

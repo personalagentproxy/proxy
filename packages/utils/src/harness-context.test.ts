@@ -214,7 +214,7 @@ describe('compactionCut', () => {
 		expect(compactionCut(grown)).toBe(13);
 	});
 
-	test('covers a log with one turn of the person, the message that opened the thread, before the model’s last three steps', () => {
+	test('covers a log with one turn of the person, a single message that set the agent working, before the model’s last three steps', () => {
 		const log = [
 			entry(1, 'person', 'Search the mailbox.'),
 			read(2, 'c1'),

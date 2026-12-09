@@ -1,5 +1,5 @@
 import {describe, expect, test} from 'bun:test';
-import {marksTime, markedTime} from './thread-time';
+import {marksTime, markedTime} from './chat-time';
 
 // Local times, so the days are the same wherever the test runs.
 const at = (day: number, hour: number, minute = 0, month = 10, year = 2026) =>
@@ -10,7 +10,7 @@ const now = new Date(2026, 10, 20, 9, 30);
 const plain = (text: string) => text.replace(/\s/g, ' ');
 
 describe('marksTime', () => {
-	test('marks the first message, and one after the thread was quiet half an hour', () => {
+	test('marks the first message, and one after the chat was quiet half an hour', () => {
 		expect(marksTime(undefined, at(20, 9))).toBe(true);
 		expect(marksTime(at(20, 9), at(20, 9, 29))).toBe(false);
 		expect(marksTime(at(20, 9), at(20, 9, 30))).toBe(true);

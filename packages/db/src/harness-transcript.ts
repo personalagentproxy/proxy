@@ -6,13 +6,13 @@ import {db} from '.';
 
 /**
  * The Claude Agent SDK's session transcripts (AgentHarnessTranscript), kept here rather than in
- * the files the SDK would write, so that any api instance can resume a thread's session. The api's
+ * the files the SDK would write, so that any api instance can resume a chat's session. The api's
  * session store adapter (harness/session-store.ts) is what the SDK calls; this is what it keeps:
  * lines of a transcript, as JSON, under the SDK's key, a project, a session and a subpath, empty
  * for the session's own transcript and a sub-agent's or sidecar file's otherwise. Lines are read
  * back in the order they were appended. A line with a uuid is kept once per key, whatever the SDK
  * delivers twice, as it may a batch it retried. The transcript is the model's memory, not the
- * api's record of the thread: that is the thread's log (harness.ts).
+ * api's record of the chat: that is the chat's log (harness.ts).
  */
 
 /** Where a transcript is: the SDK's project, by its working directory, its session, and the file within it, empty for the transcript itself. */
