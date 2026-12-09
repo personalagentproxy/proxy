@@ -1,24 +1,23 @@
-import {Ok, type Result} from 'ts-results-es';
+import {Err, Ok, type Result} from 'ts-results-es';
 
-import type {ApiError} from '@proxy/utils';
-import type {BrowserSessionRow, BrowserTabRow, LeftSince, NewBrowserTab, ProfileRows} from '@proxy/db/browser-session';
+import {ApiErr, type ApiError} from '@proxy/utils';
+import type {BrowserSessionRow, DeleteIf, LeftSince, NewBrowserSession} from '@proxy/db/browser-session';
 
 /**
  * What the browser module's tests stand in for, kept in memory: the rows of @proxy/db/browser-session,
  * and the browsers Playwright reaches over CDP, each with its tabs, by the ids the browser gives
- * them and the tab that opened each, one cookie store, and each tab's origin's localStorage. Only
- * what the module asks of Playwright is there. Never a server's: there is no browser behind it.
+ * them, its cookies, and each tab's origin's localStorage. Only what the module asks of Playwright is
+ * there. Never a server's: there is no browser behind it.
  */
 
 /** The rows, each profile's credential, and the database module over them; `finished` says which tasks are. */
 export function fakeBrowserRows(finished: (taskId: string) => boolean = () => false) {
-	const sessions = new Map<string, BrowserSessionRow>();
-	const tabs = new Map<string, BrowserTabRow>();
+	const browsers = new Map<string, BrowserSessionRow>();
 	const credentials = new Map<string, string | null>();
 	// Every credential saved, the first first.
 	const saved: string[] = [];
-	// What a test does as the rows are next read or deleted, as another call would meanwhile.
-	const meanwhile: {tabs?: () => Promise<unknown>; deleteTabs?: () => Promise<unknown>} = {};
+	// What a test does as a browser's row is next deleted, or the credential next swapped, as another call would meanwhile.
+	const meanwhile: {deleteBrowser?: () => Promise<unknown>; swap?: () => Promise<unknown>} = {};
 	const happen = async (at: keyof typeof meanwhile) => {
 		const run = meanwhile[at];
 		delete meanwhile[at];
@@ -26,140 +25,122 @@ export function fakeBrowserRows(finished: (taskId: string) => boolean = () => fa
 	};
 	let made = 0;
 
-	const sessionOf = (connectionId: string) => [...sessions.values()].find((session) => session.connectionId === connectionId) ?? null;
-	const tabsOf = (sessionId: string) => [...tabs.values()].filter((tab) => tab.sessionId === sessionId);
-	const update = (tabId: string, when: (tab: BrowserTabRow) => boolean, change: Partial<BrowserTabRow>) => {
-		const tab = tabs.get(tabId);
-		if (tab === undefined || !when(tab)) {
+	const update = (browserId: string, when: (browser: BrowserSessionRow) => boolean, change: Partial<BrowserSessionRow>) => {
+		const browser = browsers.get(browserId);
+		if (browser === undefined || !when(browser)) {
 			return Ok(false);
 		}
-		tabs.set(tabId, {...tab, ...change});
+		browsers.set(browserId, {...browser, ...change});
 		return Ok(true);
 	};
-	const isLeft = (tab: BrowserTabRow, since: LeftSince) =>
-		tab.controller === 'agent' ? tab.lastUsedAt < since.agentsTab || (tab.heldByTaskId !== null && finished(tab.heldByTaskId)) : tab.lastUsedAt < since.personsTab;
+	const isLeft = (browser: BrowserSessionRow, since: LeftSince) =>
+		browser.controller === 'agent' ? browser.lastUsedAt < since.agents || (browser.taskId !== null && finished(browser.taskId)) : browser.lastUsedAt < since.persons;
+	const deletes = (browser: BrowserSessionRow, only: DeleteIf) => {
+		if (only.kind === 'left') {
+			return isLeft(browser, only.since);
+		}
+		return only.kind === 'any' || browser.controller === 'person';
+	};
+	const ofProfile = (connectionId: string) => [...browsers.values()].filter((browser) => browser.connectionId === connectionId);
 
-	const rowsOf = (connectionId: string): ProfileRows => ({
-		session: async () => Ok(sessionOf(connectionId)),
-		startSession: async (data) => {
-			const row = {...data, connectionId, createdAt: new Date()};
-			sessions.set(row.id, row);
+	// Each lock's holders one after the other, the next once one ends however it does.
+	const locks = new Map<string, Promise<unknown>>();
+	const module = {
+		getTaskBrowser: async (connectionId: string, taskId: string) => Ok(ofProfile(connectionId).find((browser) => browser.taskId === taskId) ?? null),
+		getBrowser: async (connectionId: string, browserId: string) => Ok(ofProfile(connectionId).find((browser) => browser.id === browserId) ?? null),
+		listBrowsers: async (connectionId: string) => Ok(ofProfile(connectionId)),
+		createBrowser: async (data: NewBrowserSession): Promise<Result<BrowserSessionRow, ApiError>> => {
+			if (data.taskId !== null && ofProfile(data.connectionId).some((browser) => browser.taskId === data.taskId)) {
+				return Err(ApiErr.dbError(new Error('Unique constraint failed')));
+			}
+			made += 1;
+			// Each a millisecond after the one before, so the order they were made in is kept however fast they come.
+			const at = new Date(Date.now() + made);
+			const row = {...data, reason: null, lastUsedAt: at, createdAt: at};
+			browsers.set(row.id, row);
 			return Ok(row);
 		},
-		endSession: async (sessionId) => {
-			tabsOf(sessionId).forEach((tab) => tabs.delete(tab.id));
-			sessions.delete(sessionId);
+		deleteBrowser: async (browserId: string, only: DeleteIf) => {
+			await happen('deleteBrowser');
+			const browser = browsers.get(browserId);
+			if (browser === undefined || !deletes(browser, only)) {
+				return Ok(false);
+			}
+			browsers.delete(browserId);
+			return Ok(true);
+		},
+		handOverBrowser: async (browserId: string, taskId: string, reason: string) =>
+			update(browserId, (browser) => browser.controller === 'agent' && browser.taskId === taskId, {controller: 'person', reason, lastUsedAt: new Date()}),
+		handBackBrowser: async (browserId: string) =>
+			update(browserId, (browser) => browser.controller === 'person' && browser.taskId !== null, {controller: 'agent', reason: null, lastUsedAt: new Date()}),
+		touchBrowser: async (browserId: string) => {
+			const browser = browsers.get(browserId);
+			if (browser !== undefined) {
+				browsers.set(browserId, {...browser, lastUsedAt: new Date(Math.max(Date.now(), browser.lastUsedAt.getTime()))});
+			}
 			return Ok(undefined);
 		},
-		tabs: async (sessionId) => {
-			await happen('tabs');
-			return Ok(tabsOf(sessionId));
-		},
-		tab: async (tabId) => Ok([...tabs.values()].find((tab) => tab.id === tabId && sessions.get(tab.sessionId)?.connectionId === connectionId) ?? null),
-		recordTabs: async (sessionId, recording) => {
-			if (!sessions.has(sessionId)) {
-				return Ok([]);
-			}
-			for (const each of recording.filter((tab) => !tabsOf(sessionId).some((known) => known.targetId === tab.targetId))) {
-				made += 1;
-				// Each a millisecond after the one before, so the newest is told apart however fast they come.
-				const at = new Date(Date.now() + made);
-				tabs.set(`tab-${made}`, {...each, id: `tab-${made}`, sessionId, reason: null, lastUsedAt: at, createdAt: at});
-			}
-			return Ok(tabsOf(sessionId).filter((tab) => recording.some((each) => each.targetId === tab.targetId)));
-		},
-		deleteTabs: async (tabIds, since) => {
-			await happen('deleteTabs');
-			const deleting = tabIds.filter((id) => {
-				const tab = tabs.get(id);
-				return tab !== undefined && (since === undefined || isLeft(tab, since));
-			});
-			deleting.forEach((id) => tabs.delete(id));
-			return Ok(deleting);
-		},
-		handOver: async (tabId, taskId, reason) => update(tabId, (tab) => tab.controller === 'agent' && tab.heldByTaskId === taskId, {controller: 'person', reason, lastUsedAt: new Date()}),
-		handBack: async (tabId) => update(tabId, (tab) => tab.controller === 'person' && tab.heldByTaskId !== null, {controller: 'agent', reason: null, lastUsedAt: new Date()}),
-		credential: async () => Ok(credentials.get(connectionId) ?? null),
-		saveCredential: async (credential) => {
-			credentials.set(connectionId, credential);
-			saved.push(credential);
+		setBrowserTab: async (browserId: string, targetId: string) => {
+			update(browserId, () => true, {targetId});
 			return Ok(undefined);
 		},
-	});
-
-	// Each profile's changes one after the other, as its lease makes them, the next once one ends
-	// however it does, or lets go of it sooner.
-	const locks = new Map<string, Promise<void>>();
-	const module = {
-		profileRows: rowsOf,
-		withProfileLock: <T>(connectionId: string, use: (rows: ProfileRows, release: () => Promise<void>) => Promise<Result<T, ApiError>>) => {
-			let release = () => {};
-			const released = new Promise<void>((resolve) => {
-				release = resolve;
-			});
-			const before = locks.get(connectionId) ?? Promise.resolve();
+		setBrowserSynced: async (browserId: string, synced: string) => {
+			update(browserId, () => true, {synced});
+			return Ok(undefined);
+		},
+		getProfileCredential: async (connectionId: string) => Ok(credentials.get(connectionId) ?? null),
+		swapProfileCredential: async (connectionId: string, from: string | null, to: string) => {
+			await happen('swap');
+			if ((credentials.get(connectionId) ?? null) !== from) {
+				return Ok(false);
+			}
+			credentials.set(connectionId, to);
+			saved.push(to);
+			return Ok(true);
+		},
+		withBrowserLock: <T>(key: string, use: () => Promise<Result<T, ApiError>>) => {
+			const before = locks.get(key) ?? Promise.resolve();
+			const run = before.then(use);
 			locks.set(
-				connectionId,
-				before.then(() => released),
+				key,
+				run.catch(() => undefined),
 			);
-			return before.then(() => use(rowsOf(connectionId), async () => release())).finally(release);
+			return run;
 		},
-		touchBrowserTab: async (tabId: string) => {
-			const tab = tabs.get(tabId);
-			if (tab !== undefined) {
-				tabs.set(tabId, {...tab, lastUsedAt: new Date(Math.max(Date.now(), tab.lastUsedAt.getTime()))});
-			}
-			return Ok(undefined);
-		},
-		listProfilesToSweep: async (since: LeftSince) =>
-			Ok(
-				[...sessions.values()]
-					.filter((session) => (tabsOf(session.id).length === 0 && session.createdAt < since.emptyBrowser) || tabsOf(session.id).some((tab) => isLeft(tab, since)))
-					.toSorted((one, other) => one.createdAt.getTime() - other.createdAt.getTime())
-					.map((session) => session.connectionId),
-			),
+		listBrowsersToSweep: async (since: LeftSince) =>
+			Ok([...browsers.values()].filter((browser) => isLeft(browser, since)).toSorted((one, other) => one.lastUsedAt.getTime() - other.lastUsedAt.getTime())),
 	};
 
 	return {
-		sessions,
-		tabs,
+		browsers,
 		credentials,
 		saved,
 		meanwhile,
 		module,
-		/** The connection's session. */
-		session: sessionOf,
-		/** The session's tabs, the first opened first. */
-		tabsOf,
-		/** A tab recorded, as a test sets one up. */
-		record: async (data: NewBrowserTab & {sessionId: string}): Promise<BrowserTabRow> => {
-			const session = sessions.get(data.sessionId)!;
-			const [tab] = (await rowsOf(session.connectionId).recordTabs(data.sessionId, [data])).unwrap();
-			return tab!;
-		},
+		/** The profile's browsers, the first made first. */
+		ofProfile,
 		clear: () => {
-			sessions.clear();
-			tabs.clear();
+			browsers.clear();
 			credentials.clear();
 			saved.length = 0;
-			delete meanwhile.tabs;
-			delete meanwhile.deleteTabs;
+			delete meanwhile.deleteBrowser;
+			delete meanwhile.swap;
 			locks.clear();
 			made = 0;
 		},
 	};
 }
 
-/** A tab of a fake browser: its id, where it is, the tab that opened it, and its origin's localStorage, null for one that can't be read just now. */
-export type FakeTab = {targetId: string; url: string; title: string; openerId: string | null; storage: Array<{name: string; value: string}> | null};
+/** A tab of a fake browser: its id, where it is, and its origin's localStorage, null for one that can't be read just now. */
+export type FakeTab = {targetId: string; url: string; title: string; storage: Array<{name: string; value: string}> | null};
 
 /** A fake browser at a CDP address: its tabs, the first opened first, its cookies, and how many tabs it opened, for their ids. */
 export type FakeRemote = {name: string; opened: number; tabs: FakeTab[]; cookies: Array<Record<string, unknown>>};
 
 // A new tab of the browser, by the next id it gives.
-function tabIn(remote: FakeRemote, url: string, openerId: string | null): FakeTab {
+function tabIn(remote: FakeRemote, url: string): FakeTab {
 	remote.opened += 1;
-	return {targetId: `${remote.name}-${remote.opened}`, url, title: '', openerId, storage: []};
+	return {targetId: `${remote.name}-${remote.opened}`, url, title: '', storage: []};
 }
 
 /**
@@ -178,7 +159,7 @@ export function fakeRemoteBrowsers() {
 			return known;
 		}
 		made += 1;
-		const remote: FakeRemote = {name: `T${made}`, opened: 0, tabs: [{targetId: `T${made}-0`, url: 'about:blank', title: '', openerId: null, storage: []}], cookies: []};
+		const remote: FakeRemote = {name: `T${made}`, opened: 0, tabs: [{targetId: `T${made}-0`, url: 'about:blank', title: '', storage: []}], cookies: []};
 		remotes.set(cdpUrl, remote);
 		return remote;
 	};
@@ -225,7 +206,7 @@ export function fakeRemoteBrowsers() {
 		const context = {
 			pages: () => remote.tabs.map(pageOf),
 			newPage: async () => {
-				const tab = tabIn(remote, 'about:blank', null);
+				const tab = tabIn(remote, 'about:blank');
 				remote.tabs.push(tab);
 				state.done.push(`open ${tab.targetId}`);
 				return pageOf(tab);
@@ -250,21 +231,6 @@ export function fakeRemoteBrowsers() {
 		const browser = {
 			contexts: () => [context],
 			close: async () => void (state.disconnected += 1),
-			newBrowserCDPSession: async () => ({
-				send: async (method: string, params?: {targetId: string}) => {
-					if (method === 'Target.getTargets') {
-						return {targetInfos: remote.tabs.map(({targetId, url, title, openerId}) => ({targetId, type: 'page', url, title, ...(openerId === null ? {} : {openerId})}))};
-					}
-					if (method === 'Target.closeTarget') {
-						const closing = remote.tabs.find((tab) => tab.targetId === params?.targetId);
-						remote.tabs = remote.tabs.filter((tab) => tab !== closing);
-						state.done.push(`close ${params?.targetId}`);
-						return {success: closing !== undefined};
-					}
-					throw new Error(`No ${method} here`);
-				},
-				detach: async () => undefined,
-			}),
 		};
 		return browser;
 	};
@@ -284,10 +250,10 @@ export function fakeRemoteBrowsers() {
 				return connect(cdpUrl);
 			},
 		},
-		/** A tab the page of `openerId` opened, as a link to a new tab or a sign-in's popup does. */
-		popUp: (cdpUrl: string, openerId: string, url: string) => {
+		/** A tab a page of the browser opened, as a link to a new tab or a sign-in's popup does. */
+		popUp: (cdpUrl: string, url: string) => {
 			const remote = remoteAt(cdpUrl);
-			const tab = tabIn(remote, url, openerId);
+			const tab = tabIn(remote, url);
 			remote.tabs.push(tab);
 			return tab;
 		},

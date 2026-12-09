@@ -11,7 +11,7 @@ import {browserOffered} from './profiles';
 import {browserView, finishPersonsTab, openTabForPerson} from './sessions';
 
 /**
- * A browser profile's routes: the tabs of its browser on the connection's page (sessions.ts), for
+ * A browser profile's routes: its browsers, as tabs, on the connection's page (sessions.ts), for
  * the member whose own it is, as every profile is: one each, made for them (profiles.ts), never
  * shared nor moved, as a built-in connection never is.
  */
@@ -37,7 +37,7 @@ function requestedProfile(request: AuthenticatedRequest): Promise<Result<{viewer
 	});
 }
 
-/** `POST …/connections/:connectionId/browser/tabs`: a tab of the person's in the profile's browser, on a blank page, to sign in to sites in; the browser started where none runs. */
+/** `POST …/connections/:connectionId/browser/tabs`: a browser of the person's own, on a blank page, to sign in to sites in. */
 export function handleOpenTabRoute(request: AuthenticatedRequest): Promise<Result<{id: string}, ApiError>> {
 	return Do(async ($) => {
 		const {viewer, connection} = $(await requestedProfile(request));
@@ -48,11 +48,11 @@ export function handleOpenTabRoute(request: AuthenticatedRequest): Promise<Resul
 	});
 }
 
-/** `GET …/connections/:connectionId/browser`: the tabs open in the profile's browser: whose, for which task and why, and where each is. */
+/** `GET …/connections/:connectionId/browser`: the profile's browsers: whose, for which task and why, and where each is. */
 export function handleGetBrowserRoute(request: AuthenticatedRequest): Promise<Result<BrowserView, ApiError>> {
 	return Do(async ($) => {
 		const {connection} = $(await requestedProfile(request));
-		return $(await browserView(connection.id));
+		return $(await browserView(connection));
 	});
 }
 
@@ -63,12 +63,12 @@ function finishTab(request: AuthenticatedRequest, giveBack: boolean): Promise<Re
 	});
 }
 
-/** `POST …/connections/:connectionId/browser/tabs/:tabId/done`: what the browser holds saved as the profile's, and the person's own tab closed, or one handed over given back to its agent. */
+/** `POST …/connections/:connectionId/browser/tabs/:tabId/done`: what the browser changed of the sign-ins saved, and the person's own browser closed, or one handed over given back to its agent. */
 export function handleFinishTabRoute(request: AuthenticatedRequest): Promise<Result<void, ApiError>> {
 	return finishTab(request, true);
 }
 
-/** `DELETE …/connections/:connectionId/browser/tabs/:tabId`: a tab the person drives closed, their own or one handed over, saving what the browser holds first, as every close does. */
+/** `DELETE …/connections/:connectionId/browser/tabs/:tabId`: a browser the person drives closed, their own or one handed over, saving what it changed of the sign-ins first, as every close does. */
 export function handleCloseTabRoute(request: AuthenticatedRequest): Promise<Result<void, ApiError>> {
 	return finishTab(request, false);
 }

@@ -1,10 +1,10 @@
 import type {ApiIntegration} from '../../connections/integration';
-import {closeBrowser} from './sessions';
+import {closeBrowsers} from './sessions';
 import {runBrowserClick, runBrowserClose, runBrowserHandOver, runBrowserOpen, runBrowserRead, runBrowserScreenshot, runBrowserSelect, runBrowserType} from './tools';
 
 /**
  * A browser profile (sessions.ts), each member's own, never connected, shared nor moved. Deleting
- * one, as its member leaves, closes its browser, saving nothing.
+ * one, as its member leaves, closes its browsers, saving nothing.
  */
 export const BROWSER_INTEGRATION: ApiIntegration = {
 	id: 'browser',
@@ -19,5 +19,5 @@ export const BROWSER_INTEGRATION: ApiIntegration = {
 		browser_select: runBrowserSelect,
 		browser_hand_over: runBrowserHandOver,
 	},
-	revoke: {per: 'connection', run: (connection) => closeBrowser(connection.id)},
+	revoke: {per: 'connection', run: (connection) => closeBrowsers(connection.id)},
 };

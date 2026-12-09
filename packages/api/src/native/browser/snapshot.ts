@@ -11,9 +11,11 @@ import {bounded} from './cdp';
 /**
  * What is kept of a browser profile's sign-ins, encrypted as its credential: the browser's cookies,
  * httpOnly and partitioned ones included, and each origin's localStorage (not IndexedDB nor
- * sessionStorage), read as a browser closes and restored into each new one. localStorage is read
- * from the open pages, since Playwright's storage state knows no origin on a fresh connection; an
- * origin no page is open on keeps what was kept of it before.
+ * sessionStorage), restored into each new browser and saved from it. localStorage is read from the
+ * open pages, since Playwright's storage state knows no origin on a fresh connection. Each of a
+ * profile's browsers saves only what it changed since it and the profile last agreed
+ * (`mergeSignIns`), so browsers saving one after the other never undo one another: a sign-in made
+ * in one, or a sign-out, stays whatever another saves after it.
  */
 
 const cookieSchema = z.object({
@@ -61,15 +63,79 @@ async function readOrigin(page: Page): Promise<StoredOrigin | null> {
 }
 
 /**
- * The snapshot of the browser's sign-ins as they are now: every cookie it has, and the
- * localStorage of each origin a page is open on, beside what `kept` had of the others.
+ * The browser's sign-ins as they are now: every cookie it has, and the localStorage of each origin
+ * a page is open on, the last page read winning; nothing of other origins, which it can't read.
  */
-export async function takeSnapshot(context: BrowserContext, kept: Snapshot | null): Promise<Snapshot> {
+export async function takeSnapshot(context: BrowserContext): Promise<Snapshot> {
 	const cookies = await bounded(context.cookies());
 	const read = (await Promise.all(context.pages().map(readOrigin))).filter((origin) => origin !== null);
-	// Each origin read once, the last read winning, and those kept before that weren't read, as they were.
-	const seen = new Map(read.map((origin) => [origin.origin, origin]));
-	return {cookies, origins: [...seen.values(), ...(kept?.origins ?? []).filter((origin) => !seen.has(origin.origin))]};
+	return {cookies, origins: [...new Map(read.map((origin) => [origin.origin, origin])).values()]};
+}
+
+/** No sign-ins at all, as a profile never used has. */
+export const NO_SIGN_INS: Snapshot = {cookies: [], origins: []};
+
+type Cookie = Snapshot['cookies'][number];
+
+// What a browser keeps one cookie of: a name, on a domain and path, in a partition.
+function cookieKey(cookie: Cookie): string {
+	return JSON.stringify([cookie.name, cookie.domain, cookie.path, cookie.partitionKey ?? '']);
+}
+
+function sameCookie(one: Cookie, other: Cookie): boolean {
+	return one.value === other.value && one.expires === other.expires && one.httpOnly === other.httpOnly && one.secure === other.secure && one.sameSite === other.sameSite;
+}
+
+// `stored`, with what changed from `base` to `now` put in: what was added or changed set, what went
+// removed, the rest as stored.
+function withChanges<T>(stored: Map<string, T>, base: Map<string, T>, now: Map<string, T>, same: (one: T, other: T) => boolean): Map<string, T> {
+	const result = new Map(stored);
+	for (const key of base.keys()) {
+		if (!now.has(key)) {
+			result.delete(key);
+		}
+	}
+	for (const [key, value] of now) {
+		const was = base.get(key);
+		if (was === undefined || !same(was, value)) {
+			result.set(key, value);
+		}
+	}
+	return result;
+}
+
+function itemsOf(snapshot: Snapshot, origin: string): Map<string, string> {
+	const items = snapshot.origins.find((each) => each.origin === origin)?.localStorage ?? [];
+	return new Map(items.map(({name, value}) => [name, value]));
+}
+
+/**
+ * The profile's sign-ins `stored`, with what a browser changed of them since it and the profile last
+ * agreed (`base`) to what it holds `now`, cookie by cookie and item by item, a later save winning
+ * where two changed one; what it didn't change is left as stored, as another browser may have saved
+ * it meanwhile. Origins it read no localStorage of, no page being open on them, are as stored; a
+ * cookie expired by `at` (ms) goes.
+ */
+export function mergeSignIns(stored: Snapshot, base: Snapshot, now: Snapshot, at = Date.now()): Snapshot {
+	const byKey = (snapshot: Snapshot) => new Map(snapshot.cookies.map((cookie) => [cookieKey(cookie), cookie]));
+	const cookies = [...withChanges(byKey(stored), byKey(base), byKey(now), sameCookie).values()].filter((cookie) => cookie.expires === -1 || cookie.expires * 1000 > at);
+	const origins = new Map(stored.origins.map(({origin}) => [origin, itemsOf(stored, origin)]));
+	for (const {origin} of now.origins) {
+		origins.set(
+			origin,
+			withChanges(itemsOf(stored, origin), itemsOf(base, origin), itemsOf(now, origin), (one, other) => one === other),
+		);
+	}
+	return {
+		cookies,
+		origins: [...origins].filter(([, items]) => items.size > 0).map(([origin, items]) => ({origin, localStorage: [...items].map(([name, value]) => ({name, value}))})),
+	};
+}
+
+/** What a browser and the profile agree on once it saved `now`: all it holds, and what it knew before of origins it didn't read. */
+export function rebase(base: Snapshot, now: Snapshot): Snapshot {
+	const read = new Set(now.origins.map(({origin}) => origin));
+	return {cookies: now.cookies, origins: [...now.origins, ...base.origins.filter(({origin}) => !read.has(origin))]};
 }
 
 /**

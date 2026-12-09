@@ -6,11 +6,11 @@ import {Err, Ok, type Result} from 'ts-results-es';
 import WebSocket from 'ws';
 
 import {ApiErr, type ApiError} from '@proxy/utils';
-import type {BrowserTabRow} from '@proxy/db/browser-session';
+import type {BrowserSessionRow} from '@proxy/db/browser-session';
 
 /**
  * The live view's socket on a server of its own: whose upgrade is taken, and what one taken is
- * told, with who is signed in, their connections and their browser's tabs stood in for, and the
+ * told, with who is signed in, their connections and their profile's browsers stood in for, and the
  * view itself recorded rather than run.
  */
 
@@ -42,18 +42,18 @@ mock.module('./routes', () => ({
 		connectionId === 'profile-1' && userId === 'user-1' ? Ok({id: 'profile-1'}) : Err(ApiErr.notFound('connection', connectionId)),
 }));
 
-const touchBrowserTab = mock(async (_tabId: string) => Ok(undefined));
-mock.module('@proxy/db/browser-session', () => ({touchBrowserTab}));
+const touchBrowser = mock(async (_browserId: string) => Ok(undefined));
+mock.module('@proxy/db/browser-session', () => ({touchBrowser}));
 
 let offered = true;
 mock.module('./profiles', () => ({browserOffered: async () => offered}));
 
-const tab = {id: 'tab-1', sessionId: 'session-1', targetId: 'T1', controller: 'person'} as BrowserTabRow;
-let reached: Result<{tab: BrowserTabRow; cdpUrl: string}, ApiError> = Ok({tab, cdpUrl: 'wss://browsers.test/b1'});
-const reachPersonsTab = mock(async (_connectionId: string, _tabId: string) => reached);
-// Why the tab is no longer the person's, asked by the view as it runs; null while it is.
+const browser = {id: 'tab-1', targetId: 'T1', controller: 'person'} as BrowserSessionRow;
+let reached: Result<{browser: BrowserSessionRow; cdpUrl: string}, ApiError> = Ok({browser, cdpUrl: 'wss://browsers.test/b1'});
+const reachPersonsTab = mock(async (_connectionId: string, _browserId: string) => reached);
+// Why the browser is no longer the person's, asked by the view as it runs; null while it is.
 let noLonger: string | null = null;
-const noLongerPersons = mock(async (_connectionId: string, _tabId: string) => Ok(noLonger));
+const noLongerPersons = mock(async (_connectionId: string, _browserId: string) => Ok(noLonger));
 mock.module('./sessions', () => ({reachPersonsTab, noLongerPersons}));
 
 const runLiveView = mock(
@@ -84,11 +84,11 @@ afterAll(() => {
 });
 
 beforeEach(() => {
-	reached = Ok({tab, cdpUrl: 'wss://browsers.test/b1'});
+	reached = Ok({browser, cdpUrl: 'wss://browsers.test/b1'});
 	offered = true;
 	runLiveView.mockClear();
 	reachPersonsTab.mockClear();
-	touchBrowserTab.mockClear();
+	touchBrowser.mockClear();
 	noLonger = null;
 });
 
@@ -115,15 +115,15 @@ function openView(path: string, headers: Record<string, string> = {origin: APP, 
 const LIVE = '/api/orgs/acme/connections/profile-1/browser/tabs/tab-1/live';
 
 describe('the live view’s socket', () => {
-	test('shows the tab asked for of the person’s own profile’s browser, as it is reached, their input noted as a use of the tab', async () => {
+	test('shows the browser asked for of the person’s own profile, as it is reached, their input noted as a use of it', async () => {
 		expect(await openView(LIVE)).toEqual({kind: 'message', message: JSON.stringify({type: 'page', url: 'https://shop.example.com/'})});
 		expect(reachPersonsTab).toHaveBeenCalledWith('profile-1', 'tab-1');
 		expect(runLiveView).toHaveBeenCalledTimes(1);
 		const target = runLiveView.mock.calls[0]?.[1];
-		expect(target).toMatchObject({cdpUrl: 'wss://browsers.test/b1', targetId: 'T1', describe: {connectionId: 'profile-1', sessionId: 'session-1', tabId: 'tab-1'}});
-		expect(touchBrowserTab).not.toHaveBeenCalled();
+		expect(target).toMatchObject({cdpUrl: 'wss://browsers.test/b1', targetId: 'T1', describe: {connectionId: 'profile-1', browserId: 'tab-1'}});
+		expect(touchBrowser).not.toHaveBeenCalled();
 		await target?.used();
-		expect(touchBrowserTab).toHaveBeenCalledWith('tab-1');
+		expect(touchBrowser).toHaveBeenCalledWith('tab-1');
 	});
 
 	test('ends once the tab is no longer the person’s, closed as it is with the profile once its member leaves, saying why', async () => {

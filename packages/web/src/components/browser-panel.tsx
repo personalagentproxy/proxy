@@ -39,11 +39,12 @@ function inUseBy(tab: BrowserTabView): string {
 	return tab.task === null ? 'An agent' : `The task “${tab.task}”`;
 }
 
-// The browser part of a browser profile's page, for the person whose own it is. Its browser has a
-// tab for each task browsing in it, listed as in use, and tabs the person drives, one shown at a
-// time: their own, to sign in to sites, and ones an agent handed over for a
-// step only a person can do. Every close saves the browser's sign-ins as the profile's. The page
-// doesn't poll: it loads again after each step, back in view, and with Refresh.
+// The browser part of a browser profile's page, for the person whose own it is. The profile has a
+// tab for each task browsing in it, each in a browser of its own, listed as in use, and tabs the
+// person drives, one shown at a time: their own, to sign in to sites, and ones an agent handed over
+// for a step only a person can do. Every close saves what the tab's browser changed of the sign-ins
+// as the profile's. The page doesn't poll: it loads again after each step, back in view, and with
+// Refresh.
 export function BrowserPanel({connection, browser}: Props) {
 	const org = useOrgSlug();
 	const reload = useReload();

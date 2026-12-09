@@ -4,9 +4,8 @@ import {Ok} from 'ts-results-es';
 import type {SandboxRow} from '@proxy/db/sandbox';
 
 /**
- * One task at a time, by the same rule for a sandbox and a browser profile's tab: the tasks are kept
- * here, each with its parent and when it was active and finished, and taking a row is a function
- * that says whether it was free to take.
+ * One task at a time, as a sandbox is held: the tasks are kept here, each with its parent and when
+ * it was active and finished, and taking a row is a function that says whether it was free to take.
  */
 
 const NOW = new Date('2026-11-18T12:00:00Z');
@@ -20,7 +19,7 @@ function task(id: string, fields: Partial<Task> = {}): void {
 
 mock.module('@proxy/db/task', () => ({getHoldingTask: async (orgId: string, taskId: string) => Ok(orgId === 'org-1' ? (tasks.get(taskId) ?? null) : null)}));
 
-const {holdForTask, holderOf, isHeldFor, worksFor} = await import('./lease');
+const {holdForTask, holderOf, isHeldFor} = await import('./lease');
 
 const sandbox: SandboxRow = {
 	id: 'sandbox-1',
@@ -98,25 +97,5 @@ describe('holding a sandbox', () => {
 		const row = {...base, orgId: 'org-2', heldByTaskId: 'task-1'};
 		expect((await isHeldFor(row, 'task-1', NOW)).unwrap()).toBe(true);
 		expect((await isHeldFor(row, 'sub-1', NOW)).unwrap()).toBe(false);
-	});
-});
-
-describe('a browser tab, never taken over, asked about by its holder', () => {
-	test('is its holder’s and its sub-tasks’ at any depth while it is under way', async () => {
-		for (const taskId of ['task-1', 'sub-1', 'sub-sub-1']) {
-			expect((await worksFor('org-1', 'task-1', taskId, NOW)).unwrap()).toBe(true);
-		}
-	});
-
-	test('is no other task’s, nor its holder’s sub-tasks’ once it finished, was left open or is gone', async () => {
-		expect((await worksFor('org-1', 'task-1', 'task-2', NOW)).unwrap()).toBe(false);
-		for (const holder of ['done', 'left-open', 'gone']) {
-			task(`under-${holder}`, {parentId: holder});
-			expect((await worksFor('org-1', holder, `under-${holder}`, NOW)).unwrap()).toBe(false);
-		}
-	});
-
-	test('is never a sub-task’s of another organization', async () => {
-		expect((await worksFor('org-2', 'task-1', 'sub-1', NOW)).unwrap()).toBe(false);
 	});
 });

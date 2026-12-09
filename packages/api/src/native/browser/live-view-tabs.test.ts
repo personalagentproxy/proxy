@@ -5,16 +5,16 @@ import {ApiErr, type ApiError} from '@proxy/utils';
 import type {WebSocket} from 'ws';
 
 /**
- * The live view of one tab, on a stand-in browser whose tabs open popups and close as a test says,
- * and a stand-in socket that keeps what it was sent: which page is shown, as the tab opens a
- * sign-in's popup and it closes, when the view ends, and how often what the person does is noted
- * as a use of the tab.
+ * The live view of a browser, on a stand-in whose tabs open popups and close as a test says, and a
+ * stand-in socket that keeps what it was sent: which page is shown, as the tab opens a sign-in's
+ * popup and it closes, when the view ends, and how often what the person does is noted as a use of
+ * the browser.
  */
 
 type Handler = (value?: unknown) => void;
 
-// A tab of the browser: its id and address, the tab that opened it, and its listeners.
-type FakePage = {targetId: string; openerId: string | null; address: string; handlers: Map<string, Handler[]>};
+// A tab of the browser: its id and address, and its listeners.
+type FakePage = {targetId: string; address: string; handlers: Map<string, Handler[]>};
 
 const tabs: FakePage[] = [];
 // Which tab each screencast was started on, in order.
@@ -63,10 +63,6 @@ const browser = {
 	contexts: () => [context],
 	close: async () => undefined,
 	on: () => undefined,
-	newBrowserCDPSession: async () => ({
-		send: async () => ({targetInfos: tabs.map(({targetId, openerId, address}) => ({targetId, type: 'page', url: address, title: '', ...(openerId === null ? {} : {openerId})}))}),
-		detach: async () => undefined,
-	}),
 };
 
 mock.module('playwright-core', () => ({chromium: {connectOverCDP: async () => browser}}));
@@ -102,8 +98,8 @@ function fakeSocket() {
 	return {socket: socket as unknown as WebSocket, sent, state, receive};
 }
 
-function tab(targetId: string, address: string, openerId: string | null = null): FakePage {
-	const page: FakePage = {targetId, openerId, address, handlers: new Map()};
+function tab(targetId: string, address: string): FakePage {
+	const page: FakePage = {targetId, address, handlers: new Map()};
 	tabs.push(page);
 	return page;
 }
@@ -118,7 +114,7 @@ const shown = (sent: unknown[]) => sent.flatMap((event) => (typeof event === 'ob
 
 const settle = () => Bun.sleep(5);
 
-// Each use of the tab the view noted.
+// Each use of the browser the view noted.
 const used = mock(async (): Promise<Result<void, ApiError>> => Ok(undefined));
 
 function view(socket: WebSocket, targetId: string) {
@@ -136,7 +132,7 @@ afterEach(() => {
 	setSystemTime();
 });
 
-describe('the live view of a tab', () => {
+describe('the live view of a browser', () => {
 	test('shows the tab asked for, not another tab of the browser, nor the newest', async () => {
 		tab('A', 'https://accounts.example.org/');
 		tab('B', 'https://shop.example.com/cart');
@@ -154,7 +150,7 @@ describe('the live view of a tab', () => {
 		await view(socket, 'A');
 		await settle();
 
-		const popup = tab('P', 'https://accounts.example.org/oauth', 'A');
+		const popup = tab('P', 'https://accounts.example.org/oauth');
 		emit(own, 'popup', objectOf(popup));
 		await settle();
 		expect(shown(sent)).toEqual(['https://shop.example.com/', 'https://accounts.example.org/oauth']);
@@ -166,32 +162,35 @@ describe('the live view of a tab', () => {
 		expect(screencasts).toEqual(['A', 'P', 'A']);
 	});
 
-	test('shows the popups the tab opened that are open as it starts, as after the socket was opened again', async () => {
+	test('where the tab asked for closed, as a sign-in’s popup closes itself, shows the last of the others', async () => {
 		tab('A', 'https://shop.example.com/');
-		tab('P', 'https://accounts.example.org/oauth', 'A');
-		tab('Q', 'https://accounts.example.org/2fa', 'P');
-		tab('Z', 'https://elsewhere.example.net/', 'B');
+		tab('B', 'https://shop.example.com/cart');
 		const {socket, sent} = fakeSocket();
-		await view(socket, 'A');
+		await view(socket, 'P');
 		await settle();
 
-		expect(shown(sent)).toEqual(['https://accounts.example.org/2fa']);
+		expect(shown(sent)).toEqual(['https://shop.example.com/cart']);
 	});
 
-	test('ends once the tab closes, saying so', async () => {
+	test('once the tab shown closes, shows another still open, and ends once none is, saying so', async () => {
 		const own = tab('A', 'https://shop.example.com/');
+		const other = tab('B', 'https://shop.example.com/cart');
 		const {socket, sent, state} = fakeSocket();
 		await view(socket, 'A');
 		await settle();
 
 		close(own);
 		await settle();
+		expect(shown(sent)).toEqual(['https://shop.example.com/', 'https://shop.example.com/cart']);
+		expect(state.closed).toBe(false);
+
+		close(other);
+		await settle();
 		expect(sent.at(-1)).toEqual({type: 'ended', message: 'The tab was closed.'});
 		expect(state.closed).toBe(true);
 	});
 
-	test('of a tab the browser no longer has, ends at once, saying so', async () => {
-		tab('B', 'https://shop.example.com/');
+	test('of a browser with no tab left, ends at once, saying so', async () => {
 		const {socket, sent, state} = fakeSocket();
 		await view(socket, 'A');
 

@@ -264,12 +264,12 @@ export const connectPlaidBodySchema = z
 	.extend(shareBodySchema.shape);
 
 /**
- * A tab of a browser profile's browser, as the member whose profile it is is shown it. Each is a
- * task's, which its agent browses in (`controller` agent), or the person's (`controller` person):
- * their own, opened to sign in to sites in it (`task` none), or a task's an agent handed over for a
- * step only they can do, which `reason` says, until they give it back. They see one of the tabs
- * they drive at a time through its live view on the connection's page (`./live-view`); an agent's
- * is shown only as in use.
+ * A tab of a browser profile, as the member whose profile it is is shown it, each in a browser of
+ * its own. Each is a task's, which its agent browses in (`controller` agent), or the person's
+ * (`controller` person): their own, opened to sign in to sites in it (`task` none), or a task's an
+ * agent handed over for a step only they can do, which `reason` says, until they give it back. They
+ * see one of the tabs they drive at a time through its live view on the connection's page
+ * (`./live-view`); an agent's is shown only as in use.
  */
 export const browserTabViewSchema = z.object({
 	id: z.string(),
@@ -289,9 +289,8 @@ export type BrowserTabView = z.infer<typeof browserTabViewSchema>;
 export const browserTabOpenedSchema = browserTabViewSchema.pick({id: true});
 
 /**
- * `connections/:id/browser`: the tabs open in a browser profile's browser, the first opened first;
- * none where no browser is open. Tasks browse the profile at once, each in its own tab, sharing
- * the browser's sign-ins.
+ * `connections/:id/browser`: the tabs open of a browser profile, the first opened first. Tasks
+ * browse the profile at once, each in its own tab, started with its sign-ins as last saved.
  */
 export const browserViewSchema = z.object({tabs: z.array(browserTabViewSchema)});
 

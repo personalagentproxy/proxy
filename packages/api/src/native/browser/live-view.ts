@@ -1,4 +1,4 @@
-import type {Browser, BrowserContext, CDPSession, Page} from 'playwright-core';
+import type {Browser, CDPSession, Page} from 'playwright-core';
 import {Result} from 'ts-results-es';
 import type {RawData, WebSocket} from 'ws';
 
@@ -7,15 +7,14 @@ import {liveViewInputSchema, type LiveViewEvent, type LiveViewInput} from '@prox
 
 import {log, serializeError} from '../../observability/log';
 import {connect, UNREACHABLE} from './cdp';
-import {listTargets, targetIdOf} from './targets';
+import {currentTab} from './targets';
 
 /**
- * A tab of a browser profile's browser shown to the person in the web app
- * (`@proxy/contracts/live-view`): pictures of its page streamed to their socket over the Chrome
- * DevTools Protocol, and what they do put into it. A popup the tab opens is shown in its place
- * until it closes. Other tabs, tasks' browsing at the same time, are neither shown nor touched:
- * each is painted where it is, none brought to the front. The view ends once the tab is no longer
- * the person's, checked every few seconds, or closes.
+ * A browser of a browser profile shown to the person in the web app (`@proxy/contracts/live-view`):
+ * pictures of its tab's page streamed to their socket over the Chrome DevTools Protocol, and what
+ * they do put into it. A popup the page opens is shown in its place until it closes, then the page
+ * shown before it. The view ends once the browser is no longer the person's, checked every few
+ * seconds, or has no tab left.
  */
 
 // How often the view checks the tab is still the person's, and pings the socket, so a proxy in
@@ -96,26 +95,6 @@ export type LiveViewTarget = {
 	describe: Record<string, string>;
 };
 
-// The tab's page, with the tabs it opened that are still open, each opened by the one before, as
-// a sign-in's popup opening another; none where the browser has no such tab any more.
-async function pagesFrom(browser: Browser, context: BrowserContext, targetId: string): Promise<Page[]> {
-	const targets = (await listTargets(browser)).unwrapOr([]);
-	const ids = await Promise.all(context.pages().map(async (page) => ({page, id: (await targetIdOf(context, page)).unwrapOr(null)})));
-	const pages: Page[] = [];
-	const seen = new Set<string>();
-	for (let id: string | undefined = targetId; id !== undefined;) {
-		const opener: string = id;
-		const page = ids.find((each) => each.id === opener)?.page;
-		if (page === undefined) {
-			return pages;
-		}
-		pages.push(page);
-		seen.add(opener);
-		id = targets.findLast((each) => each.openerId === opener && !seen.has(each.targetId))?.targetId;
-	}
-	return pages;
-}
-
 /** Streams the tab at `target` to the socket, and what the person does there into it, until either ends. */
 export async function runLiveView(socket: WebSocket, target: LiveViewTarget): Promise<void> {
 	const connected = await connect(target.cdpUrl);
@@ -126,13 +105,13 @@ export async function runLiveView(socket: WebSocket, target: LiveViewTarget): Pr
 	}
 	const browser = connected.value;
 	const context = browser.contexts()[0];
-	const pages = context === undefined ? [] : await pagesFrom(browser, context, target.targetId);
-	if (context === undefined || pages.length === 0 || socket.readyState !== socket.OPEN) {
+	const tab = context === undefined ? null : await currentTab(context, target.targetId);
+	if (context === undefined || tab === null || socket.readyState !== socket.OPEN) {
 		await Result.wrapAsync(() => browser.close());
-		endSocket(socket, context !== undefined && pages.length === 0 ? TAB_CLOSED : UNREACHABLE);
+		endSocket(socket, context !== undefined && tab === null ? TAB_CLOSED : UNREACHABLE);
 		return;
 	}
-	liveView(socket, browser, pages, target);
+	liveView(socket, browser, context.pages(), tab.page, target);
 }
 
 function send(socket: WebSocket, event: LiveViewEvent): void {
@@ -152,11 +131,12 @@ function endSocket(socket: WebSocket, message: string | null): void {
 	}
 }
 
-function liveView(socket: WebSocket, browser: Browser, pages: Page[], target: LiveViewTarget): void {
+function liveView(socket: WebSocket, browser: Browser, pages: Page[], first: Page, target: LiveViewTarget): void {
 	const started = Date.now();
-	// The tab, and the tabs opened from it still open, the newest shown.
-	const [tab] = pages;
+	// The browser's tabs still open, and those shown, the one shown now last: a popup goes on it as
+	// it opens, and off as it closes, the one before shown again.
 	const opened = [...pages];
+	const trail = [first];
 	// The page shown, and the one being made the shown, which a newer one passes over.
 	let shown: {page: Page; cdp: CDPSession} | null = null;
 	let showing: Page | null = null;
@@ -224,25 +204,26 @@ function liveView(socket: WebSocket, browser: Browser, pages: Page[], target: Li
 				return;
 			}
 			opened.push(popup);
+			trail.push(popup);
 			watch(popup);
 			void show(popup);
 		});
 		page.on('close', () => {
-			const at = opened.indexOf(page);
-			if (at !== -1) {
-				opened.splice(at, 1);
+			for (const list of [opened, trail]) {
+				const at = list.indexOf(page);
+				if (at !== -1) {
+					list.splice(at, 1);
+				}
 			}
-			if (over) {
+			if (over || showing !== page) {
 				return;
 			}
-			if (page === tab) {
-				void end(TAB_CLOSED, 'its tab closed');
+			const back = trail.at(-1) ?? opened.at(-1);
+			if (back === undefined) {
+				void end(TAB_CLOSED, 'its last tab closed');
 				return;
 			}
-			const back = opened.at(-1);
-			if (showing === page && back !== undefined) {
-				void show(back);
-			}
+			void show(back);
 		});
 		page.on('framenavigated', (frame) => {
 			if (shown?.page === page && frame === page.mainFrame()) {
@@ -308,10 +289,7 @@ function liveView(socket: WebSocket, browser: Browser, pages: Page[], target: Li
 		watch(page);
 	}
 	log.info('A live view started', target.describe);
-	const newest = opened.at(-1);
-	if (newest !== undefined) {
-		void show(newest);
-	}
+	void show(first);
 }
 
 // Going back, forward, again or to an address, as the person's own browser's buttons do; waited

@@ -1,4 +1,4 @@
-import {Ok, type Result} from 'ts-results-es';
+import type {Result} from 'ts-results-es';
 
 import {type ApiError, Do} from '@proxy/utils';
 import {taskEndedAt} from '@proxy/utils/tasks';
@@ -10,11 +10,10 @@ import {getHoldingTask} from '@proxy/db/task';
  * (@proxy/utils/tasks), so two agents never work on one at once, while coming back to it later is
  * the rule. A sub-task of the task holding it, at any depth, works on it as that task does. A call
  * on one another task holds is refused, each kind of thing saying so in its own words, with the
- * task named, so the agent can make one of its own or wait. A browser profile's tab is held so too,
- * but never taken over: a task opens a tab of its own (browser/sessions.ts).
+ * task named, so the agent can make one of its own or wait.
  */
 
-/** A row held by a task, as a sandbox's and a browser tab's are. */
+/** A row held by a task, as a sandbox's is. */
 export type Held = {id: string; orgId: string; heldByTaskId: string | null};
 
 /** Takes the row for `taskId`: where no task holds it, or `takingOver` names the one that did; `Ok(false)` where another took it meanwhile. */
@@ -67,24 +66,18 @@ export function holdForTask(row: Held, taskId: string, take: TakeHeld, now = new
  * read, nothing taken, as for a call from inside a sandbox (cli/authenticate.ts).
  */
 export function isHeldFor(row: Held, taskId: string, now = new Date()): Promise<Result<boolean, ApiError>> {
-	return row.heldByTaskId === null ? Promise.resolve(Ok(false)) : worksFor(row.orgId, row.heldByTaskId, taskId, now);
-}
-
-/**
- * Whether what `holderId` holds is `taskId`'s too: it is the holder, or a sub-task of it at any
- * depth while the holder is still under way, as a browser tab's holder is asked about once for
- * all its tabs (browser/sessions.ts).
- */
-export function worksFor(orgId: string, holderId: string, taskId: string, now = new Date()): Promise<Result<boolean, ApiError>> {
 	return Do(async ($) => {
-		if (holderId === taskId) {
+		if (row.heldByTaskId === null) {
+			return false;
+		}
+		if (row.heldByTaskId === taskId) {
 			return true;
 		}
-		const holder = $(await getHoldingTask(orgId, holderId));
+		const holder = $(await getHoldingTask(row.orgId, row.heldByTaskId));
 		if (!holder || taskEndedAt(holder, now) !== null) {
 			return false;
 		}
-		return $(await underHolder(orgId, taskId, holder.id));
+		return $(await underHolder(row.orgId, taskId, holder.id));
 	});
 }
 

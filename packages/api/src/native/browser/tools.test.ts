@@ -4,6 +4,7 @@ import {Ok, type Result} from 'ts-results-es';
 
 import type {ApiError} from '@proxy/utils';
 import {fakeBrowserBackend, type FakeBrowserBackend} from '@proxy/backends/browser/fake';
+import type {BrowserSessionRow} from '@proxy/db/browser-session';
 
 import type {BlobFile, BlobOwner} from '../../blobs/blobs';
 import type {Step} from './act';
@@ -12,14 +13,13 @@ import type {Screenshot} from './screenshot';
 
 /**
  * A browser profile's tools on the fake browser backend, with the database's rows kept in memory,
- * the browser Playwright reaches stood in for by one that keeps its tabs and cookies
+ * the browsers Playwright reaches stood in for by ones that keep their tabs and cookies
  * (fake-browser.ts), and the page itself (page.ts: going somewhere, reading it; act.ts: acting on
- * it) by one that records what it was asked, so the tabs are what is tested: which tab a task's
- * tools work in, when a browser and a tab are opened, who may use them, and what is saved as they
- * close.
+ * it) by one that records what it was asked, so the browsers are what is tested: which a task's
+ * tools work in, when one is started, who may use it, and what is saved as it closes.
  */
 
-// The tasks: task-1 and task-2 under way, sub-1 a sub-task of task-1, done finished.
+// The tasks: task-1 and task-2 under way, sub-1 a sub-task of task-1, done finished, and after a sub-task of it.
 type Task = {id: string; parentId: string | null; title: string; lastActiveAt: Date; finishedAt: Date | null};
 const tasks = new Map<string, Task>(
 	[
@@ -27,6 +27,7 @@ const tasks = new Map<string, Task>(
 		{id: 'task-2', parentId: null, title: 'Check the account'},
 		{id: 'sub-1', parentId: 'task-1', title: 'Read the order page'},
 		{id: 'done', parentId: null, title: 'An old task', finishedAt: new Date('2026-11-01T00:00:00Z')},
+		{id: 'after', parentId: 'done', title: 'Left over'},
 	].map((task) => [task.id, {lastActiveAt: new Date(), finishedAt: null, ...task}]),
 );
 
@@ -85,7 +86,7 @@ const readPage = mock(async (page: Page, part: number): Promise<Result<string, A
 mock.module('./page', () => ({...realPage, goTo, readPage}));
 
 // Acting on the page (act.ts): the step it was asked for, and the page after; a tab the step opened
-// is recorded with `keep`.
+// is followed with `keep`.
 const act = mock(async (page: Page, _step: Step, _keep: (opened: Page) => Promise<Result<void, ApiError>>): Promise<Result<string, ApiError>> => Ok(`Page after, at ${page.url()}`));
 
 mock.module('./act', () => ({act}));
@@ -115,33 +116,35 @@ const {sweepIdleBrowsers} = await import('./sweeper');
 
 const signedIn = {agentId: 'agent-1', orgId: 'org-1', ownerUserId: 'user-1', providerId: 'claude', name: 'Claude', orgSlug: 'acme', experiments: []};
 
-const CDP = 'wss://browsers.test/browser-1';
+// Where the browser the backend made `n`th is reached.
+const cdp = (n: number) => `wss://browsers.test/browser-${n}`;
 
 function run(taskId: string, params: Record<string, unknown> = {}) {
 	return {caller: {agent: signedIn, via: 'mcp' as const, taskId}, connection: {...profile}, params};
 }
 
-// The profile's browser's tabs, as their rows have them.
-function tabs() {
-	const session = rows.session('profile-1');
-	return session === null ? [] : rows.tabsOf(session.id).map(({targetId, heldByTaskId, controller}) => ({targetId, heldByTaskId, controller}));
+// The profile's browsers, as their rows have them.
+function browsers() {
+	return rows.ofProfile('profile-1').map(({taskId, controller, backendRef, targetId}) => ({taskId, controller, backendRef, targetId}));
 }
 
-// The ids of the tabs open in the browser at `cdpUrl`.
-function open(cdpUrl = CDP) {
-	return remote.remoteAt(cdpUrl).tabs.map((tab) => tab.targetId);
+// The ids of the tabs open in the browser made `n`th.
+function open(n = 1) {
+	return remote.remoteAt(cdp(n)).tabs.map((tab) => tab.targetId);
 }
 
-// A tab of the person's own, as they open on the profile's page.
-function personsTab(targetId: string) {
-	remote.remoteAt(CDP).tabs.push({targetId, url: 'https://accounts.example.org/', title: '', openerId: null, storage: []});
-	return rows.record({sessionId: rows.session('profile-1')!.id, targetId, heldByTaskId: null, controller: 'person'});
+function setBrowser(taskId: string, change: Partial<BrowserSessionRow>) {
+	const browser = rows.ofProfile('profile-1').find((each) => each.taskId === taskId)!;
+	rows.browsers.set(browser.id, {...browser, ...change});
 }
 
-function setTab(targetId: string, change: Record<string, unknown>) {
-	const tab = [...rows.tabs.values()].find((each) => each.targetId === targetId)!;
-	rows.tabs.set(tab.id, {...tab, ...change});
+// What was last saved of the profile's sign-ins.
+function lastSaved() {
+	return JSON.parse((rows.saved.at(-1) ?? 'null').replace(/^enc:/, ''));
 }
+
+// The cookies restored, one entry for each browser started with some.
+const restored = () => remote.state.done.filter((done) => done.startsWith('cookies'));
 
 beforeEach(() => {
 	mock.clearAllMocks();
@@ -154,14 +157,14 @@ beforeEach(() => {
 });
 
 describe('opening a page', () => {
-	test('starts a browser, the sign-ins restored into it, makes its first tab the task’s, and answers with the page asked for', async () => {
+	test('starts a browser of the task’s own, the sign-ins restored into it, browses in its first tab, and answers with the page asked for', async () => {
 		expect((await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/account'}))).unwrap()).toBe('Page: https://shop.example.com/account (part 1)');
 
 		expect(backend.running()).toEqual(['browser-1']);
-		expect(tabs()).toEqual([{targetId: 'T1-0', heldByTaskId: 'task-1', controller: 'agent'}]);
-		expect(remote.state.done).toContain('cookies session');
+		expect(browsers()).toEqual([{taskId: 'task-1', controller: 'agent', backendRef: 'browser-1', targetId: 'T1-0'}]);
+		expect(restored()).toEqual(['cookies session']);
 		expect(open()).toEqual(['T1-0']);
-		// One connection restoring the sign-ins, one opening the tab and browsing in it.
+		// One connection restoring the sign-ins, one browsing in the tab.
 		expect(remote.state.connectedTo).toHaveLength(2);
 		expect(goTo.mock.calls.map(([, asked]) => asked)).toEqual(['https://shop.example.com/account']);
 		expect(readPage.mock.calls.map(([, part]) => part)).toEqual([1]);
@@ -171,10 +174,10 @@ describe('opening a page', () => {
 		rows.credentials.set('profile-1', null);
 		expect((await runBrowserOpen(run('task-1', {url: 'example.org'}))).isOk()).toBe(true);
 		expect(backend.running()).toEqual(['browser-1']);
-		expect(remote.state.done.filter((done) => done.startsWith('cookies'))).toEqual([]);
+		expect(restored()).toEqual([]);
 	});
 
-	test('without an address, opens no tab, which would be at no page; with one open, answers with its page again', async () => {
+	test('without an address, starts no browser, whose tab would be at no page; with one open, answers with its page again', async () => {
 		expect((await runBrowserOpen(run('task-1'))).unwrapErr()).toMatchObject({kind: 'validation_error', message: expect.stringContaining('give url, the whole address of the page to open')});
 		expect(backend.running()).toEqual([]);
 
@@ -183,7 +186,7 @@ describe('opening a page', () => {
 		expect(goTo).toHaveBeenCalledTimes(1);
 	});
 
-	test('a path opens no tab, there being no page to go on from; in the task’s tab, it goes on from its page', async () => {
+	test('a path starts no browser, there being no page to go on from; in the task’s tab, it goes on from its page', async () => {
 		expect((await runBrowserOpen(run('task-1', {url: '/orders'}))).unwrapErr()).toMatchObject({kind: 'validation_error', message: expect.stringContaining('This task has no tab open')});
 		expect(backend.running()).toEqual([]);
 
@@ -191,76 +194,46 @@ describe('opening a page', () => {
 		expect((await runBrowserOpen(run('task-1', {url: '/orders'}))).unwrap()).toBe('Page: https://shop.example.com/orders (part 1)');
 	});
 
-	test('goes on in the tab the task, or the task above a sub-task, has open, restoring nothing again', async () => {
+	test('a sub-task goes on in the browser of the task above it, restoring nothing again', async () => {
 		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		expect((await runBrowserOpen(run('sub-1', {url: '/orders'}))).unwrap()).toBe('Page: https://shop.example.com/orders (part 1)');
 
 		expect(backend.running()).toEqual(['browser-1']);
-		expect(remote.state.done.filter((done) => done.startsWith('cookies'))).toHaveLength(1);
-		expect(tabs()).toEqual([{targetId: 'T1-0', heldByTaskId: 'task-1', controller: 'agent'}]);
+		expect(restored()).toHaveLength(1);
+		expect(browsers()).toEqual([expect.objectContaining({taskId: 'task-1'})]);
 	});
 
-	test('another task opens a tab of its own in the same browser, and each goes on in its own', async () => {
+	test('another task starts a browser of its own, with the sign-ins as last saved, and each goes on in its own', async () => {
 		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/orders'}));
-		remote.state.connectedTo = [];
 		expect((await runBrowserOpen(run('task-2', {url: 'https://bank.example.org/'}))).unwrap()).toBe('Page: https://bank.example.org/ (part 1)');
-		expect(remote.state.connectedTo).toHaveLength(1);
 
-		expect(backend.running()).toEqual(['browser-1']);
-		expect(tabs()).toEqual([
-			{targetId: 'T1-0', heldByTaskId: 'task-1', controller: 'agent'},
-			{targetId: 'T1-2', heldByTaskId: 'task-2', controller: 'agent'},
+		expect(backend.running()).toEqual(['browser-1', 'browser-2']);
+		expect(browsers()).toEqual([
+			{taskId: 'task-1', controller: 'agent', backendRef: 'browser-1', targetId: 'T1-0'},
+			{taskId: 'task-2', controller: 'agent', backendRef: 'browser-2', targetId: 'T2-0'},
 		]);
 		expect((await runBrowserRead(run('task-1'))).unwrap()).toBe('Page: https://shop.example.com/orders (part 1)');
 		expect((await runBrowserRead(run('task-2'))).unwrap()).toBe('Page: https://bank.example.org/ (part 1)');
-		expect(remote.state.done.filter((done) => done.startsWith('cookies'))).toHaveLength(1);
+		expect(restored()).toEqual(['cookies session', 'cookies session']);
 	});
 
-	test('a finished task’s tab is not taken over: the next task opens its own beside it', async () => {
+	test('a sub-task of a finished task doesn’t work in that task’s browser: it starts its own', async () => {
 		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
-		setTab('T1-0', {heldByTaskId: 'done'});
+		setBrowser('task-1', {taskId: 'done'});
 
-		expect((await runBrowserRead(run('task-2'))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('This task has no tab open')});
-		expect((await runBrowserOpen(run('task-2', {url: 'https://shop.example.com/cart'}))).isOk()).toBe(true);
-		expect(tabs()).toEqual([
-			{targetId: 'T1-0', heldByTaskId: 'done', controller: 'agent'},
-			{targetId: 'T1-2', heldByTaskId: 'task-2', controller: 'agent'},
-		]);
+		expect((await runBrowserRead(run('after'))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('This task has no tab open')});
+		expect((await runBrowserOpen(run('after', {url: 'https://shop.example.com/cart'}))).isOk()).toBe(true);
+		expect(browsers().map((browser) => browser.taskId)).toEqual(['done', 'after']);
 	});
 
-	test('a tab of the person’s own keeps no agent out: they browse beside it', async () => {
+	test('a tab the site closed is gone: the task opens another in its browser with an address', async () => {
 		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
-		await personsTab('P-1');
-		expect((await runBrowserRead(run('task-1'))).unwrap()).toBe('Page: https://shop.example.com/ (part 1)');
-		expect((await runBrowserOpen(run('task-2', {url: 'https://shop.example.com/'}))).isOk()).toBe(true);
-	});
-
-	test('a tab a page of the task’s opened is the task’s newest, gone on in until it closes, then the one before', async () => {
-		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
-		await runBrowserOpen(run('task-2', {url: 'https://bank.example.org/'}));
-		const popup = remote.popUp(CDP, 'T1-0', 'https://pay.example.net/checkout');
-		remote.popUp(CDP, 'T1-2', 'https://bank.example.org/help');
-
-		expect((await runBrowserRead(run('task-1'))).unwrap()).toBe('Page: https://pay.example.net/checkout (part 1)');
-		expect(tabs()).toContainEqual({targetId: popup.targetId, heldByTaskId: 'task-1', controller: 'agent'});
-		const nested = remote.popUp(CDP, popup.targetId, 'https://pay.example.net/3ds');
-		expect((await runBrowserRead(run('sub-1'))).unwrap()).toBe('Page: https://pay.example.net/3ds (part 1)');
-		expect(tabs()).toContainEqual({targetId: nested.targetId, heldByTaskId: 'task-1', controller: 'agent'});
-
-		remote.remoteAt(CDP).tabs = remote.remoteAt(CDP).tabs.filter((tab) => tab.targetId !== nested.targetId && tab.targetId !== popup.targetId);
-		expect((await runBrowserRead(run('task-1'))).unwrap()).toBe('Page: https://shop.example.com/ (part 1)');
-		expect(tabs().map((tab) => tab.targetId)).not.toContain(popup.targetId);
-		expect((await runBrowserRead(run('task-2'))).unwrap()).toBe('Page: https://bank.example.org/help (part 1)');
-	});
-
-	test('a tab the site or the person closed is gone: the task opens another with an address', async () => {
-		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
-		remote.remoteAt(CDP).tabs = [];
+		remote.remoteAt(cdp(1)).tabs = [];
 		expect((await runBrowserRead(run('task-1'))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('This task has no tab open')});
-		expect(tabs()).toEqual([]);
 
 		expect((await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}))).isOk()).toBe(true);
-		expect(tabs()).toEqual([{targetId: 'T1-2', heldByTaskId: 'task-1', controller: 'agent'}]);
+		expect(backend.running()).toEqual(['browser-1']);
+		expect(browsers()).toEqual([expect.objectContaining({targetId: 'T1-2'})]);
 	});
 
 	test('opens any site’s page, and refuses what is no web page’s address before a browser is started for it', async () => {
@@ -274,16 +247,14 @@ describe('opening a page', () => {
 		expect(goTo.mock.calls.map(([, asked]) => asked)).toEqual(['https://other.example.org/a']);
 	});
 
-	test('starts another browser where the service ended the one the task’s tab was in, as at the end of its lifetime, restoring the last save', async () => {
+	test('starts another browser where the service ended the task’s, as at the end of its lifetime, restoring the last save', async () => {
 		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
-		remote.remoteAt(CDP).cookies = [{...SAVED.cookies[0]!, name: 'renewed'}];
-		await runBrowserOpen(run('task-2', {url: 'https://bank.example.org/'}));
-		(await runBrowserClose(run('task-2'))).unwrap();
 		await backend.destroy('browser-1');
 		expect((await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}))).isOk()).toBe(true);
+
 		expect(backend.running()).toEqual(['browser-2']);
-		expect(remote.state.done.filter((done) => done.startsWith('cookies'))).toEqual(['cookies session', 'cookies renewed']);
-		expect(tabs()).toEqual([{targetId: 'T2-0', heldByTaskId: 'task-1', controller: 'agent'}]);
+		expect(restored()).toEqual(['cookies session', 'cookies session']);
+		expect(browsers()).toEqual([{taskId: 'task-1', controller: 'agent', backendRef: 'browser-2', targetId: 'T2-0'}]);
 	});
 
 	test('a page that won’t open is the agent’s to read', async () => {
@@ -309,7 +280,7 @@ describe('reading the page again', () => {
 
 		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		expect((await runBrowserRead(run('task-2'))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('This task has no tab open')});
-		expect(tabs()).toHaveLength(1);
+		expect(backend.running()).toEqual(['browser-1']);
 	});
 });
 
@@ -367,31 +338,26 @@ describe('acting on the page', () => {
 			{kind: 'type', ref: 14, text: '', submit: false},
 			{kind: 'select', ref: 15, option: 'Large'},
 		]);
-		expect(backend.running()).toEqual(['browser-1']);
 	});
 
-	test('a tab a click opened is the task’s at once, held by the task holding the tab, and gone on in once the tab that opened it closes', async () => {
+	test('a tab a click opened, as a sign-in’s popup, is gone on in, and once it closes itself, the tab before it', async () => {
 		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		act.mockImplementationOnce(async (page, _step, keep) => {
-			// A sign-in's popup, after which the page that opened it closes, so the browser no longer says what opened it.
-			const popup = remote.popUp(CDP, 'T1-0', 'https://accounts.example.org/oauth');
+			const popup = remote.popUp(cdp(1), 'https://accounts.example.org/oauth');
 			const opened = page
 				.context()
 				.pages()
 				.find((each) => each.url() === popup.url)!;
 			(await keep(opened)).unwrap();
-			remote.remoteAt(CDP).tabs = remote.remoteAt(CDP).tabs.filter((tab) => tab.targetId !== 'T1-0');
-			popup.openerId = null;
 			return Ok(`Page after, at ${opened.url()}`);
 		});
 		expect((await runBrowserClick(run('sub-1', {ref: 12}))).unwrap()).toBe('Page after, at https://accounts.example.org/oauth');
-		expect(tabs()).toEqual([
-			{targetId: 'T1-0', heldByTaskId: 'task-1', controller: 'agent'},
-			{targetId: 'T1-2', heldByTaskId: 'task-1', controller: 'agent'},
-		]);
-
+		expect(browsers()).toEqual([expect.objectContaining({taskId: 'task-1', targetId: 'T1-2'})]);
 		expect((await runBrowserRead(run('task-1'))).unwrap()).toBe('Page: https://accounts.example.org/oauth (part 1)');
-		expect(tabs()).toEqual([{targetId: 'T1-2', heldByTaskId: 'task-1', controller: 'agent'}]);
+
+		remote.remoteAt(cdp(1)).tabs = remote.remoteAt(cdp(1)).tabs.filter((tab) => tab.targetId !== 'T1-2');
+		expect((await runBrowserRead(run('task-1'))).unwrap()).toBe('Page: https://shop.example.com/ (part 1)');
+		expect(browsers()).toEqual([expect.objectContaining({targetId: 'T1-0'})]);
 	});
 
 	test('with no tab open, says to open one, and starts nothing', async () => {
@@ -412,19 +378,19 @@ describe('acting on the page', () => {
 	});
 });
 
-describe('handing a tab to the person', () => {
+describe('handing the tab to the person', () => {
 	const REASON = 'The cart holds 2 items, $34.10 in all: place the order.';
 
-	test('makes the task’s tab the person’s, with why, the task still holding it, and answers with the link to send them', async () => {
+	test('makes the task’s browser the person’s, with why, the task still holding it, and answers with the link to send them', async () => {
 		mockEnv.APP_URL = 'https://app.example.com';
 		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		const answer = (await runBrowserHandOver(run('task-1', {reason: `  ${REASON} `}))).unwrap();
 
 		expect(answer).toContain('The tab is the person’s now, open on the page it was at.');
 		expect(answer).toContain('Send them this link, the profile’s page: https://app.example.com/acme/connections/profile-1, where they see what you asked');
-		expect(answer).toContain('Nothing can be done in this task’s tabs until it is given back');
+		expect(answer).toContain('Nothing can be done in this task’s tab until it is given back');
 		expect(answer).toContain('other tasks go on in theirs meanwhile. Once they say they are done, read the page with browser_read');
-		expect([...rows.tabs.values()]).toEqual([expect.objectContaining({controller: 'person', reason: REASON, heldByTaskId: 'task-1'})]);
+		expect([...rows.browsers.values()]).toEqual([expect.objectContaining({controller: 'person', reason: REASON, taskId: 'task-1'})]);
 		expect(backend.running()).toEqual(['browser-1']);
 	});
 
@@ -435,14 +401,10 @@ describe('handing a tab to the person', () => {
 		expect(answer).not.toContain('http');
 	});
 
-	test('hands over the task’s newest tab, a popup its page opened, and a sub-task the tab the task above it holds', async () => {
+	test('a sub-task hands over the browser of the task above it', async () => {
 		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
-		const popup = remote.popUp(CDP, 'T1-0', 'https://accounts.example.org/oauth');
 		expect((await runBrowserHandOver(run('sub-1', {reason: REASON}))).isOk()).toBe(true);
-		expect(tabs()).toEqual([
-			{targetId: 'T1-0', heldByTaskId: 'task-1', controller: 'agent'},
-			{targetId: popup.targetId, heldByTaskId: 'task-1', controller: 'person'},
-		]);
+		expect(browsers()).toEqual([expect.objectContaining({taskId: 'task-1', controller: 'person'})]);
 	});
 
 	test('with no tab open, says to open one, and hands nothing over; nor without a reason', async () => {
@@ -451,7 +413,7 @@ describe('handing a tab to the person', () => {
 		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		expect((await runBrowserHandOver(run('task-1', {reason: ' '}))).unwrapErr()).toMatchObject({kind: 'validation_error', message: expect.stringContaining('browser_hand_over takes reason')});
 		expect((await runBrowserHandOver(run('task-2', {reason: REASON}))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('This task has no tab open')});
-		expect(tabs()).toEqual([{targetId: 'T1-0', heldByTaskId: 'task-1', controller: 'agent'}]);
+		expect(browsers()).toEqual([expect.objectContaining({taskId: 'task-1', controller: 'agent'})]);
 	});
 
 	test('while the person has it, refuses every tool of the task and its sub-tasks, saying who handed it over and why; other tasks go on in theirs', async () => {
@@ -459,7 +421,7 @@ describe('handing a tab to the person', () => {
 		await runBrowserHandOver(run('task-1', {reason: REASON}));
 		const refusal = {
 			kind: 'conflict',
-			message: `This task’s tab in the profile’s browser was handed by the task “Find the last order” to the person, asking: “${REASON}” Nothing can be done in this task’s tabs until it is given back. Wait for them to say they are done, then read the page with browser_read and go on from it as they left it.`,
+			message: `This task’s tab in the profile’s browser was handed by the task “Find the last order” to the person, asking: “${REASON}” Nothing can be done in this task’s tab until it is given back. Wait for them to say they are done, then read the page with browser_read and go on from it as they left it.`,
 		};
 
 		expect((await runBrowserRead(run('task-1'))).unwrapErr()).toMatchObject(refusal);
@@ -474,22 +436,22 @@ describe('handing a tab to the person', () => {
 		expect(rows.saved).toEqual([]);
 
 		expect((await runBrowserOpen(run('task-2', {url: 'https://shop.example.com/'}))).unwrap()).toBe('Page: https://shop.example.com/ (part 1)');
-		expect(tabs()).toHaveLength(2);
+		expect(backend.running()).toEqual(['browser-1', 'browser-2']);
 	});
 
 	test('the refusal says nothing of when, which input in the live view moves, and that the person has it', async () => {
 		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		await runBrowserHandOver(run('task-1', {reason: REASON}));
-		setTab('T1-0', {lastUsedAt: new Date(Date.now() - 20 * 60_000)});
+		setBrowser('task-1', {lastUsedAt: new Date(Date.now() - 20 * 60_000)});
 		const before = (await runBrowserRead(run('task-1'))).unwrapErr();
-		(await rows.module.touchBrowserTab([...rows.tabs.keys()][0]!)).unwrap();
+		(await rows.module.touchBrowser([...rows.browsers.keys()][0]!)).unwrap();
 		expect((await runBrowserRead(run('task-1'))).unwrapErr()).toEqual(before);
 		const message = 'message' in before ? before.message : '';
 		expect(message).not.toContain('ago');
 		expect(message).toContain('was handed by the task “Find the last order” to the person, asking:');
 	});
 
-	test('the sweeper leaves a handed-over tab for half an hour, then saves what the browser holds and closes it, and the browser with it', async () => {
+	test('the sweeper leaves a browser handed over for half an hour, then saves what it changed of the sign-ins and closes it', async () => {
 		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		await runBrowserHandOver(run('task-1', {reason: REASON}));
 		await sweepIdleBrowsers(new Date(Date.now() + 29 * 60_000));
@@ -498,178 +460,154 @@ describe('handing a tab to the person', () => {
 		await sweepIdleBrowsers(new Date(Date.now() + 31 * 60_000));
 		expect(rows.saved).toHaveLength(1);
 		expect(backend.running()).toEqual([]);
-		expect(rows.sessions.size).toBe(0);
-		expect(rows.tabs.size).toBe(0);
+		expect(rows.browsers.size).toBe(0);
 	});
 });
 
-describe('closing the task’s tabs', () => {
-	test('saves what the browser holds, keeping what was saved of origins no page is open on, closes the task’s tabs, and the browser once none is left', async () => {
+describe('closing the task’s tab', () => {
+	const renewed = {...SAVED.cookies[0]!, value: 'renewed'};
+	const bank = {...SAVED.cookies[0]!, name: 'bank', domain: '.bank.example.org'};
+
+	test('saves what the browser changed of the sign-ins, and closes it', async () => {
 		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
-		const popup = remote.popUp(CDP, 'T1-0', 'about:blank');
-		const renewed = [{...SAVED.cookies[0]!, value: 'renewed'}];
-		remote.remoteAt(CDP).cookies = renewed;
+		remote.remoteAt(cdp(1)).cookies = [renewed];
 
 		expect((await runBrowserClose(run('task-1'))).unwrap()).toBe('Closed this task’s tab, keeping the sign-ins in the profile.');
-		expect(rows.saved).toEqual([`enc:${JSON.stringify({cookies: renewed, origins: [{origin: 'https://shop.example.com', localStorage: []}, ...SAVED.origins]})}`]);
-		expect(remote.state.done).toEqual(expect.arrayContaining(['close T1-0', `close ${popup.targetId}`]));
+		expect(lastSaved()).toEqual({cookies: [renewed], origins: SAVED.origins});
 		expect(backend.running()).toEqual([]);
-		expect(rows.sessions.size).toBe(0);
+		expect(rows.browsers.size).toBe(0);
 		expect((await runBrowserClose(run('task-1'))).unwrap()).toBe('This task had no tab of its own open in this profile’s browser.');
 	});
 
-	test('leaves other tasks’ tabs, and the person’s, and the browser they are in', async () => {
+	test('leaves other tasks’ browsers', async () => {
 		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		await runBrowserOpen(run('task-2', {url: 'https://bank.example.org/'}));
-		await personsTab('P-1');
 
 		expect((await runBrowserClose(run('task-2'))).unwrap()).toBe('Closed this task’s tab, keeping the sign-ins in the profile.');
-		expect(rows.saved).toHaveLength(1);
-		expect(open()).toEqual(['T1-0', 'P-1']);
-		expect(tabs().map((tab) => tab.targetId)).toEqual(['T1-0', 'P-1']);
 		expect(backend.running()).toEqual(['browser-1']);
 		expect((await runBrowserRead(run('task-1'))).isOk()).toBe(true);
 	});
 
-	test('a sub-task closes only tabs it holds itself, leaving the tab of the task above it to that task', async () => {
+	test('a sub-task leaves the browser of the task above it to that task', async () => {
 		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		expect((await runBrowserClose(run('sub-1'))).unwrap()).toBe(
 			'This task had no tab of its own open in this profile’s browser. The tab it works in is the task above it’s, left open for that task to close.',
 		);
-		expect(open()).toEqual(['T1-0']);
+		expect(backend.running()).toEqual(['browser-1']);
 		expect(rows.saved).toEqual([]);
 
-		// A tab its own click opened is the task above it's too, as the tab that opened it is.
-		remote.popUp(CDP, 'T1-0', 'https://pay.example.net/checkout');
-		await runBrowserRead(run('sub-1'));
-		expect((await runBrowserClose(run('sub-1'))).unwrap()).toContain('This task had no tab of its own open');
-		expect(open()).toHaveLength(2);
-
-		expect((await runBrowserClose(run('task-1'))).unwrap()).toBe('Closed this task’s 2 tabs, keeping the sign-ins in the profile.');
+		expect((await runBrowserClose(run('task-1'))).unwrap()).toContain('Closed this task’s tab');
 		expect(backend.running()).toEqual([]);
 	});
 
-	test('keeps what was saved meanwhile of origins no page is open on, reading the credential as it is when saving', async () => {
+	test('keeps a sign-in another browser saved meanwhile, and a later change to one cookie wins', async () => {
 		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
-		const closing = run('task-1');
-		const savedMeanwhile = {...SAVED, origins: [...SAVED.origins, {origin: 'https://bank.example.org', localStorage: [{name: 'device', value: 'd-1'}]}]};
-		rows.credentials.set('profile-1', `enc:${JSON.stringify(savedMeanwhile)}`);
+		await runBrowserOpen(run('task-2', {url: 'https://bank.example.org/'}));
+		remote.remoteAt(cdp(2)).cookies = [...SAVED.cookies, bank];
+		(await runBrowserClose(run('task-2'))).unwrap();
+		expect(lastSaved().cookies).toEqual([...SAVED.cookies, bank]);
 
-		(await runBrowserClose(closing)).unwrap();
-		expect(rows.saved).toEqual([expect.stringContaining('"origin":"https://bank.example.org"')]);
+		remote.remoteAt(cdp(1)).cookies = [renewed];
+		(await runBrowserClose(run('task-1'))).unwrap();
+		expect(lastSaved().cookies).toEqual([renewed, bank]);
 	});
 
-	test('a browser its service closed already just loses its rows, saving nothing', async () => {
+	test('a sign-out stays, though a browser that still has the cookie, never having changed it, saves after', async () => {
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
+		await runBrowserOpen(run('task-2', {url: 'https://shop.example.com/'}));
+		remote.remoteAt(cdp(1)).cookies = [];
+		(await runBrowserClose(run('task-1'))).unwrap();
+		expect(lastSaved().cookies).toEqual([]);
+
+		(await runBrowserClose(run('task-2'))).unwrap();
+		expect(lastSaved().cookies).toEqual([]);
+	});
+
+	test('saves the localStorage of the origins pages are open on, item by item, and leaves the others as saved', async () => {
+		await runBrowserOpen(run('task-1', {url: 'https://help.shop.example.com/'}));
+		const device = {origin: 'https://bank.example.org', localStorage: [{name: 'device', value: 'd-1'}]};
+		rows.credentials.set('profile-1', `enc:${JSON.stringify({...SAVED, origins: [...SAVED.origins, device]})}`);
+		remote.remoteAt(cdp(1)).tabs[0]!.storage = [{name: 'theme', value: 'dark'}];
+
+		(await runBrowserClose(run('task-1'))).unwrap();
+		expect(lastSaved().origins).toEqual([{origin: 'https://help.shop.example.com', localStorage: [{name: 'theme', value: 'dark'}]}, device]);
+	});
+
+	test('a save another came just before reads the sign-ins again, and keeps what that one saved', async () => {
+		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
+		remote.remoteAt(cdp(1)).cookies = [renewed];
+		rows.meanwhile.swap = async () => rows.credentials.set('profile-1', `enc:${JSON.stringify({...SAVED, cookies: [...SAVED.cookies, bank]})}`);
+
+		(await runBrowserClose(run('task-1'))).unwrap();
+		expect(rows.saved).toHaveLength(1);
+		expect(lastSaved()).toEqual({cookies: [renewed, bank], origins: SAVED.origins});
+	});
+
+	test('a browser its service closed already just loses its row, saving nothing', async () => {
 		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		await backend.destroy('browser-1');
 		expect((await runBrowserClose(run('task-1'))).unwrap()).toBe('This task had no tab of its own open in this profile’s browser.');
 		expect(rows.saved).toEqual([]);
-		expect(rows.sessions.size).toBe(0);
+		expect(rows.browsers.size).toBe(0);
 	});
 
-	test('the sweeper closes a task’s tab left for 5 minutes, saving, and leaves a newer one and the browser it is in', async () => {
+	test('the sweeper closes a task’s browser left for 5 minutes, saving, and leaves one used since', async () => {
 		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
 		await sweepIdleBrowsers(new Date(Date.now() + 4 * 60_000));
-		expect(open()).toEqual(['T1-0']);
+		expect(backend.running()).toEqual(['browser-1']);
 
 		await runBrowserOpen(run('task-2', {url: 'https://bank.example.org/'}));
-		setTab('T1-2', {lastUsedAt: new Date(Date.now() + 2 * 60_000)});
+		setBrowser('task-2', {lastUsedAt: new Date(Date.now() + 2 * 60_000)});
 		await sweepIdleBrowsers(new Date(Date.now() + 6 * 60_000));
 		expect(rows.saved).toHaveLength(1);
-		expect(open()).toEqual(['T1-2']);
-		expect(backend.running()).toEqual(['browser-1']);
+		expect(backend.running()).toEqual(['browser-2']);
 
 		await sweepIdleBrowsers(new Date(Date.now() + 8 * 60_000));
 		expect(rows.saved).toHaveLength(2);
 		expect(backend.running()).toEqual([]);
-		expect(rows.sessions.size).toBe(0);
+		expect(rows.browsers.size).toBe(0);
 	});
 
-	test('the sweeper leaves a tab used again since it listed it', async () => {
+	test('the sweeper leaves a browser used just as it was closing it', async () => {
 		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
-		rows.meanwhile.tabs = async () => setTab('T1-0', {lastUsedAt: new Date(Date.now() + 60 * 60_000)});
-		await sweepIdleBrowsers(new Date(Date.now() + 6 * 60_000));
-		expect(open()).toEqual(['T1-0']);
-		expect(backend.running()).toEqual(['browser-1']);
-	});
-
-	test('the sweeper leaves a tab used just as it was closing it, and closes the others it listed', async () => {
-		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
-		await runBrowserOpen(run('task-2', {url: 'https://bank.example.org/'}));
-		rows.meanwhile.deleteTabs = async () => setTab('T1-2', {lastUsedAt: new Date(Date.now() + 60 * 60_000)});
+		rows.meanwhile.deleteBrowser = async () => setBrowser('task-1', {lastUsedAt: new Date(Date.now() + 60 * 60_000)});
 		await sweepIdleBrowsers(new Date(Date.now() + 6 * 60_000));
 
-		expect(rows.saved).toHaveLength(1);
-		expect(open()).toEqual(['T1-2']);
-		expect(tabs()).toEqual([{targetId: 'T1-2', heldByTaskId: 'task-2', controller: 'agent'}]);
 		expect(backend.running()).toEqual(['browser-1']);
+		expect((await runBrowserRead(run('task-1'))).isOk()).toBe(true);
 	});
 
-	test('the sweeper closes a finished task’s tabs at once, and leaves the person’s for half an hour', async () => {
+	test('the sweeper closes a finished task’s browser at once', async () => {
 		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
-		await personsTab('P-1');
-		setTab('T1-0', {heldByTaskId: 'done'});
+		setBrowser('task-1', {taskId: 'done'});
 		await sweepIdleBrowsers();
-		expect(open()).toEqual(['P-1']);
-		expect(backend.running()).toEqual(['browser-1']);
-
-		await sweepIdleBrowsers(new Date(Date.now() + 31 * 60_000));
 		expect(backend.running()).toEqual([]);
-		expect(rows.saved).toHaveLength(2);
+		expect(rows.saved).toHaveLength(1);
 	});
 
-	test('the sweeper just drops the rows of a browser a backend this server no longer has made, which it can’t reach', async () => {
+	test('the sweeper just drops the row of a browser a backend this server no longer has made, which it can’t reach', async () => {
 		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
-		const session = rows.session('profile-1')!;
-		rows.sessions.set(session.id, {...session, backendId: 'retired'});
+		setBrowser('task-1', {backendId: 'retired'});
 		await sweepIdleBrowsers(new Date(Date.now() + 6 * 60_000));
 
-		expect(rows.sessions.size).toBe(0);
-		expect(rows.tabs.size).toBe(0);
+		expect(rows.browsers.size).toBe(0);
 		expect(rows.saved).toEqual([]);
-	});
-
-	test('the sweeper saves and closes a browser left with no tabs for a minute', async () => {
-		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
-		rows.tabs.clear();
-		await sweepIdleBrowsers(new Date(Date.now() + 30_000));
-		expect(backend.running()).toEqual(['browser-1']);
-
-		await sweepIdleBrowsers(new Date(Date.now() + 2 * 60_000));
-		expect(rows.saved).toHaveLength(1);
-		expect(backend.running()).toEqual([]);
-		expect(rows.sessions.size).toBe(0);
 	});
 });
 
 describe('calls at once', () => {
-	test('two calls of one task opening its first tab at once go on in one', async () => {
-		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
-		const opened = await Promise.all([runBrowserOpen(run('task-2', {url: 'https://bank.example.org/'})), runBrowserOpen(run('task-2', {url: 'https://bank.example.org/help'}))]);
+	test('two calls of one task opening its first page at once start one browser', async () => {
+		const opened = await Promise.all([runBrowserOpen(run('task-1', {url: 'https://bank.example.org/'})), runBrowserOpen(run('task-1', {url: 'https://bank.example.org/help'}))]);
 
 		expect(opened.map((answer) => answer.isOk())).toEqual([true, true]);
-		expect(tabs()).toEqual([
-			{targetId: 'T1-0', heldByTaskId: 'task-1', controller: 'agent'},
-			{targetId: 'T1-2', heldByTaskId: 'task-2', controller: 'agent'},
-		]);
-		expect(open()).toEqual(['T1-0', 'T1-2']);
+		expect(backend.running()).toEqual(['browser-1']);
+		expect(browsers()).toEqual([expect.objectContaining({taskId: 'task-1'})]);
 	});
 
-	test('a tab opened as another call reads the browser is not taken for closed', async () => {
-		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
-		rows.meanwhile.tabs = () => personsTab('P-1');
-		expect((await runBrowserRead(run('task-1'))).isOk()).toBe(true);
-		expect(tabs()).toContainEqual({targetId: 'P-1', heldByTaskId: null, controller: 'person'});
-	});
+	test('two tasks opening their first page at once each start their own', async () => {
+		const opened = await Promise.all([runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'})), runBrowserOpen(run('task-2', {url: 'https://bank.example.org/'}))]);
 
-	test('a tab opened as another call closes the browser’s last is open in a running browser', async () => {
-		await runBrowserOpen(run('task-1', {url: 'https://shop.example.com/'}));
-		const [opening, closing] = await Promise.all([runBrowserOpen(run('task-2', {url: 'https://bank.example.org/'})), runBrowserClose(run('task-1'))]);
-
-		expect(opening.unwrap()).toBe('Page: https://bank.example.org/ (part 1)');
-		expect(closing.unwrap()).toContain('Closed this task’s tab');
-		expect(backend.running()).toHaveLength(1);
-		expect(tabs()).toEqual([expect.objectContaining({heldByTaskId: 'task-2', controller: 'agent'})]);
-		expect((await runBrowserRead(run('task-2'))).unwrap()).toBe('Page: https://bank.example.org/ (part 1)');
+		expect(opened.map((answer) => answer.unwrap())).toEqual(['Page: https://shop.example.com/ (part 1)', 'Page: https://bank.example.org/ (part 1)']);
+		expect(backend.running()).toHaveLength(2);
 	});
 });

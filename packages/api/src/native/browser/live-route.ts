@@ -5,7 +5,7 @@ import {Err, type Result} from 'ts-results-es';
 import {WebSocketServer, type WebSocket} from 'ws';
 
 import {ApiErr, type ApiError, Do} from '@proxy/utils';
-import {touchBrowserTab} from '@proxy/db/browser-session';
+import {touchBrowser} from '@proxy/db/browser-session';
 import type {LiveViewEvent} from '@proxy/contracts/live-view';
 
 import {log, serializeError} from '../../observability/log';
@@ -63,24 +63,24 @@ function refuse(socket: Duplex, status: number): void {
 	socket.end(`HTTP/1.1 ${status} ${status === 401 ? 'Unauthorized' : 'Refused'}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
 }
 
-// The view of the tab on the socket, or why there is none; what the person does in it a use of the
-// tab, so the sweeper closes it once they leave it. It ends once the tab is no longer the person's:
-// closed, as it is with the profile once its member leaves, or given back.
-async function open(socket: WebSocket, connectionId: string, tabId: string): Promise<void> {
-	const reached = await reachPersonsTab(connectionId, tabId);
+// The view of the browser on the socket, or why there is none; what the person does in it a use of
+// the browser, so the sweeper closes it once they leave it. It ends once the browser is no longer
+// the person's: closed, as it is with the profile once its member leaves, or given back.
+async function open(socket: WebSocket, connectionId: string, browserId: string): Promise<void> {
+	const reached = await reachPersonsTab(connectionId, browserId);
 	if (reached.isErr()) {
 		const ended: LiveViewEvent = {type: 'ended', message: 'message' in reached.error && reached.error.message ? reached.error.message : 'The tab could not be shown.'};
 		socket.send(JSON.stringify(ended));
 		socket.close(1000);
 		return;
 	}
-	const {tab, cdpUrl} = reached.value;
+	const {browser, cdpUrl} = reached.value;
 	await runLiveView(socket, {
 		cdpUrl,
-		targetId: tab.targetId,
-		ended: () => noLongerPersons(connectionId, tab.id),
-		used: () => touchBrowserTab(tab.id),
-		describe: {connectionId, sessionId: tab.sessionId, tabId: tab.id},
+		targetId: browser.targetId,
+		ended: () => noLongerPersons(connectionId, browser.id),
+		used: () => touchBrowser(browser.id),
+		describe: {connectionId, browserId: browser.id},
 	});
 }
 
