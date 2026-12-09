@@ -26,7 +26,7 @@ describe('requireListQuery', () => {
 	});
 
 	test('opens a list inside a record only in a nested collection', () => {
-		expect(requireListQuery(collection('notion', 'pages'), {search: null, page: null, filter: null, parent: 'page-1'}).isOk()).toBe(true);
+		expect(requireListQuery(collection('google', 'events'), {search: null, page: null, filter: null, parent: 'calendar-1'}).isOk()).toBe(true);
 		expect(requireListQuery(collection('granola', 'notes'), {search: null, page: null, filter: null, parent: 'note-1'}).unwrapErr().kind).toBe('validation_error');
 	});
 });

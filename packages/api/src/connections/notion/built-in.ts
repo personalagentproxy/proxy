@@ -1,4 +1,4 @@
-import {named, textParam, type BuiltInMcp, type ToolGuard} from '../mcp/built-in';
+import {named, type BuiltInMcp, type ToolGuard} from '../mcp/built-in';
 import {getNotionAccount, NOTION} from './notion-mcp';
 
 // Trashing the whole database, or dropping a column with what every row holds in it, through the
@@ -12,7 +12,7 @@ const pageGuard: ToolGuard = (params) => (params.allow_deleting_content === true
  * Notion, through its MCP server, as Granola is, whose tools agents get as the server lists them
  * (the catalog's `NOTION_TOOLS`). A new Notion connection lets agents read by default; the rest
  * are turned on on the connection's page. `tools` is what a custom connection to Notion's server
- * became when it was built in.
+ * became when it was built in; its runs stay tool runs, as agents' runs of Notion's tools are.
  */
 export const NOTION_MCP: BuiltInMcp = {
 	integrationId: 'notion',
@@ -21,9 +21,9 @@ export const NOTION_MCP: BuiltInMcp = {
 	defaults: ['read'],
 	guards: {'notion-update-data-source': dataSourceGuard, 'notion-update-page': pageGuard},
 	tools: {
-		'notion-search': {actions: ['read'], run: (params) => ({collectionId: 'pages', operation: 'list', query: textParam(params, 'query')})},
-		'notion-fetch': {actions: ['read'], run: () => ({collectionId: 'pages', operation: 'view'})},
-		'notion-create-pages': {actions: ['create'], run: () => ({collectionId: 'pages', operation: 'create'})},
-		'notion-update-page': {actions: ['edit'], run: () => ({collectionId: 'pages', operation: 'update'})},
+		'notion-search': {actions: ['read']},
+		'notion-fetch': {actions: ['read']},
+		'notion-create-pages': {actions: ['create']},
+		'notion-update-page': {actions: ['edit']},
 	},
 };

@@ -536,11 +536,8 @@ const NOTION_TOOLS: Record<string, PassedTool> = {
 
 // A Notion workspace, through Notion's MCP server, as the person who signed in: agents get the
 // server's own tools (`NOTION_TOOLS`), each under one of the actions below. The person's own pages,
-// as the Ask widget reads them, see it as a tree: pages hold pages and databases, databases their
-// rows, or their saved views when they have several, and views the rows they show. A row is a
-// page, its properties written out beside its content. New pages are private to the person until
-// they move them, unless made inside a page or database; edits reach whoever the page is shared
-// with.
+// as the Ask widget, find and read its pages, a database row's properties written out beside its
+// content.
 const notion: Integration = {
 	id: 'notion',
 	signIn: true,
@@ -619,31 +616,27 @@ const notion: Integration = {
 			singular: 'page',
 			titleField: 'title',
 			summaryField: 'path',
-			searchHint:
-				'Notion’s own search: words in titles and content, or what a page is about. Inside a page or database, only what is in it.',
-			nested: true,
+			searchHint: 'Notion’s own search: words in titles and content, or what a page is about.',
 			openIn: 'Notion',
 			read: 'read',
-			writes: {create: 'create', update: 'edit'},
-			// Databases and their views aren't written to; their rows are pages.
-			editable: {field: 'kind', values: ['Page']},
+			// Read by the person's own pages alone: agents use Notion's own tools.
+			writes: {},
 			fields: [
-				{key: 'title', label: 'Title', type: 'text'},
+				{key: 'title', label: 'Title', type: 'text', system: true},
 				{
 					key: 'kind',
 					label: 'Kind',
 					type: 'select',
-					options: ['Page', 'Database', 'View'],
+					options: ['Page', 'Database'],
 					system: true,
 				},
 				// Where the page is: "Outreach / Companies".
 				{key: 'path', label: 'In', type: 'text', system: true},
 				{key: 'edited', label: 'Last edited', type: 'datetime', system: true},
-				// A database row's properties, one "Name: value" a line, a value going on over the lines
-				// after it until the next property. Only properties written differently are changed.
-				{key: 'properties', label: 'Properties', type: 'longtext'},
-				// Notion-flavored Markdown, child pages and databases as <page> and <database> tags.
-				{key: 'content', label: 'Content', type: 'longtext'},
+				// A database row's properties, one "Name: value" a line.
+				{key: 'properties', label: 'Properties', type: 'longtext', system: true},
+				// Notion-flavored Markdown.
+				{key: 'content', label: 'Content', type: 'longtext', system: true},
 			],
 		},
 	],
