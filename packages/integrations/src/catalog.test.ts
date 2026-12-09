@@ -89,6 +89,15 @@ describe('a browser profile', () => {
 		expect(tool('browser_read')).toContain('a tab you handed them or they took over');
 	});
 
+	test('tells the agent a new tab and one handed over come with the link that opens it for the person, to send them', () => {
+		const tool = (name: string) =>
+			browser?.tools?.find((each) => each.name === name)?.description ?? '';
+		expect(tool('browser_open')).toContain('the link where the person can watch it live');
+		expect(tool('browser_hand_over')).toContain(
+			'The answer has the link that opens the tab for them',
+		);
+	});
+
 	test('says nothing of one site: its tools and actions are of any page, in the profile', () => {
 		const said = [
 			browser?.description ?? '',

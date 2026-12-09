@@ -85,3 +85,17 @@ export type LiveViewEvent = z.infer<typeof liveViewEventSchema>;
 export function liveViewPath(org: string, connectionId: string, tabId: string): string {
 	return `/api/orgs/${encodeURIComponent(org)}/connections/${encodeURIComponent(connectionId)}/browser/tabs/${encodeURIComponent(tabId)}/live`;
 }
+
+/**
+ * The web app's query naming the tab whose live view is open over a browser profile's page, on
+ * its Browser tab (`?tab=browser&live=<tab id>`).
+ */
+export const LIVE_TAB_PARAM = 'live';
+
+/**
+ * The page in the web app with one tab's live view open, over its browser profile's page: the link
+ * an agent sends the person to watch a tab, or to take it over for a step only they can do.
+ */
+export function liveTabPagePath(org: string, connectionId: string, tabId: string): string {
+	return `/${encodeURIComponent(org)}/connections/${encodeURIComponent(connectionId)}?tab=browser&${LIVE_TAB_PARAM}=${encodeURIComponent(tabId)}`;
+}

@@ -5,9 +5,8 @@ import {
 	type LiveViewEvent,
 	type LiveViewInput,
 } from '@proxy/contracts/live-view';
-import {Badge} from '@proxy/ui/components/badge';
 import {Input} from '@proxy/ui/components/input';
-import {ArrowLeftIcon, ArrowRightIcon, EyeIcon, RotateCwIcon} from 'lucide-react';
+import {ArrowLeftIcon, ArrowRightIcon, RotateCwIcon} from 'lucide-react';
 import {PillButton} from '@proxy/ui/components/pill-button';
 import {
 	useCallback,
@@ -20,6 +19,7 @@ import {
 } from 'react';
 import {Result} from 'ts-results-es';
 import {IconButton} from '@/components/icon-button';
+import {DEFAULT_VIEWPORT, stageWidth, type Viewport} from '@/lib/live-stage';
 
 type Props = {
 	org: string;
@@ -29,15 +29,23 @@ type Props = {
 	title: string;
 	// The view ended, as the tab closed or was given back, or couldn't be opened.
 	onEnded: () => void;
+	// The api said who drives the tab, as the view opened or as it changed.
+	onControl?: (by: LiveViewController) => void;
+	// The person pressed the view while only watching it, which sends nothing.
+	onWatchedPress?: () => void;
 };
 
+// Opening the socket, the first time or again after it was lost; open; ended by the api, with why;
+// or given up on.
 type Status =
-	{kind: 'connecting'} | {kind: 'open'} | {kind: 'ended'; message: string} | {kind: 'failed'};
+	| {kind: 'connecting'}
+	| {kind: 'reconnecting'}
+	| {kind: 'open'}
+	| {kind: 'ended'; message: string}
+	| {kind: 'failed'};
 
-type Viewport = {width: number; height: number};
-
-// The browser's size until it says: the size the browser service opens them at.
-const DEFAULT_VIEWPORT: Viewport = {width: 1920, height: 1080};
+// The address bar's height, over the picture, in the frame's.
+const ADDRESS_BAR = '2.5rem';
 // Sockets that never opened, in a row, before the view gives up; and the longest wait between them.
 const MAX_FAILURES = 5;
 const MAX_RETRY_MS = 10_000;
@@ -83,21 +91,33 @@ function pointOn(
 }
 
 // A tab of a browser profile's browser as the api streams it (`@proxy/contracts/live-view`), its
-// popups in its place until they close: drawn on a canvas, with the person's pointer, wheel and keys
-// sent back at the browser's pixels while the api says the tab is theirs to drive. While an agent
-// drives it, or before the api has said, it is only watched: nothing is sent, the page under it
-// scrolls as any, and it says so. Keys go to a hidden text area focused on click, so typing reaches
-// the browser and not this page. A lost socket is opened again; one that won't open says so.
-export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
+// popups in its place until they close: drawn on a canvas under its address bar, as large as fits
+// the stage it is on at the browser's shape, with the person's pointer, wheel and keys sent back at
+// the browser's pixels while the api says the tab is theirs to drive. While an agent drives it, or
+// before the api has said, it is only watched: nothing is sent, the page under it scrolls as any,
+// and a press is told to whoever shows it, to say how to drive it. Keys go to a hidden text area
+// focused on click, so typing reaches the browser and not this page. A lost socket is opened again,
+// saying so; one that won't open says so.
+export function LiveView({
+	org,
+	connectionId,
+	tabId,
+	title,
+	onEnded,
+	onControl,
+	onWatchedPress,
+}: Props) {
 	const canvas = useRef<HTMLCanvasElement>(null);
 	const keys = useRef<HTMLTextAreaElement>(null);
 	const socket = useRef<WebSocket | null>(null);
 	const viewportRef = useRef<Viewport>(DEFAULT_VIEWPORT);
 	const editingAddress = useRef(false);
 	const ended = useRef(onEnded);
+	const controlled = useRef(onControl);
 	useEffect(() => {
 		ended.current = onEnded;
-	}, [onEnded]);
+		controlled.current = onControl;
+	}, [onEnded, onControl]);
 	const [status, setStatus] = useState<Status>({kind: 'connecting'});
 	const [viewport, setViewport] = useState<Viewport>(DEFAULT_VIEWPORT);
 	const [address, setAddress] = useState('');
@@ -124,6 +144,8 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 	useEffect(() => {
 		let stopped = false;
 		let failures = 0;
+		// Whether a socket of this view ever opened, so that one lost says it is opened again.
+		let everOpen = false;
 		let retry: ReturnType<typeof setTimeout> | undefined;
 		// The newest picture not drawn yet: one arriving while another is decoded replaces it.
 		let pending: Blob | null = null;
@@ -164,6 +186,7 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 			if (event.type === 'control') {
 				driving.current = event.by === 'person';
 				setControl(event.by);
+				controlled.current?.(event.by);
 				return;
 			}
 			stopped = true;
@@ -184,6 +207,7 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 			let wasOpen = false;
 			opened.onopen = () => {
 				wasOpen = true;
+				everOpen = true;
 				failures = 0;
 				setStatus({kind: 'open'});
 			};
@@ -215,7 +239,7 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 					ended.current();
 					return;
 				}
-				setStatus({kind: 'connecting'});
+				setStatus({kind: everOpen ? 'reconnecting' : 'connecting'});
 				retry = setTimeout(connect, Math.min(500 * 2 ** failures, MAX_RETRY_MS));
 			};
 		};
@@ -284,7 +308,11 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 	};
 
 	const onPointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
-		if (!driving.current || BUTTONS[event.button] === undefined) {
+		if (BUTTONS[event.button] === undefined) {
+			return;
+		}
+		if (!driving.current) {
+			onWatchedPress?.();
 			return;
 		}
 		event.preventDefault();
@@ -377,109 +405,116 @@ export function LiveView({org, connectionId, tabId, title, onEnded}: Props) {
 	const open = status.kind === 'open';
 	const yours = open && control === 'person';
 	return (
-		<div className="page-column relative left-1/2 w-[100cqw] -translate-x-1/2">
-			<div className="mx-auto w-full max-w-[calc(1280px+2px)] overflow-hidden rounded-xl border border-border bg-muted focus-within:border-ring">
-				<div className="flex items-center gap-1 border-b border-border bg-background px-2 py-1">
-					{HISTORY.map(({action, label, Icon}) => (
-						<IconButton
-							key={action}
-							label={label}
-							disabled={!yours}
-							onClick={() => send({type: 'history', action})}
-						>
-							<Icon className="size-4" />
-						</IconButton>
-					))}
-					<form className="min-w-0 flex-1" onSubmit={go}>
-						<Input
-							aria-label="Address"
-							placeholder="Type an address, such as example.com"
-							className="h-8"
-							value={address}
-							disabled={!yours}
-							spellCheck={false}
-							onChange={(event) => setAddress(event.target.value)}
-							onFocus={(event) => {
-								editingAddress.current = true;
-								event.target.select();
-							}}
-							onBlur={() => {
-								editingAddress.current = false;
-							}}
-						/>
-					</form>
-					{open && control === 'agent' && (
-						<Badge variant="secondary" className="font-normal">
-							<EyeIcon />
-							An agent is browsing: you are watching
-						</Badge>
-					)}
-				</div>
-				<div className="relative">
-					<canvas
-						ref={canvas}
-						role="img"
-						aria-label={title}
-						className="block w-full touch-none select-none"
-						style={{aspectRatio: `${viewport.width} / ${viewport.height}`}}
-						onPointerDown={onPointerDown}
-						onPointerUp={(event) => sendPress(event, 'up')}
-						onPointerMove={onPointerMove}
-						onContextMenu={(event) => event.preventDefault()}
+		<div
+			className="flex max-h-full flex-col overflow-hidden rounded-xl border border-border bg-muted focus-within:border-ring"
+			style={{width: stageWidth(viewport, ADDRESS_BAR)}}
+		>
+			<div
+				className="flex shrink-0 items-center gap-1 border-b border-border bg-background px-2"
+				style={{height: ADDRESS_BAR}}
+			>
+				{HISTORY.map(({action, label, Icon}) => (
+					<IconButton
+						key={action}
+						label={label}
+						disabled={!yours}
+						onClick={() => send({type: 'history', action})}
+					>
+						<Icon className="size-4" />
+					</IconButton>
+				))}
+				<form className="min-w-0 flex-1" onSubmit={go}>
+					<Input
+						aria-label="Address"
+						placeholder="Type an address, such as example.com"
+						className="h-8"
+						value={address}
+						disabled={!yours}
+						spellCheck={false}
+						onChange={(event) => setAddress(event.target.value)}
+						onFocus={(event) => {
+							editingAddress.current = true;
+							event.target.select();
+						}}
+						onBlur={() => {
+							editingAddress.current = false;
+						}}
 					/>
-					{yours && (
-						<textarea
-							ref={keys}
-							aria-label="Type into the browser"
-							className="pointer-events-none absolute top-0 left-0 size-px resize-none opacity-0"
-							autoCapitalize="off"
-							autoComplete="off"
-							autoCorrect="off"
-							spellCheck={false}
-							onKeyDown={onKey}
-							onKeyUp={onKey}
-							onInput={(event) => {
-								if (!composing.current) {
-									putText(event.currentTarget.value);
-								}
-							}}
-							onCompositionStart={() => {
-								composing.current = true;
-							}}
-							onCompositionEnd={(event) => {
-								composing.current = false;
-								putText(event.data);
-							}}
-							onPaste={(event) => {
-								event.preventDefault();
-								putText(event.clipboardData.getData('text/plain').slice(0, MAX_PASTE));
-							}}
-						/>
-					)}
-					{!open && (
-						<div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-muted/80 p-4 text-center text-sm text-muted-foreground">
-							<p>
-								{status.kind === 'ended'
-									? status.message
-									: status.kind === 'failed'
-										? 'The browser’s view could not be opened. Try again in a moment.'
-										: 'Connecting to the browser…'}
-							</p>
-							{status.kind !== 'connecting' && (
-								<PillButton
-									variant="ghost"
-									onClick={() => {
-										setStatus({kind: 'connecting'});
-										setAttempt((count) => count + 1);
-									}}
-								>
-									Try again
-								</PillButton>
-							)}
-						</div>
-					)}
-				</div>
+				</form>
+			</div>
+			<div className="relative min-h-0">
+				<canvas
+					ref={canvas}
+					role="img"
+					aria-label={title}
+					className="block w-full touch-none select-none"
+					style={{aspectRatio: `${viewport.width} / ${viewport.height}`}}
+					onPointerDown={onPointerDown}
+					onPointerUp={(event) => sendPress(event, 'up')}
+					onPointerMove={onPointerMove}
+					onContextMenu={(event) => event.preventDefault()}
+				/>
+				{yours && (
+					<textarea
+						ref={keys}
+						data-live-keys
+						aria-label="Type into the browser"
+						className="pointer-events-none absolute top-0 left-0 size-px resize-none opacity-0"
+						autoCapitalize="off"
+						autoComplete="off"
+						autoCorrect="off"
+						spellCheck={false}
+						onKeyDown={onKey}
+						onKeyUp={onKey}
+						onInput={(event) => {
+							if (!composing.current) {
+								putText(event.currentTarget.value);
+							}
+						}}
+						onCompositionStart={() => {
+							composing.current = true;
+						}}
+						onCompositionEnd={(event) => {
+							composing.current = false;
+							putText(event.data);
+						}}
+						onPaste={(event) => {
+							event.preventDefault();
+							putText(event.clipboardData.getData('text/plain').slice(0, MAX_PASTE));
+						}}
+					/>
+				)}
+				{!open && (
+					<div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-muted/80 p-4 text-center text-sm text-muted-foreground">
+						<p>{statusText(status)}</p>
+						{(status.kind === 'ended' || status.kind === 'failed') && (
+							<PillButton
+								variant="ghost"
+								onClick={() => {
+									setStatus({kind: 'connecting'});
+									setAttempt((count) => count + 1);
+								}}
+							>
+								Try again
+							</PillButton>
+						)}
+					</div>
+				)}
 			</div>
 		</div>
 	);
+}
+
+// What the view says over the picture while it isn't open.
+function statusText(status: Status): string {
+	if (status.kind === 'ended') {
+		return status.message;
+	}
+	if (status.kind === 'failed') {
+		return 'The browser’s view could not be opened. Try again in a moment.';
+	}
+	if (status.kind === 'reconnecting') {
+		return 'Reconnecting to the browser…';
+	}
+	return 'Connecting to the browser…';
 }

@@ -185,6 +185,18 @@ describe('opening a page', () => {
 		expect(readPage.mock.calls.map(([, part]) => part)).toEqual([1]);
 	});
 
+	test('a new tab’s answer says once where the person can watch it, where the server has an address of its own', async () => {
+		mockEnv.APP_URL = 'https://app.example.com';
+		const answer = (await runBrowserOpen(run({url: 'https://shop.example.com/account'}))).unwrap();
+		const tab = tabOf(answer);
+
+		expect(answer).toBe(
+			`Tab: ${tab}\nThe person can watch this tab at https://app.example.com/acme/connections/profile-1?tab=browser&live=${tab}, and take it over there: send them the link where they should see what you do.\nPage: https://shop.example.com/account (part 1)`,
+		);
+		expect((await runBrowserOpen(run({tab, url: '/orders'}))).unwrap()).toBe(`Tab: ${tab}\nPage: https://shop.example.com/orders (part 1)`);
+		expect((await runBrowserRead(run({tab}))).unwrap()).not.toContain('can watch');
+	});
+
 	test('starts a profile never used empty, signed in nowhere', async () => {
 		rows.credentials.set('profile-1', null);
 		expect((await runBrowserOpen(run({url: 'example.org'}))).isOk()).toBe(true);
@@ -432,7 +444,7 @@ describe('handing the tab to the person', () => {
 		const answer = (await runBrowserHandOver(run({tab, reason: `  ${REASON} `}))).unwrap();
 
 		expect(answer).toContain(`Tab ${tab} is the person’s now, at the page it was at.`);
-		expect(answer).toContain('Send them this link, the profile’s page: https://app.example.com/acme/connections/profile-1, where they see what you asked');
+		expect(answer).toContain(`Send them this link, which opens the tab for them: https://app.example.com/acme/connections/profile-1?tab=browser&live=${tab}, where they see what you asked`);
 		expect(answer).toContain('Nothing can be done in it until they give it back; left unused for 5 minutes it is put to sleep, still theirs');
 		expect([...rows.browsers.values()]).toEqual([expect.objectContaining({controller: 'person', reason: REASON, agentId: 'agent-1', taskId: 'task-1'})]);
 		expect(backend.running()).toEqual(['browser-1']);
@@ -441,7 +453,7 @@ describe('handing the tab to the person', () => {
 	test('without an address of the server’s own, tells the agent where in the app the person finds it', async () => {
 		const tab = await newTab();
 		const answer = (await runBrowserHandOver(run({tab, reason: REASON}))).unwrap();
-		expect(answer).toContain('Tell them to open “My browser” among their connections in Personal Agent Proxy, where they see what you asked');
+		expect(answer).toContain('Tell them to open “My browser” among their connections in Personal Agent Proxy, and the tab waiting for them there, where they see what you asked');
 		expect(answer).not.toContain('http');
 	});
 

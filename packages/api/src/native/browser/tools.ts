@@ -3,7 +3,7 @@ import {z} from 'zod';
 
 import {ApiErr, type ApiError, Do, parseSchema} from '@proxy/utils';
 
-import {connectionPage} from '../../connections/connection-page';
+import {liveTabPage} from '../../connections/connection-page';
 import type {StoredConnectionRow} from '../../connections/managed';
 import {blobLines, ownerOf, storeBlob} from '../../blobs/blobs';
 import type {NativeToolRunner} from '../tool';
@@ -45,21 +45,29 @@ function wokeNote(tab: AgentTab): string {
 	return `Tab ${tab.browser.id} had no browser any more, as one left unused for 5 minutes is put to sleep, so it was opened again just now at the page it was at, signed in: what was typed into it and its history are gone.`;
 }
 
-// The page answered under the tab's id, and why it was opened again where it was.
-function underTab(tab: AgentTab, page: string): string {
-	const head = tab.woke ? `Tab: ${tab.browser.id}\n${wokeNote(tab)}` : `Tab: ${tab.browser.id}`;
-	return `${head}\n${page}`;
+// The page answered under the tab's id, after why it was opened again where it was, or what else
+// the agent is told of the tab first.
+function underTab(tab: AgentTab, page: string, note: string | null = null): string {
+	const notes = [...(tab.woke ? [wokeNote(tab)] : []), ...(note === null ? [] : [note])];
+	return [`Tab: ${tab.browser.id}`, ...notes, page].join('\n');
 }
 
 // The page read in the tab, the part asked for, under the tab's id: noted as read, so its refs are
 // the agent's to act on.
-async function readTab(tab: AgentTab, part: number): Promise<Result<string, ApiError>> {
+async function readTab(tab: AgentTab, part: number, note: string | null = null): Promise<Result<string, ApiError>> {
 	const page = await readPage(tab.page, part);
 	if (page.isErr()) {
 		return page;
 	}
 	const read = await tab.read();
-	return read.isErr() ? read : Ok(underTab(tab, page.value));
+	return read.isErr() ? read : Ok(underTab(tab, page.value, note));
+}
+
+// Where the person can watch a new tab live, said once, as it opens: the link to send them where
+// they should see what the agent does. Nothing where the server has no address of its own.
+function watchNote(orgSlug: string, connection: StoredConnectionRow, tabId: string): string | null {
+	const link = liveTabPage(orgSlug, connection.id, tabId);
+	return link === null ? null : `The person can watch this tab at ${link}, and take it over there: send them the link where they should see what you do.`;
 }
 
 const NEW_TAB_NEEDS_URL =
@@ -91,7 +99,7 @@ export const runBrowserOpen: NativeToolRunner = ({caller, connection, params}) =
 		return $(
 			await inNewTab(connection, {agentId, taskId: caller.taskId}, async (opened) => {
 				const went = await goTo(opened.page, url);
-				return went.isErr() ? went : await readTab(opened, 1);
+				return went.isErr() ? went : await readTab(opened, 1, watchNote(caller.agent.orgSlug, connection, opened.browser.id));
 			}),
 		);
 	});
@@ -167,14 +175,17 @@ export const runBrowserSelect: NativeToolRunner = ({caller, connection, params})
 
 /**
  * `browser_hand_over {tab, reason}`: the tab handed to the person for a step only they can do, and
- * the address of the profile's page, where they take it.
+ * the link that opens it for them, its live view over the profile's page.
  */
 export const runBrowserHandOver: NativeToolRunner = ({caller, connection, params}) =>
 	Do(async ($) => {
 		const {tab, reason} = $(readParams('browser_hand_over', 'tab and reason', handOverSchema, params));
 		$(await handOverTab(connection, caller.agent.agentId, tab, reason));
-		const page = connectionPage(caller.agent.orgSlug, connection.id);
-		const where = page === null ? 'Tell them to open “My browser” among their connections in Personal Agent Proxy' : `Send them this link, the profile’s page: ${page}`;
+		const link = liveTabPage(caller.agent.orgSlug, connection.id, tab);
+		const where =
+			link === null
+				? 'Tell them to open “My browser” among their connections in Personal Agent Proxy, and the tab waiting for them there'
+				: `Send them this link, which opens the tab for them: ${link}`;
 		return `Tab ${tab} is the person’s now, at the page it was at. ${where}, where they see what you asked and do it in the tab. Nothing can be done in it until they give it back; left unused for 5 minutes it is put to sleep, still theirs, and opens again at its page when they come to it. Once they say they are done, read it with browser_read and go on from it as they left it.`;
 	});
 
