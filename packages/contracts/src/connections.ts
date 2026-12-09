@@ -274,13 +274,15 @@ export const connectPlaidBodySchema = z
 export const browserTabViewSchema = z.object({
 	id: z.string(),
 	controller: z.enum(['agent', 'person']),
-	// The title of the task whose tab it is; none for the person's own, or a task since deleted.
+	// The title of the task the tab was opened for; none for the person's own, or a task since deleted.
 	task: z.string().nullable(),
 	// Why the agent handed it over, in the agent's words; none but for one handed over.
 	reason: z.string().nullable(),
-	// Where it is, and its page's title, as the browser says.
+	// Where it was last seen, and its page's title.
 	url: z.string(),
 	title: z.string(),
+	// Put to sleep, left unused: its browser closed, opened again at its page by its next use.
+	asleep: z.boolean(),
 });
 
 export type BrowserTabView = z.infer<typeof browserTabViewSchema>;
@@ -289,8 +291,9 @@ export type BrowserTabView = z.infer<typeof browserTabViewSchema>;
 export const browserTabOpenedSchema = browserTabViewSchema.pick({id: true});
 
 /**
- * `connections/:id/browser`: the tabs open of a browser profile, the first opened first. Tasks
- * browse the profile at once, each in its own tab, started with its sign-ins as last saved.
+ * `connections/:id/browser`: the tabs of a browser profile, open or asleep, the first opened first.
+ * Agents browse the profile at once, each tab in a browser of its own, started with its sign-ins as
+ * last saved.
  */
 export const browserViewSchema = z.object({tabs: z.array(browserTabViewSchema)});
 

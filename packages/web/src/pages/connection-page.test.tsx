@@ -821,6 +821,7 @@ describe('ConnectionPage', () => {
 		reason: null,
 		url: 'https://accounts.example.org/sign-in',
 		title: 'Sign in',
+		asleep: false,
 	};
 	const handedTab = {
 		id: 'tab-2',
@@ -829,6 +830,7 @@ describe('ConnectionPage', () => {
 		reason: 'The cart holds 2 items, $34.10 in all: place the order.',
 		url: 'https://shop.example.com/checkout',
 		title: 'Checkout',
+		asleep: false,
 	};
 	const agentsTab = {
 		id: 'tab-3',
@@ -837,6 +839,7 @@ describe('ConnectionPage', () => {
 		reason: null,
 		url: 'https://bank.example.org/',
 		title: '',
+		asleep: false,
 	};
 
 	// What the page asked the api for, by address and method, the api answering `answer`.
@@ -857,7 +860,7 @@ describe('ConnectionPage', () => {
 		renderProfile({tabs: []});
 
 		expect(await screen.findByRole('button', {name: 'Open a tab'})).toBeDefined();
-		expect(screen.getByText(/each task in a tab of its own/)).toBeDefined();
+		expect(screen.getByText(/each tab in a\s+browser of its own/)).toBeDefined();
 		expect(screen.queryByRole('img', {name: 'The profile’s browser'})).toBeNull();
 		expect(screen.queryByRole('button', {name: /Sign in/})).toBeNull();
 		expect(screen.queryByText(/Disconnect it and connect it again/)).toBeNull();
@@ -923,11 +926,41 @@ describe('ConnectionPage', () => {
 		expect(screen.getAllByRole('img', {name: 'The profile’s browser'})).toHaveLength(1);
 	});
 
-	test('tabs tasks browse in are listed as in use, with no live view, and can be looked at again', async () => {
-		renderProfile({tabs: [agentsTab]});
-		expect(await screen.findByText(/In use by agents, each task in its own tab/)).toBeDefined();
-		expect(screen.getByText('The task “Check the account”')).toBeDefined();
+	test('an asleep tab of the person’s own is listed, not shown until chosen, as showing it opens it again', async () => {
+		renderProfile({tabs: [{...ownTab, asleep: true}]});
+		const yours = within(await screen.findByRole('group', {name: 'Your tabs'}));
+		expect(yours.getAllByRole('button').map((button) => button.textContent)).toEqual([
+			'Sign in (asleep)',
+		]);
+		expect(screen.queryByRole('img', {name: 'The profile’s browser'})).toBeNull();
+
+		fireEvent.click(yours.getByRole('button', {name: 'Sign in (asleep)'}));
+		expect(await screen.findByRole('img', {name: 'The profile’s browser'})).toBeDefined();
+		expect(screen.getByRole('button', {name: 'Done'})).toBeDefined();
+	});
+
+	test('a tab handed over is shown first even asleep, and an awake one of the person’s before an asleep one', async () => {
+		renderProfile({tabs: [ownTab, {...handedTab, asleep: true}]});
+		expect(await screen.findByRole('button', {name: 'Give it back'})).toBeDefined();
+		cleanup();
+
+		renderProfile({tabs: [ownTab, {...ownTab, id: 'tab-4', title: 'Bank', asleep: true}]});
+		const yours = within(await screen.findByRole('group', {name: 'Your tabs'}));
+		expect(yours.getByRole('button', {name: 'Sign in'}).getAttribute('aria-pressed')).toBe('true');
+		expect(yours.getByRole('button', {name: 'Bank (asleep)'}).getAttribute('aria-pressed')).toBe(
+			'false',
+		);
+	});
+
+	test('tabs agents browse in are listed as in use, asleep ones said to be, with no live view, and can be looked at again', async () => {
+		renderProfile({tabs: [agentsTab, {...agentsTab, id: 'tab-5', title: 'Orders', asleep: true}]});
+		expect(
+			await screen.findByText(/In use by agents, each tab in a browser of its own/),
+		).toBeDefined();
+		expect(screen.getByText(/Orders · asleep/)).toBeDefined();
+		expect(screen.getAllByText('The task “Check the account”')).toHaveLength(2);
 		expect(screen.getByText(/bank\.example\.org/)).toBeDefined();
+		expect(screen.queryByText(/bank\.example\.org · asleep/)).toBeNull();
 		expect(screen.getByRole('button', {name: 'Refresh'})).toBeDefined();
 		expect(screen.getByRole('button', {name: 'Open a tab'})).toBeDefined();
 		expect(screen.queryByRole('img', {name: 'The profile’s browser'})).toBeNull();

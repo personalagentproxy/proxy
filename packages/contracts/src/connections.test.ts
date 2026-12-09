@@ -3,10 +3,10 @@ import {describe, expect, test} from 'bun:test';
 import {browserViewSchema, type BrowserView} from './connections';
 
 // A profile's browser as the web app is told of it: none open; and one with a tab of each kind,
-// the person's own, a task's, and one a task handed over, by its task and why.
+// the person's own, an agent's, and one an agent handed over, by its task and why, asleep.
 describe('a profile’s browser', () => {
 	test('reads each way it can be', () => {
-		const tab = {task: null, reason: null, url: 'about:blank', title: ''};
+		const tab = {task: null, reason: null, url: 'about:blank', title: '', asleep: false};
 		const views: BrowserView[] = [
 			{tabs: []},
 			{
@@ -19,6 +19,7 @@ describe('a profile’s browser', () => {
 						controller: 'person',
 						task: 'Check the account',
 						reason: 'Place the order.',
+						asleep: true,
 					},
 				],
 			},

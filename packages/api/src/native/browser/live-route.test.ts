@@ -6,7 +6,7 @@ import {Err, Ok, type Result} from 'ts-results-es';
 import WebSocket from 'ws';
 
 import {ApiErr, type ApiError} from '@proxy/utils';
-import type {BrowserSessionRow} from '@proxy/db/browser-session';
+import type {BrowserSessionRow, TabAt} from '@proxy/db/browser-session';
 
 /**
  * The live view's socket on a server of its own: whose upgrade is taken, and what one taken is
@@ -42,7 +42,7 @@ mock.module('./routes', () => ({
 		connectionId === 'profile-1' && userId === 'user-1' ? Ok({id: 'profile-1'}) : Err(ApiErr.notFound('connection', connectionId)),
 }));
 
-const touchBrowser = mock(async (_browserId: string) => Ok(undefined));
+const touchBrowser = mock(async (_browserId: string, _at?: {url: string; title: string}) => Ok(undefined));
 mock.module('@proxy/db/browser-session', () => ({touchBrowser}));
 
 let offered = true;
@@ -59,7 +59,7 @@ mock.module('./sessions', () => ({reachPersonsTab, noLongerPersons}));
 const runLiveView = mock(
 	async (
 		socket: WebSocket,
-		_target: {cdpUrl: string; targetId: string; ended: () => Promise<Result<string | null, ApiError>>; used: () => Promise<Result<void, ApiError>>; describe: Record<string, string>},
+		_target: {cdpUrl: string; targetId: string; ended: () => Promise<Result<string | null, ApiError>>; used: (at: TabAt | null) => Promise<Result<void, ApiError>>; describe: Record<string, string>},
 	) => {
 		socket.send(JSON.stringify({type: 'page', url: 'https://shop.example.com/'}));
 	},
@@ -117,13 +117,15 @@ const LIVE = '/api/orgs/acme/connections/profile-1/browser/tabs/tab-1/live';
 describe('the live view’s socket', () => {
 	test('shows the browser asked for of the person’s own profile, as it is reached, their input noted as a use of it', async () => {
 		expect(await openView(LIVE)).toEqual({kind: 'message', message: JSON.stringify({type: 'page', url: 'https://shop.example.com/'})});
-		expect(reachPersonsTab).toHaveBeenCalledWith('profile-1', 'tab-1');
+		expect(reachPersonsTab).toHaveBeenCalledWith(expect.objectContaining({id: 'profile-1'}), 'tab-1');
 		expect(runLiveView).toHaveBeenCalledTimes(1);
 		const target = runLiveView.mock.calls[0]?.[1];
 		expect(target).toMatchObject({cdpUrl: 'wss://browsers.test/b1', targetId: 'T1', describe: {connectionId: 'profile-1', browserId: 'tab-1'}});
 		expect(touchBrowser).not.toHaveBeenCalled();
-		await target?.used();
-		expect(touchBrowser).toHaveBeenCalledWith('tab-1');
+		await target?.used({url: 'https://shop.example.com/cart', title: 'Your cart'});
+		expect(touchBrowser).toHaveBeenCalledWith('tab-1', {url: 'https://shop.example.com/cart', title: 'Your cart'});
+		await target?.used(null);
+		expect(touchBrowser).toHaveBeenLastCalledWith('tab-1', undefined);
 	});
 
 	test('ends once the tab is no longer the person’s, closed as it is with the profile once its member leaves, saying why', async () => {

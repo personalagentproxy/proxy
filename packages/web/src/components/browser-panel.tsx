@@ -39,12 +39,24 @@ function inUseBy(tab: BrowserTabView): string {
 	return tab.task === null ? 'An agent' : `The task “${tab.task}”`;
 }
 
-// The browser part of a browser profile's page, for the person whose own it is. The profile has a
-// tab for each task browsing in it, each in a browser of its own, listed as in use, and tabs the
-// person drives, one shown at a time: their own, to sign in to sites, and ones an agent handed over
-// for a step only a person can do. Every close saves what the tab's browser changed of the sign-ins
-// as the profile's. The page doesn't poll: it loads again after each step, back in view, and with
-// Refresh.
+// What a tab of the person's is called among theirs: its name, and why it is set apart.
+function yourTabName(tab: BrowserTabView): string {
+	if (tab.reason !== null) {
+		return `${tabName(tab)} (handed to you)`;
+	}
+	if (tab.asleep) {
+		return `${tabName(tab)} (asleep)`;
+	}
+	return tabName(tab);
+}
+
+// The browser part of a browser profile's page, for the person whose own it is. The profile has the
+// tabs agents opened in it, each in a browser of its own, listed as in use, and tabs the person
+// drives, one shown at a time: their own, to sign in to sites, and ones an agent handed over for a
+// step only a person can do. A tab left unused for 5 minutes is asleep, its browser closed, and is
+// opened again at its page as its live view is shown, so one of the person's own asleep is shown
+// only once chosen. Every close saves what the tab's browser changed of the sign-ins as the
+// profile's. The page doesn't poll: it loads again after each step, back in view, and with Refresh.
 export function BrowserPanel({connection, browser}: Props) {
 	const org = useOrgSlug();
 	const reload = useReload();
@@ -105,11 +117,12 @@ export function BrowserPanel({connection, browser}: Props) {
 
 	const yours = browser.tabs.filter((tab) => tab.controller === 'person');
 	const inUse = browser.tabs.filter((tab) => tab.controller === 'agent');
-	// The tab shown: the one chosen, else one an agent handed over, which waits, else the newest.
+	// The tab shown: the one chosen, else one an agent handed over, which waits, else the newest
+	// awake, so that loading the page opens no asleep one again.
 	const shown =
 		yours.find((tab) => tab.id === chosen) ??
 		yours.find((tab) => tab.reason !== null) ??
-		yours.at(-1) ??
+		yours.findLast((tab) => !tab.asleep) ??
 		null;
 
 	const open = async () => {
@@ -124,14 +137,14 @@ export function BrowserPanel({connection, browser}: Props) {
 			{outcome && <SuccessLine>{OUTCOMES[outcome]}</SuccessLine>}
 			{shown === null && (
 				<p className="text-sm text-muted-foreground">
-					Agents browse in this profile signed in wherever you signed in in it, each task in a tab
-					of its own. Open a tab to sign in to a site, or again where one signed you out: you go to
-					each with its address bar, and what the browser keeps of each sign-in is saved, encrypted,
-					as you finish. Your passwords are never saved.
+					Agents browse in this profile signed in wherever you signed in in it, each tab in a
+					browser of its own. Open a tab to sign in to a site, or again where one signed you out:
+					you go to each with its address bar, and what the browser keeps of each sign-in is saved,
+					encrypted, as you finish. Your passwords are never saved.
 				</p>
 			)}
 			<div className="flex flex-wrap items-center justify-between gap-2">
-				{yours.length > 1 ? (
+				{yours.length > 1 || (yours.length === 1 && shown === null) ? (
 					<div role="group" aria-label="Your tabs" className="flex flex-wrap gap-2">
 						{yours.map((tab) => (
 							<PillTab
@@ -140,7 +153,7 @@ export function BrowserPanel({connection, browser}: Props) {
 								aria-pressed={tab.id === shown?.id}
 								onClick={() => setChosen(tab.id)}
 							>
-								{tab.reason === null ? tabName(tab) : `${tabName(tab)} (handed to you)`}
+								{yourTabName(tab)}
 							</PillTab>
 						))}
 					</div>
@@ -217,8 +230,8 @@ export function BrowserPanel({connection, browser}: Props) {
 				<div className="flex flex-col gap-2">
 					<div className="flex flex-wrap items-center justify-between gap-2">
 						<p className="text-sm text-muted-foreground">
-							In use by agents, each task in its own tab. Should one need you, for signing in or a
-							code, it hands you its tab here.
+							In use by agents, each tab in a browser of its own, asleep once left for 5 minutes.
+							Should one need you, for signing in or a code, it hands you its tab here.
 						</p>
 						<PillButton variant="ghost" disabled={pending !== null} onClick={() => void refresh()}>
 							{pending === 'refreshing' ? 'Refreshing…' : 'Refresh'}
@@ -228,7 +241,11 @@ export function BrowserPanel({connection, browser}: Props) {
 						{inUse.map((tab) => (
 							<li key={tab.id}>
 								{inUseBy(tab)}
-								<span className="text-muted-foreground"> · {tabName(tab)}</span>
+								<span className="text-muted-foreground">
+									{' '}
+									· {tabName(tab)}
+									{tab.asleep ? ' · asleep' : ''}
+								</span>
 							</li>
 						))}
 					</ul>

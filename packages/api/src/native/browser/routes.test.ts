@@ -75,6 +75,7 @@ mock.module('playwright-core', () => ({chromium: remote.chromium}));
 const routes = await import('./routes');
 const {sweepIdleBrowsers} = await import('./sweeper');
 const {BROWSER_INTEGRATION} = await import('./integration');
+const {reachPersonsTab} = await import('./sessions');
 
 function request(body: unknown = {}, connectionId = 'profile-1', tabId?: string) {
 	return {user: {userId: 'user-1', email: 'alex@example.com', experiments: []}, params: {org: 'org-1', connectionId, ...(tabId === undefined ? {} : {tabId})}, body} as never;
@@ -84,7 +85,7 @@ function request(body: unknown = {}, connectionId = 'profile-1', tabId?: string)
 const cdp = (n: number) => `wss://browsers.test/browser-${n}`;
 
 // A blank browser of the person's own, as they are shown it.
-const ownView = (id: string) => ({id, controller: 'person' as const, task: null, reason: null, url: 'about:blank', title: ''});
+const ownView = (id: string) => ({id, controller: 'person' as const, task: null, reason: null, url: '', title: '', asleep: false});
 
 // The profile's browsers, as their rows have them.
 const browsers = () => rows.ofProfile('profile-1');
@@ -110,6 +111,7 @@ async function tasksBrowser(url: string, reason: string | null = null) {
 			id: 's-1',
 			orgId: 'org-1',
 			connectionId: 'profile-1',
+			agentId: 'agent-1',
 			taskId: 'task-1',
 			controller: 'agent',
 			backendId: 'fake',
@@ -118,10 +120,12 @@ async function tasksBrowser(url: string, reason: string | null = null) {
 			synced: savedAs(SAVED),
 		})
 	).unwrap();
+	const at = {...row, url, title: 'Your cart'};
+	rows.browsers.set(row.id, at);
 	if (reason === null) {
-		return row;
+		return at;
 	}
-	const handed = {...row, controller: 'person' as const, reason, lastUsedAt: new Date(Date.now() - 60_000)};
+	const handed = {...at, controller: 'person' as const, reason, lastUsedAt: new Date(Date.now() - 60_000)};
 	rows.browsers.set(row.id, handed);
 	return handed;
 }
@@ -170,11 +174,14 @@ describe('the person’s own browsers', () => {
 		expect(done()).toEqual([]);
 	});
 
-	test('one the service closed is gone from the list', async () => {
-		await routes.handleOpenTabRoute(request());
+	test('one whose browser the service ended stays listed, and opens again in a new browser as the person comes to it', async () => {
+		const opened = (await routes.handleOpenTabRoute(request())).unwrap();
 		await backend?.destroy('browser-1');
-		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({tabs: []});
-		expect(rows.browsers.size).toBe(0);
+		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({tabs: [ownView(opened.id)]});
+
+		expect((await reachPersonsTab(profileRow, opened.id)).isOk()).toBe(true);
+		expect(backend?.running()).toEqual(['browser-2']);
+		expect(browsers()).toEqual([expect.objectContaining({id: opened.id, state: 'running', backendRef: 'browser-2'})]);
 	});
 
 	test('one that can’t be reached is closed, and reported out of reach', async () => {
@@ -251,14 +258,22 @@ describe('the person’s own browsers', () => {
 		expect(rows.saved).toEqual([savedAs({cookies: SAVED.cookies, origins: []})]);
 	});
 
-	test('Done with no browser open, or with its browser closed meanwhile, saves nothing', async () => {
+	test('Done with no tab open is refused; with its browser ended meanwhile, or the tab asleep, closes it, saving nothing more', async () => {
 		expect((await routes.handleFinishTabRoute(request({}, 'profile-1', 'tab-1'))).unwrapErr()).toMatchObject({kind: 'conflict', message: 'The tab was closed.'});
 
-		const opened = (await routes.handleOpenTabRoute(request())).unwrap();
+		const ended = (await routes.handleOpenTabRoute(request())).unwrap();
 		await backend?.destroy('browser-1');
-		expect((await routes.handleFinishTabRoute(request({}, 'profile-1', opened.id))).unwrapErr()).toMatchObject({kind: 'conflict', message: 'The tab was closed.'});
+		(await routes.handleFinishTabRoute(request({}, 'profile-1', ended.id))).unwrap();
 		expect(rows.saved).toEqual([]);
 		expect(rows.browsers.size).toBe(0);
+
+		const asleep = (await routes.handleOpenTabRoute(request())).unwrap();
+		await sweepIdleBrowsers(new Date(Date.now() + 6 * 60_000));
+		expect(rows.saved).toHaveLength(1);
+		(await routes.handleFinishTabRoute(request({}, 'profile-1', asleep.id))).unwrap();
+		expect(rows.saved).toHaveLength(1);
+		expect(rows.browsers.size).toBe(0);
+		expect(backend?.running()).toEqual([]);
 	});
 
 	test('closing one saves what it changed of the sign-ins, as every close does; one closed already is said to be', async () => {
@@ -278,7 +293,7 @@ describe('the person’s own browsers', () => {
 		const own = (await routes.handleOpenTabRoute(request())).unwrap();
 
 		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({
-			tabs: [{id: agents.id, controller: 'agent', task: 'Order the blue socks', reason: null, url: 'https://shop.example.com/cart', title: 'Your cart'}, ownView(own.id)],
+			tabs: [{id: agents.id, controller: 'agent', task: 'Order the blue socks', reason: null, url: 'https://shop.example.com/cart', title: 'Your cart', asleep: false}, ownView(own.id)],
 		});
 		expect((await routes.handleFinishTabRoute(request({}, 'profile-1', agents.id))).unwrapErr()).toMatchObject({kind: 'conflict'});
 		expect((await routes.handleCloseTabRoute(request({}, 'profile-1', agents.id))).unwrapErr()).toMatchObject({kind: 'conflict'});
@@ -323,16 +338,23 @@ describe('closing what was left open', () => {
 		expect(rows.saved).toEqual([]);
 	});
 
-	test('the sweeper closes a browser the person left for half an hour, saving what it changed of the sign-ins', async () => {
+	test('the sweeper puts a tab the person left for 5 minutes to sleep, saving what it changed of the sign-ins, listed as asleep at its page', async () => {
 		rows.credentials.set('profile-1', savedAs(SAVED));
-		await routes.handleOpenTabRoute(request());
-		await sweepIdleBrowsers(new Date(Date.now() + 29 * 60_000));
+		const opened = (await routes.handleOpenTabRoute(request())).unwrap();
+		remote.remoteAt(cdp(1)).tabs[0]!.url = 'https://shop.example.com/account';
+		await sweepIdleBrowsers(new Date(Date.now() + 4 * 60_000));
 		expect(backend?.running()).toEqual(['browser-1']);
 
-		await sweepIdleBrowsers(new Date(Date.now() + 31 * 60_000));
+		await sweepIdleBrowsers(new Date(Date.now() + 6 * 60_000));
 		expect(backend?.running()).toEqual([]);
-		expect(rows.browsers.size).toBe(0);
-		expect(rows.saved).toEqual([savedAs(SAVED)]);
+		expect(rows.saved).toHaveLength(1);
+		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({
+			tabs: [{...ownView(opened.id), url: 'https://shop.example.com/account', asleep: true}],
+		});
+
+		expect((await reachPersonsTab(profileRow, opened.id)).isOk()).toBe(true);
+		expect(backend?.running()).toEqual(['browser-2']);
+		expect(done()).toContain('T2-0 goto https://shop.example.com/account');
 	});
 });
 
@@ -372,14 +394,24 @@ describe('a browser an agent handed to the person', () => {
 		expect(rows.browsers.size).toBe(0);
 	});
 
-	test('the sweeper leaves it for half an hour, then saves what it changed of the sign-ins and closes it', async () => {
-		await tasksBrowser('https://shop.example.com/cart', REASON);
-		await sweepIdleBrowsers(new Date(Date.now() + 28 * 60_000));
+	test('the sweeper leaves it for 5 minutes, then saves what it changed of the sign-ins and puts it to sleep, still the person’s', async () => {
+		const handed = await tasksBrowser('https://shop.example.com/cart', REASON);
+		await sweepIdleBrowsers(new Date(Date.now() + 3 * 60_000));
 		expect(backend?.running()).toEqual(['browser-1']);
 
-		await sweepIdleBrowsers(new Date(Date.now() + 30 * 60_000));
+		await sweepIdleBrowsers(new Date(Date.now() + 5 * 60_000));
 		expect(rows.saved).toHaveLength(1);
 		expect(backend?.running()).toEqual([]);
-		expect(rows.browsers.size).toBe(0);
+		expect(rows.browsers.get(handed.id)).toMatchObject({controller: 'person', reason: REASON, state: 'asleep', url: 'https://shop.example.com/cart'});
+	});
+
+	test('given back asleep, it is the agent’s again, opening nothing until the agent comes to it', async () => {
+		const handed = await tasksBrowser('https://shop.example.com/cart', REASON);
+		await sweepIdleBrowsers(new Date(Date.now() + 5 * 60_000));
+		(await routes.handleFinishTabRoute(request({}, 'profile-1', handed.id))).unwrap();
+
+		expect(rows.browsers.get(handed.id)).toMatchObject({controller: 'agent', reason: null, state: 'asleep'});
+		expect(backend?.running()).toEqual([]);
+		expect(rows.saved).toHaveLength(1);
 	});
 });
