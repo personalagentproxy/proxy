@@ -11,6 +11,7 @@ const agents: BrowserTabView = {
 	url: 'https://shop.example.com/orders',
 	title: 'Orders',
 	asleep: false,
+	computer: null,
 };
 const handed = {...agents, id: 'tab-2', controller: 'person' as const, reason: 'Enter the code.'};
 const own: BrowserTabView = {

@@ -285,6 +285,10 @@ export const browserTabViewSchema = z.object({
 	title: z.string(),
 	// Put to sleep, left unused: its browser closed, opened again at its page by its next use.
 	asleep: z.boolean(),
+	// The name of the owner's computer its browser reaches the web through, where the profile browsed
+	// from their computer as the browser started; none where it goes out through the server's
+	// browsers' network, or asleep.
+	computer: z.string().nullable(),
 });
 
 export type BrowserTabView = z.infer<typeof browserTabViewSchema>;
@@ -293,10 +297,32 @@ export type BrowserTabView = z.infer<typeof browserTabViewSchema>;
 export const browserTabOpenedSchema = browserTabViewSchema.pick({id: true});
 
 /**
- * `connections/:id/browser`: the tabs of a browser profile, open or asleep, the first opened first.
- * Agents browse the profile at once, each tab in a browser of its own, started with its sign-ins as
- * last saved.
+ * Browsing from the profile owner's computer (`./egress`): whether this server's browsers can, and
+ * whether the profile's do, a browser started only while one of the owner's computers is online.
  */
-export const browserViewSchema = z.object({tabs: z.array(browserTabViewSchema)});
+export const browserEgressViewSchema = z.object({
+	offered: z.boolean(),
+	on: z.boolean(),
+	/**
+	 * The owner's computers online, the one a browser started now goes out through first; none
+	 * where it isn't offered, and null where they couldn't be asked for just now.
+	 */
+	computers: z.array(z.object({id: z.string(), name: z.string()})).nullable(),
+});
+
+export type BrowserEgressView = z.infer<typeof browserEgressViewSchema>;
+
+/** `PUT connections/:id/browser/egress`: whether the profile's browsers started from now on browse from the owner's computer. */
+export const setBrowserEgressBodySchema = z.object({on: z.boolean()});
+
+/**
+ * `connections/:id/browser`: the tabs of a browser profile, open or asleep, the first opened first,
+ * and where its browsers reach the web from. Agents browse the profile at once, each tab in a
+ * browser of its own, started with its sign-ins as last saved.
+ */
+export const browserViewSchema = z.object({
+	tabs: z.array(browserTabViewSchema),
+	egress: browserEgressViewSchema,
+});
 
 export type BrowserView = z.infer<typeof browserViewSchema>;

@@ -2,7 +2,7 @@
 	"name": "desktop",
 	"productName": "Personal Agent Proxy",
 	"private": true,
-	"version": "0.0.6",
+	"version": "0.0.7",
 	"description": "Personal Agent Proxy",
 	"author": "Personal Agent Proxy <hello@personalagentproxy.com>",
 	"type": "module",
@@ -17,10 +17,12 @@
 		"typecheck": "tsc --noEmit"
 	},
 	"dependencies": {
+		"@proxy/contracts": "workspace:*",
 		"@proxy/utils": "workspace:*"
 	},
 	"devDependencies": {
 		"@types/bun": "latest",
+		"@types/ws": "^8.18.2",
 		"dotenv": "^16.6.1",
 		"electron": "^41.0.0",
 		"electron-builder": "^26.18.0",
@@ -29,6 +31,7 @@
 		"oxlint": "^1.79.0",
 		"ts-results-es": "^7.1.0",
 		"typescript": "~6.0.2",
+		"ws": "^8.23.1",
 		"zod": "^4.5.4"
 	}
 }

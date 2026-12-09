@@ -2,11 +2,12 @@ import {Err, type Result} from 'ts-results-es';
 
 import {ApiErr, type ApiError, Do} from '@proxy/utils';
 import {BROWSER_INTEGRATION_ID} from '@proxy/integrations';
-import type {BrowserView} from '@proxy/contracts/connections';
+import type {BrowserEgressView, BrowserView} from '@proxy/contracts/connections';
 
 import {requireConnection, type StoredConnectionRow} from '../../connections/managed';
 import type {AuthenticatedRequest} from '../../server/middleware/require-auth';
 import {requireViewer, type OrgViewer} from '../../utils/user-org';
+import {setEgress} from './egress';
 import {browserOffered} from './profiles';
 import {browserView, finishPersonsTab, openTabForPerson, takeAgentsTab} from './sessions';
 import type {TabEnd} from './waiting';
@@ -92,4 +93,12 @@ export function handleSkipTabRoute(request: AuthenticatedRequest): Promise<Resul
 /** `DELETE …/connections/:connectionId/browser/tabs/:tabId`: a browser the person drives closed, their own or an agent's handed over or taken, saving what it changed of the sign-ins first, as every close does, the thread waiting on an agent's told it is gone. */
 export function handleCloseTabRoute(request: AuthenticatedRequest): Promise<Result<void, ApiError>> {
 	return finishTab(request, 'closed');
+}
+
+/** `PUT …/connections/:connectionId/browser/egress`: whether the profile's browsers started from now on browse from the owner's computer (egress.ts). */
+export function handleSetBrowserEgressRoute(request: AuthenticatedRequest): Promise<Result<BrowserEgressView, ApiError>> {
+	return Do(async ($) => {
+		const {connection} = $(await requestedProfile(request));
+		return $(await setEgress(connection, request.body));
+	});
 }

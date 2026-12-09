@@ -31,6 +31,8 @@ function row(over: Partial<BrowserSessionRow> = {}): BrowserSessionRow {
 		title: 'Book a table',
 		backendId: 'fake',
 		backendRef: 'browser-1',
+		egressDeviceId: null,
+		egressDeviceName: null,
 		targetId: 'T1-0',
 		synced: 'synced',
 		lastUsedAt: opened,
@@ -86,6 +88,7 @@ describe('a chat’s tabs', () => {
 				url: 'https://tables.example.com/book',
 				title: 'Book a table',
 				asleep: false,
+				computer: null,
 				at: '2026-12-09T10:00:00.000Z',
 			},
 			{
@@ -98,6 +101,7 @@ describe('a chat’s tabs', () => {
 				url: 'https://tables.example.com/book',
 				title: 'Book a table',
 				asleep: true,
+				computer: null,
 				at: '2026-12-09T10:05:00.000Z',
 			},
 		]);

@@ -238,6 +238,11 @@ model Connection {
   // Read and written by nothing: kept until no instance of that version, which selects it,
   // still runs. The migration after the next deploy drops it.
   connectedById     String?
+  // For a browser profile: whether its browsers reach the web through its owner's own computer,
+  // where the desktop app attaches it, rather than the browser backend's network, so sites see
+  // the address they know the owner by. A browser is started so only while one of the owner's
+  // computers is online; none is never started another way. False for every other integration.
+  browseFromComputer Boolean @default(false)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @default(now()) @updatedAt
@@ -885,6 +890,11 @@ model BrowserSession {
   // none while it is asleep.
   backendId    String?
   backendRef   String?
+  // The computer of the profile's owner its browser reaches the web through, by the id its
+  // desktop app keeps and the name it goes by, where the profile browsed from the owner's computer
+  // as the browser started; none for one that goes out through the backend's network, or asleep.
+  egressDeviceId   String?
+  egressDeviceName String?
   // The tab it browses in, by the id the browser gives it over the Chrome DevTools Protocol: the one
   // it opened with, or the newest a click opened; none while it is asleep.
   targetId     String?

@@ -1,4 +1,5 @@
 import {
+	browserEgressViewSchema,
 	browserTabOpenedSchema,
 	browserViewSchema,
 	type connectDatabaseBodySchema,
@@ -214,6 +215,16 @@ export function connectPlaid(org: string, publicToken: string, shared = false) {
 /** The tabs open in a browser profile's browser, none where it has none open. */
 export function getBrowser(org: string, connectionId: string) {
 	return apiRequest('GET', `${orgApi(org)}/connections/${connectionId}/browser`, browserViewSchema);
+}
+
+/** Sets whether the profile's browsers started from now on browse from the person's computer. */
+export function setBrowserEgress(org: string, connectionId: string, on: boolean) {
+	return apiRequest(
+		'PUT',
+		`${orgApi(org)}/connections/${connectionId}/browser/egress`,
+		browserEgressViewSchema,
+		{on},
+	);
 }
 
 /** Opens a tab of the person's own in the profile's browser, on a blank page, to sign in to sites in. */

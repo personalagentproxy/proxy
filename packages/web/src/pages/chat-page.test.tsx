@@ -1262,6 +1262,7 @@ describe('ChatPage', () => {
 			url: 'https://tables.example.com/book',
 			title: 'Book a table',
 			asleep: false,
+			computer: null,
 			at: `2026-10-21T10:${String(minute).padStart(2, '0')}:00.000Z`,
 			...over,
 		});
