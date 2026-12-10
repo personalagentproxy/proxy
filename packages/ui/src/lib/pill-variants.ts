@@ -7,7 +7,9 @@ import {cn} from '@proxy/ui/lib/utils';
  *   Chat's model), and the web app's navigation, the organization switcher and the pages under it;
  * - a row of a list, lit as it is pointed at or chosen, `rounded-lg`: Chat's conversations, the
  *   command bar's, the docs' sidebar's;
- * - a surface, `rounded-xl`: a card, a dialog, Chat's message box and the command bar drawn as it;
+ * - a surface, `rounded-xl`: a card, a dialog, and the command bar drawn as one; in Chat, where the
+ *   messages are `rounded-3xl`, the message box and the cards among them are too;
+ * - every corner but a pill's or a circle's is a squircle where the browser draws one (styles.css);
  * - a small tile, `rounded-md`: an integration's logo, an event in a day's grid.
  *
  * A pill is a button (`PillButton`, `pillButtonVariants`), which sinks a pixel as it is pressed, or

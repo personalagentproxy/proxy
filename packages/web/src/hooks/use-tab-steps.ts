@@ -79,8 +79,6 @@ export function useTabSteps(org: string, refresh: () => Promise<void>) {
 		giveBack: (tab: ChatTab) => act(tab, 'saving', finishBrowserTab, tab.reason !== null),
 		// Gives a tab handed over back without doing what the agent asked, which it is told.
 		skip: (tab: ChatTab) => act(tab, 'skipping', skipBrowserTab, true),
-		// Saves the sign-ins and closes the person's own tab.
-		finish: (tab: ChatTab) => act(tab, 'saving', finishBrowserTab, true),
 		close: (tab: ChatTab) => act(tab, 'closing', closeBrowserTab, true),
 	};
 }

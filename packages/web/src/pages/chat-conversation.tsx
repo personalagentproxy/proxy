@@ -511,7 +511,6 @@ export function Conversation({
 				onTake={onShownTab(steps.take)}
 				onGiveBack={onShownTab(steps.giveBack)}
 				onSkip={onShownTab(steps.skip)}
-				onDone={onShownTab(steps.finish)}
 				onCloseTab={onShownTab(steps.close)}
 				onChanged={() => void readChat()}
 				onClose={steps.hide}

@@ -54,6 +54,8 @@ body:has([data-page])::before {
 	width: 14px;
 	height: 14px;
 	border-radius: 50%;
+	/* Circles, as the lights are, not the squircles other corners are (ui's styles.css). */
+	corner-shape: round;
 	background: var(--desktop-traffic-light);
 	box-shadow:
 		23px 0 var(--desktop-traffic-light),

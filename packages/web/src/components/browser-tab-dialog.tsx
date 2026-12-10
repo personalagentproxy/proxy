@@ -35,7 +35,9 @@ type Props = {
 	onGiveBack: (tab: BrowserTabView) => void;
 	// Gives a tab handed over back without doing what the agent asked.
 	onSkip: (tab: BrowserTabView) => void;
-	onDone: (tab: BrowserTabView) => void;
+	// Finishes the person's own tab, saving their sign-ins: given only where their own tabs are
+	// shown, the profile's page, a chat's tabs being its agent's.
+	onDone?: (tab: BrowserTabView) => void;
 	onCloseTab: (tab: BrowserTabView) => void;
 	// The tab may have changed: its view ended, or the api says another drives it than the list does.
 	onChanged: () => void;
@@ -258,12 +260,13 @@ function TabView({
 							{pending === 'skipping' ? 'Skipping…' : 'Skip'}
 						</PillButton>
 					)}
-					{(mode === 'waiting' || mode === 'own') && (
-						<PillButton
-							ref={main}
-							disabled={busy}
-							onClick={() => (mode === 'own' ? onDone(tab) : onGiveBack(tab))}
-						>
+					{mode === 'waiting' && (
+						<PillButton ref={main} disabled={busy} onClick={() => onGiveBack(tab)}>
+							{pending === 'saving' ? 'Saving…' : 'Done'}
+						</PillButton>
+					)}
+					{mode === 'own' && onDone !== undefined && (
+						<PillButton ref={main} disabled={busy} onClick={() => onDone(tab)}>
 							{pending === 'saving' ? 'Saving…' : 'Done'}
 						</PillButton>
 					)}
