@@ -5,6 +5,7 @@ import {ApiErr, type ApiError, Do, requirePresent} from '@proxy/utils';
 import {SANDBOX_INTEGRATION_ID} from '@proxy/integrations';
 import type {SignedInAgent} from '@proxy/db/agent';
 import type {PapMethod} from '@proxy/contracts/cli';
+import type {ServerToolResult} from '@proxy/contracts/agent-side';
 
 import {sendAgentFeedback} from '../agent-side/feedback';
 import {blobDownloadUrl, blobUploadUrl, ownerOf} from '../blobs/blobs';
@@ -147,7 +148,10 @@ export function agentErrorMessage(error: ApiError, via: ScriptVia, tool?: string
 	return 'Something went wrong; try again.';
 }
 
-type HostState = {taskId: string | null; started: string | null; finished: boolean};
+/** A blob a server's tool handed over in the run. */
+export type HandedBlob = NonNullable<ServerToolResult['blobs']>[number];
+
+type HostState = {taskId: string | null; started: string | null; finished: boolean; handed: HandedBlob[]};
 
 type HostOptions = {via: ScriptVia; task: string | null; taskTools: boolean; sandboxes: boolean};
 
@@ -228,7 +232,11 @@ function answer(signedIn: SignedInAgent, options: HostOptions, state: HostState,
 		if (!options.sandboxes) {
 			$(await refuseSandboxes(signedIn, connection));
 		}
-		return $(await runAgentTool({...caller, taskId}, connection, tool, params ?? {}));
+		const ran = $(await runAgentTool({...caller, taskId}, connection, tool, params ?? {}));
+		if ('blobs' in ran) {
+			state.handed.push(...(ran.blobs ?? []));
+		}
+		return ran;
 	});
 }
 
@@ -265,10 +273,10 @@ function callError(via: ScriptVia, method: PapMethod, args: Json[], error: ApiEr
 }
 
 /**
- * A script's `pap` functions; the task it started for itself, where it did; and the task its
- * calls were for at the end, null once it finished it.
+ * A script's `pap` functions; the task it started for itself, where it did; the task its calls
+ * were for at the end, null once it finished it; and the files servers' tools handed over in it.
  */
-export type AgentScriptHost = {answer: ScriptHost; startedTask: () => string | null; task: () => string | null};
+export type AgentScriptHost = {answer: ScriptHost; startedTask: () => string | null; task: () => string | null; handed: () => HandedBlob[]};
 
 /**
  * The `pap` functions of a script the agent runs for `task`, or for the task the script starts
@@ -276,7 +284,7 @@ export type AgentScriptHost = {answer: ScriptHost; startedTask: () => string | n
  * use Sandboxes connections.
  */
 export function agentScriptHost(signedIn: SignedInAgent, options: HostOptions): AgentScriptHost {
-	const state: HostState = {taskId: options.task, started: null, finished: false};
+	const state: HostState = {taskId: options.task, started: null, finished: false, handed: []};
 	return {
 		answer: async (method, args): Promise<PapAnswer> => {
 			const result = await answer(signedIn, options, state, method, args);
@@ -288,5 +296,6 @@ export function agentScriptHost(signedIn: SignedInAgent, options: HostOptions): 
 		},
 		startedTask: () => state.started,
 		task: () => (state.finished ? null : state.taskId),
+		handed: () => state.handed,
 	};
 }

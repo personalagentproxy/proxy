@@ -17,7 +17,8 @@ import {signBlobToken} from './token';
  * the server's blob store (native/files/content.ts), made by one agent and used only by it. A tool
  * on the connection a file is in makes a blob of it, through that connection's gate, as reading it
  * is: `attachments_blob` of an email's attachment, `files_blob` of a drive's file,
- * `browser_screenshot` of a browser profile's page. A tool on the connection it goes to takes the blob,
+ * `browser_screenshot` of a browser profile's page, and an MCP server's tool of the images and files
+ * it answers with (connections/mcp/server-tools.ts). A tool on the connection it goes to takes the blob,
  * through that one's: `files_upload` puts it in a drive, and an email or a reply attaches the
  * blobs its `attach` names (records/email-attachments.ts). So
  * every step is checked and logged on its own connection, and nothing is particular to a pair of

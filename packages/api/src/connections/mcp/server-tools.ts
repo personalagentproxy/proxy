@@ -1,13 +1,17 @@
 import {Err, type Result} from 'ts-results-es';
 
-import {ApiErr, type ApiError} from '@proxy/utils';
+import {ApiErr, type ApiError, Do} from '@proxy/utils';
 import {findIntegration, passedServerTools, type McpTool, type PassedTools} from '@proxy/integrations';
+import type {ServerToolResult} from '@proxy/contracts/agent-side';
 
+import {type BlobOwner, storeBlob} from '../../blobs/blobs';
+import {streamOf} from '../../native/files/content';
+import {extensionOf} from '../../native/files/names';
 import {callCustomTool, listCustomTools} from '../custom/custom-mcp';
 import {apiIntegration} from '../integrations';
 import type {BuiltInMcp} from './built-in';
-import {listMcpTools} from './mcp-client';
-import {callMcpToolFor, withMcpToken} from './mcp-session';
+import {callMcpToolContent, listMcpTools, type McpFile, type McpToolContent} from './mcp-client';
+import {withMcpToken} from './mcp-session';
 
 /**
  * The tools of a connection's MCP server, listed and called as they are: a custom server's, every
@@ -53,8 +57,8 @@ export function listServerTools(connection: StoredConnection): Promise<Result<Mc
 	return withMcpToken(server, connection, async (accessToken) => (await listMcpTools(server, accessToken)).map((tools) => passedServerTools(passing.passed, tools)));
 }
 
-/** Calls one of the connection's server's tools, what it answered as text; a hidden param an agent sent anyway is left out. */
-export function callServerTool(connection: StoredConnection, name: string, args: Record<string, unknown>): Promise<Result<string, ApiError>> {
+// All the connection's server's tool answered; a hidden param an agent sent anyway is left out.
+function callTool(connection: StoredConnection, name: string, args: Record<string, unknown>): Promise<Result<McpToolContent, ApiError>> {
 	if (connection.integrationId === CUSTOM_MCP) {
 		return callCustomTool(connection, name, args);
 	}
@@ -62,8 +66,37 @@ export function callServerTool(connection: StoredConnection, name: string, args:
 	if (!passing) {
 		return Promise.resolve(Err(noServer(connection)));
 	}
+	const {server} = passing.builtIn;
 	const sent = Object.fromEntries(Object.entries(args).filter(([key]) => !passing.passed.hiddenParams.includes(key)));
-	return callMcpToolFor(passing.builtIn.server, connection, name, sent);
+	return withMcpToken(server, connection, (accessToken) => callMcpToolContent(server, accessToken, name, sent));
+}
+
+// A file the server named none, as an image, is named for the tool: "get_screenshot.png", "get_screenshot 2.png".
+function fileName(file: McpFile, tool: string, index: number): string {
+	if (file.name !== null) {
+		return file.name;
+	}
+	const extension = file.type === null ? null : extensionOf(file.type);
+	return `${tool}${index === 0 ? '' : ` ${index + 1}`}${extension === null ? '' : `.${extension}`}`;
+}
+
+/** Calls one of the connection's server's tools for the owner, its files made blobs of theirs. */
+export function callServerTool(connection: StoredConnection, owner: BlobOwner, name: string, args: Record<string, unknown>): Promise<Result<ServerToolResult, ApiError>> {
+	return Do(async ($) => {
+		const content = $(await callTool(connection, name, args));
+		const blobs: NonNullable<ServerToolResult['blobs']> = [];
+		for (const [index, file] of content.files.entries()) {
+			const blob = $(await storeBlob(owner, {name: fileName(file, name, index), type: file.type}, streamOf(file.bytes)));
+			blobs.push({blob: blob.id, name: blob.name, type: blob.type, size: blob.size});
+		}
+		return {
+			text: content.text,
+			...(content.structuredContent === null ? {} : {structuredContent: content.structuredContent}),
+			...(blobs.length === 0 ? {} : {blobs}),
+			...(content.resources.length === 0 ? {} : {resources: content.resources}),
+			...(content.links.length === 0 ? {} : {links: content.links}),
+		};
+	});
 }
 
 /** The actions a run of one of the connection's server's tools needs beyond the tool's own, by its params (`BuiltInMcp.guards`). */

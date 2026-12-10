@@ -27,6 +27,7 @@ mock.module('@proxy/db/connection', () => ({
 // Exa, which answers anyone until a tool is called, turns it down then.
 const rejected = (key: string | null) => key?.startsWith('bad-') === true;
 mock.module('./mcp/mcp-client', () => ({
+	callMcpToolContent: mock(),
 	callMcpTool: mock(async (_server: unknown, key: string | null) => (rejected(key) ? Err(ApiErr.credentialsRejected()) : Ok('# Example Domain'))),
 	listMcpTools: mock(async (_server: unknown, key: string | null) => (rejected(key) ? Err(ApiErr.credentialsRejected()) : Ok([]))),
 	parseToolJson: mock(),

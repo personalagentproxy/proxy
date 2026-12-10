@@ -1,5 +1,7 @@
 import {z} from 'zod';
 
+import {jsonValueSchema} from '@proxy/utils/harness';
+
 import {dataRecordSchema, type RecordPage} from './records';
 
 /**
@@ -92,12 +94,28 @@ export const finishTaskBodySchema = z.object({task: z.string(), outcome: z.strin
 /** What a tool that opened, wrote or ran on a record answered: the record after, or null once it has left the collection. */
 export const recordToolResultSchema = z.object({record: dataRecordSchema.nullable()});
 
-/** What one of a custom MCP server's tools answered. */
-export const serverToolResultSchema = z.object({text: z.string()});
+/** What one of an MCP server's tools answered, each field beside `text` there only where the tool gave one. */
+export const serverToolResultSchema = z.object({
+	text: z.string(),
+	structuredContent: z.record(z.string(), jsonValueSchema).optional(),
+	blobs: z
+		.array(
+			z.object({
+				blob: z.string(),
+				name: z.string().nullable(),
+				type: z.string().nullable(),
+				size: z.number(),
+			}),
+		)
+		.optional(),
+	resources: z.array(z.object({uri: z.string(), text: z.string()})).optional(),
+	links: z.array(z.object({uri: z.string(), name: z.string()})).optional(),
+});
 
-/** A run's answer: a page of records from a list (`recordPageSchema`), a record, or what a custom server's tool answered. */
-export type ToolResult =
-	RecordPage | z.infer<typeof recordToolResultSchema> | z.infer<typeof serverToolResultSchema>;
+export type ServerToolResult = z.infer<typeof serverToolResultSchema>;
+
+/** A run's answer: a page of records from a list (`recordPageSchema`), a record, or what an MCP server's tool answered. */
+export type ToolResult = RecordPage | z.infer<typeof recordToolResultSchema> | ServerToolResult;
 
 /**
  * Feedback for the makers of Personal Agent Proxy, `{message}`, and the

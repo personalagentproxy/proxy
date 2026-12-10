@@ -5,7 +5,7 @@ import {ApiErr, type ApiError, Do, requirePresent} from '@proxy/utils';
 import {mcpToolReadsOnly, type McpTool} from '@proxy/integrations';
 
 import {readStoredJson} from '../../utils/stored-json';
-import {callMcpTool, listMcpTools} from '../mcp/mcp-client';
+import {callMcpToolContent, listMcpTools, type McpToolContent} from '../mcp/mcp-client';
 import {noAuthSchema, oauthAuthSchema, tokenAuthSchema} from '../mcp/mcp-credential';
 import {mcpEndpointsSchema, type McpEndpoint, type McpServer} from '../mcp/mcp-oauth';
 import {withMcpCredential} from '../mcp/mcp-session';
@@ -68,9 +68,9 @@ function withCustomServer<T>(connection: StoredConnection, use: (server: McpEndp
 	});
 }
 
-/** Calls one of the server's tools for a connection, what the tool answered as text. */
-export function callCustomTool(connection: StoredConnection, name: string, args: Record<string, unknown>): Promise<Result<string, ApiError>> {
-	return withCustomServer(connection, (server, accessToken) => callMcpTool(server, accessToken, name, args));
+/** Calls one of the server's tools for a connection, all the tool answered. */
+export function callCustomTool(connection: StoredConnection, name: string, args: Record<string, unknown>): Promise<Result<McpToolContent, ApiError>> {
+	return withCustomServer(connection, (server, accessToken) => callMcpToolContent(server, accessToken, name, args));
 }
 
 /** The server's tools as it lists them now, for a connection. */

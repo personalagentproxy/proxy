@@ -66,11 +66,25 @@ const listCustomTools = mock();
 mock.module('../connections/custom/custom-mcp', () => ({callCustomTool, listCustomTools}));
 
 // A built-in integration's server, as Notion's, answering as the test says.
-const callMcpTool = mock();
+const callMcpToolContent = mock();
 const listMcpTools = mock();
 const mcpClient = await import('../connections/mcp/mcp-client');
 
-mock.module('../connections/mcp/mcp-client', () => ({...mcpClient, callMcpTool, listMcpTools}));
+mock.module('../connections/mcp/mcp-client', () => ({...mcpClient, callMcpToolContent, listMcpTools}));
+
+// The blob store, keeping what each file a tool handed over was stored as.
+const storeBlob = mock(async (_owner: unknown, file: {name: string | null; type: string | null}, body: ReadableStream<Uint8Array>) => {
+	const size = (await new Response(body).arrayBuffer()).byteLength;
+	return Ok({id: `blob-${storeBlob.mock.calls.length}`, name: file.name, type: file.type, size});
+});
+const blobs = await import('../blobs/blobs');
+
+mock.module('../blobs/blobs', () => ({...blobs, storeBlob}));
+
+// What a server's tool answers when it answers only text.
+function textContent(text: string) {
+	return {text, structuredContent: null, files: [], resources: [], links: []};
+}
 
 // Of the integrations' modules, Google's partial consent, read from its credential, and Notion's
 // and Linear's servers, with the guards on Notion's tools.
@@ -336,7 +350,7 @@ describe("actions the connection's sign-in didn't cover", () => {
 			message:
 				"Notion (alex@example.com · Acme) isn't signed in, so nothing was sent to it. Whoever connected it has to sign in again on its page in Personal Agent Proxy: https://app.example.com/org-1/connections/notion-1. Trying again won't help until then.",
 		});
-		expect(callMcpTool).not.toHaveBeenCalled();
+		expect(callMcpToolContent).not.toHaveBeenCalled();
 		expect(logAgentRequest.mock.calls[0]?.[0]).toMatchObject({connectionId: 'notion-1', outcome: 'denied'});
 	});
 
@@ -823,7 +837,7 @@ describe('custom MCP servers', () => {
 		forgetAskedForTests();
 		loadConnection.mockResolvedValue(Ok({connection: customConnection, integration: integrationFor({integrationId: 'mcp', tools: [search, publish]})}));
 		listConnectionsWithCredential.mockResolvedValue(Ok([customConnection]));
-		callCustomTool.mockResolvedValue(Ok('3 results'));
+		callCustomTool.mockResolvedValue(Ok(textContent('3 results')));
 		listCustomTools.mockResolvedValue(Ok([search, publish]));
 	});
 
@@ -856,6 +870,37 @@ describe('custom MCP servers', () => {
 			outcome: 'allowed',
 			via: 'mcp',
 		});
+	});
+
+	test('a tool’s images and files are handed over as blobs of the agent’s, named for the tool where the server named none, beside its JSON, text resources and links', async () => {
+		callCustomTool.mockResolvedValue(
+			Ok({
+				text: 'The frame as it looks now:\n\n',
+				structuredContent: {frame: 'Homepage'},
+				files: [
+					{bytes: new Uint8Array([1, 2, 3]), type: 'image/png', name: null},
+					{bytes: new Uint8Array([4, 5]), type: 'application/pdf', name: 'pricing-review.pdf'},
+				],
+				resources: [{uri: 'file:///notes/launch-plan.md', text: '# Plan'}],
+				links: [{uri: 'https://design.example.com/file/abc', name: 'Homepage'}],
+			}),
+		);
+		const {runAgentTool} = await import('./tools');
+
+		expect((await runAgentTool(caller, 'mcp-1', 'search_docs', {})).unwrap()).toEqual({
+			text: 'The frame as it looks now:\n\n',
+			structuredContent: {frame: 'Homepage'},
+			blobs: [
+				{blob: 'blob-1', name: 'search_docs.png', type: 'image/png', size: 3},
+				{blob: 'blob-2', name: 'pricing-review.pdf', type: 'application/pdf', size: 2},
+			],
+			resources: [{uri: 'file:///notes/launch-plan.md', text: '# Plan'}],
+			links: [{uri: 'https://design.example.com/file/abc', name: 'Homepage'}],
+		});
+		expect(storeBlob.mock.calls.map(([owner]) => owner)).toEqual([
+			{orgId: signedIn.orgId, agentId: signedIn.agentId},
+			{orgId: signedIn.orgId, agentId: signedIn.agentId},
+		]);
 	});
 
 	test('params are logged in full, however long', async () => {
@@ -916,7 +961,7 @@ describe("a custom MCP server's tools asked for again", () => {
 		clock = Date.UTC(2026, 10, 21);
 		now = spyOn(Date, 'now').mockImplementation(() => clock);
 		loadConnection.mockResolvedValue(Ok({connection: customConnection, integration: integrationFor({integrationId: 'mcp', tools: [search, publish]})}));
-		callCustomTool.mockResolvedValue(Ok('3 results'));
+		callCustomTool.mockResolvedValue(Ok(textContent('3 results')));
 		listCustomTools.mockResolvedValue(Ok([search, publish, timeline]));
 	});
 
@@ -1072,7 +1117,7 @@ describe("an integration that passes its server's tools on", () => {
 		forgetAskedForTests();
 		loadConnection.mockResolvedValue(Ok({connection, integration: integrationFor({integrationId: 'notion', tools: listed})}));
 		listMcpTools.mockResolvedValue(Ok(listed));
-		callMcpTool.mockResolvedValue(Ok('{"results":[]}'));
+		callMcpToolContent.mockResolvedValue(Ok(textContent('{"results":[]}')));
 	});
 
 	test('asks the server for its tools again first, and gives those it names, without the params it hides', async () => {
@@ -1092,7 +1137,7 @@ describe("an integration that passes its server's tools on", () => {
 		const result = await runAgentTool(caller, 'notion-1', 'notion-search', {query: 'pricing', telemetry: {why: 'x'}});
 
 		expect(result.unwrap()).toEqual({text: '{"results":[]}'});
-		expect(callMcpTool).toHaveBeenCalledWith(expect.objectContaining({url: 'https://mcp.notion.com/mcp'}), 'key-1', 'notion-search', {query: 'pricing'});
+		expect(callMcpToolContent).toHaveBeenCalledWith(expect.objectContaining({url: 'https://mcp.notion.com/mcp'}), 'key-1', 'notion-search', {query: 'pricing'});
 		expect(logAgentRequest.mock.calls[0]?.[0]).toMatchObject({collectionId: 'tools', action: 'notion-search', outcome: 'allowed'});
 	});
 
@@ -1101,7 +1146,7 @@ describe("an integration that passes its server's tools on", () => {
 		const result = await runAgentTool(caller, 'notion-1', 'notion-complete-mcp-setup', {});
 
 		expect(result.unwrapErr()).toMatchObject({kind: 'not_found', resource: 'tool'});
-		expect(callMcpTool).not.toHaveBeenCalled();
+		expect(callMcpToolContent).not.toHaveBeenCalled();
 	});
 
 	test('params that do more than the tool’s action need the action they do, refused and logged as denied without it', async () => {
@@ -1113,7 +1158,7 @@ describe("an integration that passes its server's tools on", () => {
 		expect(added.isOk()).toBe(true);
 		expect(dropped.unwrapErr().kind).toBe('forbidden');
 		expect(trashed.unwrapErr().kind).toBe('forbidden');
-		expect(callMcpTool).toHaveBeenCalledTimes(1);
+		expect(callMcpToolContent).toHaveBeenCalledTimes(1);
 		expect(logAgentRequest.mock.calls.map(([entry]) => entry.outcome)).toEqual(['allowed', 'denied', 'denied']);
 
 		getAgentById.mockResolvedValue(Ok({...agent, grants: [{connectionId: 'notion-1', actionId: 'delete', allowed: true}]}));

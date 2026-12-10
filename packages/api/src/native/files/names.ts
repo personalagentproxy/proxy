@@ -120,6 +120,11 @@ export function blobName(raw: string | null): string | null {
 	return name === '' || name === '.' || name === '..' ? null : name;
 }
 
+/** The extension a file of a media type is named with, "png" for image/png; none for a type without one. */
+export function extensionOf(type: string): string | null {
+	return Object.keys(TYPES).find((extension) => TYPES[extension] === type) ?? null;
+}
+
 /**
  * What a file called `name` holds, as a media type: by its extension, else `said`, what whoever
  * sent it called it, where that is a media type, without its parameters, else `fallback`.
