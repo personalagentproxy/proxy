@@ -77,7 +77,12 @@ export type ApiIntegration = {
 	// Built on its provider's MCP server (`built-in-mcp.ts`).
 	builtInMcp?: BuiltInMcp;
 	revoke?: Revoke;
-	// The actions the connection's sign-in didn't cover, as Google's consent screen lets a person
-	// untick some (`unavailable.ts`); every other integration's sign-in covers all its actions.
-	unavailableActions?: (connection: StoredConnection) => string[];
+	// Which scopes allow each action, where a sign-in can be narrowed at consent (`unavailable.ts`).
+	actionScopes?: ActionScopes;
 };
+
+/**
+ * By action id, the parts of the provider it reaches, each by its ways in: the scopes that together
+ * allow it, any one way enough. An action is covered where any part is; one left out never is.
+ */
+export type ActionScopes = Partial<Record<string, Record<string, string[][]>>>;

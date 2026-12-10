@@ -940,8 +940,15 @@ const linear: Integration = {
 	],
 };
 
-// The methods a Cloudflare API request is sent with, each needing the action of what it does.
-const CLOUDFLARE_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+// The methods each Cloudflare request command sends.
+const CLOUDFLARE_READ_METHODS = ['GET'];
+const CLOUDFLARE_SEND_METHODS = ['POST', 'PUT', 'PATCH'];
+const CLOUDFLARE_DELETE_METHODS = ['DELETE'];
+const CLOUDFLARE_METHODS = [
+	...CLOUDFLARE_READ_METHODS,
+	...CLOUDFLARE_SEND_METHODS,
+	...CLOUDFLARE_DELETE_METHODS,
+];
 
 // A Cloudflare account, through Cloudflare's MCP server, which reaches all of Cloudflare's API:
 // zones and their DNS records, Workers, KV, R2, D1, Pages, analytics and the rest, as the person who
@@ -968,7 +975,7 @@ const cloudflare: Integration = {
 			id: 'write',
 			label: 'Create and change',
 			description:
-				'Send POST, PUT and PATCH requests, such as adding a DNS record, deploying a Worker, running a D1 query or changing a setting, which apply to live sites at once. Cloudflare still allows only what the sign-in or API token was granted: a request beyond it is turned down, naming the permission it needs',
+				'Send POST, PUT and PATCH requests, such as adding a DNS record, deploying a Worker, running a D1 query or changing a setting, which apply to live sites at once',
 			risk: 'high',
 			requires: 'read',
 		},
@@ -976,7 +983,7 @@ const cloudflare: Integration = {
 			id: 'delete',
 			label: 'Delete',
 			description:
-				'Send DELETE requests, such as removing a DNS record, a Worker or a bucket, for good. Cloudflare still allows only what the sign-in or API token was granted: a request beyond it is turned down, naming the permission it needs',
+				'Send DELETE requests, such as removing a DNS record, a Worker or a bucket, for good',
 			risk: 'high',
 			requires: 'read',
 		},
@@ -998,6 +1005,13 @@ const cloudflare: Integration = {
 					readOnly: true,
 					done: 'Read {}',
 					tried: 'read {}',
+					fields: {
+						method: {
+							options: CLOUDFLARE_READ_METHODS,
+							description:
+								'GET, the only method Read sends, and what it sends where this is left out. A GraphQL analytics query to /graphql is sent as a POST by itself: leave this out for it',
+						},
+					},
 				},
 				{
 					id: 'send',
@@ -1006,6 +1020,13 @@ const cloudflare: Integration = {
 					action: 'write',
 					done: 'Sent {}',
 					tried: 'send {}',
+					fields: {
+						method: {
+							options: CLOUDFLARE_SEND_METHODS,
+							description:
+								'POST, PUT or PATCH, as the endpoint takes in Cloudflare’s API reference; left out, POST',
+						},
+					},
 				},
 				{
 					id: 'remove',
@@ -1014,18 +1035,45 @@ const cloudflare: Integration = {
 					action: 'delete',
 					done: 'Deleted {}',
 					tried: 'delete {}',
+					fields: {
+						method: {
+							options: CLOUDFLARE_DELETE_METHODS,
+							description:
+								'DELETE, the only method Delete sends, and what it sends where this is left out',
+						},
+					},
 				},
 			],
 			fields: [
-				// Left out, the one the command sends: GET to read, POST to send, DELETE to delete.
-				{key: 'method', label: 'Method', type: 'select', options: CLOUDFLARE_METHODS},
-				// As Cloudflare's API reference writes it, with its query: "/zones?name=example.com", or
-				// "/graphql" for an analytics query. `{account_id}` stands for the account.
-				{key: 'path', label: 'Path', type: 'text'},
-				// JSON: {"type": "A", "name": "www", "content": "192.0.2.1"}, or {"query": "…"} for GraphQL.
-				{key: 'body', label: 'Body', type: 'longtext'},
-				// The account `{account_id}` is, where the sign-in or token has more than one.
-				{key: 'account', label: 'Account ID', type: 'text'},
+				{
+					key: 'method',
+					label: 'Method',
+					type: 'select',
+					options: CLOUDFLARE_METHODS,
+					description:
+						'The HTTP method; left out, the one the command sends: GET to read, POST to send, DELETE to delete',
+				},
+				{
+					key: 'path',
+					label: 'Path',
+					type: 'text',
+					description:
+						'The endpoint’s path as Cloudflare’s API reference writes it, with its query, such as /zones?name=example.com or /accounts/{account_id}/workers/scripts, or /graphql for an analytics query. {account_id} stands for the account given as account, or the connection’s only one; fill in any other placeholder yourself, such as {zone_id} with a zone’s id',
+				},
+				{
+					key: 'body',
+					label: 'Body',
+					type: 'longtext',
+					description:
+						'The request’s JSON body, such as {"type": "A", "name": "www", "content": "192.0.2.1"}, or {"query": "…", "variables": {…}} for a GraphQL analytics query; none for GET',
+				},
+				{
+					key: 'account',
+					label: 'Account ID',
+					type: 'text',
+					description:
+						'The id of the Cloudflare account {account_id} in path stands for, where the connection has more than one: one of those selected when it was signed in to, as GET /accounts lists them. Left out where it has one',
+				},
 				// Cloudflare's answer as JSON, whole, or where it runs long its start and a line saying it was cut.
 				{key: 'response', label: 'Response', type: 'longtext', system: true},
 			],

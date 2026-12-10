@@ -316,13 +316,20 @@ describe('cloudflare', () => {
 		expect(findTool(cloudflare, 'docs_run')).toMatchObject({readOnly: true, action: 'read'});
 	});
 
-	test('a request takes its method, path, body and account', () => {
-		expect(findTool(cloudflare, 'requests_send')?.inputSchema.properties).toMatchObject({
-			method: {enum: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']},
-			path: {},
-			body: {},
-			account: {},
-		});
+	test('a request takes its method, path, body and account, each saying what it takes, and only the methods its command sends', () => {
+		const read = findTool(cloudflare, 'requests_read')?.inputSchema.properties;
+		const send = findTool(cloudflare, 'requests_send')?.inputSchema.properties;
+		const remove = findTool(cloudflare, 'requests_remove')?.inputSchema.properties;
+		expect(read).toMatchObject({method: {enum: ['GET']}, path: {}, body: {}, account: {}});
+		expect(send).toMatchObject({method: {enum: ['POST', 'PUT', 'PATCH']}});
+		expect(remove).toMatchObject({method: {enum: ['DELETE']}});
+		expect(read?.method?.description).toContain('/graphql is sent as a POST by itself');
+		expect(send?.method?.description).toContain('left out, POST');
+		expect(send?.path?.description).toContain(
+			'{account_id} stands for the account given as account',
+		);
+		expect(send?.body?.description).toContain('JSON body');
+		expect(send?.account?.description).toContain('selected when it was signed in to');
 		expect(
 			Object.keys(findTool(cloudflare, 'endpoints_find')?.inputSchema.properties ?? {}),
 		).toEqual(['search']);

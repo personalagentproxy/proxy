@@ -41,6 +41,7 @@ const connection = (id: string, integrationId: string, account: string): Connect
 	tools: null,
 	name: null,
 	unavailable: [],
+	notGranted: {},
 	signInNeeded: false,
 });
 

@@ -40,6 +40,7 @@ function connection(
 		tools: null,
 		name: with_.name ?? null,
 		unavailable: [],
+		notGranted: {},
 		signInNeeded: false,
 	};
 }

@@ -16,7 +16,7 @@ import {googleDrive} from '../../records/google-drive';
 import type {ApiIntegration} from '../integration';
 import {REVOKE_GOOGLE} from './revoke';
 import {handleGoogleCallbackRoute, handleStartGoogleRoute} from './route';
-import {unavailableGoogleConnectionActions} from './unavailable';
+import {GOOGLE_ACTION_SCOPES} from './scopes';
 
 /**
  * A Google account, signed in to with the app's own Google client, fetched live from Google's APIs
@@ -64,5 +64,5 @@ export const GOOGLE_INTEGRATION: ApiIntegration = {
 	drive: googleDrive,
 	connect: {kind: 'signIn', name: 'Google', routes: () => ({handleStart: handleStartGoogleRoute, handleCallback: handleGoogleCallbackRoute})},
 	revoke: REVOKE_GOOGLE,
-	unavailableActions: unavailableGoogleConnectionActions,
+	actionScopes: GOOGLE_ACTION_SCOPES,
 };

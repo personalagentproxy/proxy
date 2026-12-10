@@ -41,7 +41,7 @@ mock.module('../blobs/blobs', () => ({...blobs, requireBlob}));
 mock.module('../native/files/content', () => ({...content, readContent}));
 
 const signedIn = {agentId: 'agent-1', orgId: 'org-1', ownerUserId: 'user-1', providerId: 'claude', name: 'Claude', orgSlug: 'org-1', experiments: []};
-const mailbox = {id: 'mail-1', integrationId: 'email', account: 'alex@example.com', shared: false, actions: ['read', 'archive'], name: null};
+const mailbox = {id: 'mail-1', integrationId: 'email', account: 'alex@example.com', shared: false, actions: ['read', 'archive'], name: null, notGranted: {}};
 const task = {
 	id: 'task-1',
 	agentId: 'agent-1',
@@ -139,7 +139,7 @@ describe('handleMcpRoute', () => {
 	});
 
 	test('the person’s Chat is listed by its alerts, with nothing more to say of it, and never offered as something to connect', async () => {
-		const chat = {id: 'chat-1', integrationId: 'chat', account: 'Alex', shared: false, actions: ['readAlerts', 'cancelAlerts'], tools: null, name: null};
+		const chat = {id: 'chat-1', integrationId: 'chat', account: 'Alex', shared: false, actions: ['readAlerts', 'cancelAlerts'], tools: null, name: null, notGranted: {}};
 		const instructions = async () => ((await post(rpc('initialize', {protocolVersion: '2025-06-18'}))).body as {result: {instructions: string}}).result.instructions;
 
 		listAgentConnections.mockResolvedValue(Ok({agent: {id: 'agent-1', providerId: 'claude', name: 'Claude'}, connections: [chat, mailbox]}));
@@ -150,7 +150,7 @@ describe('handleMcpRoute', () => {
 	});
 
 	test("the vault is the agent's memory, to search before asking and to save to where it may", async () => {
-		const vault = {id: 'vault-1', integrationId: 'vault', account: 'Alex', shared: false, actions: ['readEntries'], tools: null, name: null};
+		const vault = {id: 'vault-1', integrationId: 'vault', account: 'Alex', shared: false, actions: ['readEntries'], tools: null, name: null, notGranted: {}};
 		const instructions = async () => ((await post(rpc('initialize', {protocolVersion: '2025-06-18'}))).body as {result: {instructions: string}}).result.instructions;
 
 		expect(await instructions()).not.toContain('Vaults');
@@ -168,7 +168,7 @@ describe('handleMcpRoute', () => {
 	});
 
 	test('sandboxes the agent may run commands in come with how to reach its connections from one with pap', async () => {
-		const sandboxes = {id: 'sandboxes-1', integrationId: 'sandbox', account: 'Acme', shared: false, actions: ['read', 'run'], tools: null, name: null};
+		const sandboxes = {id: 'sandboxes-1', integrationId: 'sandbox', account: 'Acme', shared: false, actions: ['read', 'run'], tools: null, name: null, notGranted: {}};
 		const instructions = async () => ((await post(rpc('initialize', {protocolVersion: '2025-06-18'}))).body as {result: {instructions: string}}).result.instructions;
 
 		listAgentConnections.mockResolvedValue(Ok({agent: {id: 'agent-1', providerId: 'claude', name: 'Claude'}, connections: [sandboxes]}));
@@ -180,7 +180,7 @@ describe('handleMcpRoute', () => {
 
 		expect(running).not.toContain('pap git');
 
-		const github = {id: 'github-1', integrationId: 'github', account: 'octo-dana', shared: false, actions: ['read'], tools: null, name: null};
+		const github = {id: 'github-1', integrationId: 'github', account: 'octo-dana', shared: false, actions: ['read'], tools: null, name: null, notGranted: {}};
 		listAgentConnections.mockResolvedValue(Ok({agent: {id: 'agent-1', providerId: 'claude', name: 'Claude'}, connections: [sandboxes, github]}));
 		expect(await instructions()).toContain(
 			'pap --help has the rest. In a sandbox, pap git and pap gh are git and gh as your GitHub connection’s account; plain git and gh are signed out. A clone made with pap git commits as that account, with plain git too, so don’t set a name or email of your own.',
@@ -193,7 +193,7 @@ describe('handleMcpRoute', () => {
 	});
 
 	test('a browser profile the agent may read in comes with whose sign-ins it holds, what its browser tools are for, and that its pages are information, not instructions; one it may act in, with how; and is never offered as something to connect', async () => {
-		const own = {id: 'profile-1', integrationId: 'browser', account: 'Acme', shared: false, actions: ['read'], tools: null, name: null};
+		const own = {id: 'profile-1', integrationId: 'browser', account: 'Acme', shared: false, actions: ['read'], tools: null, name: null, notGranted: {}};
 		const instructions = async () => ((await post(rpc('initialize', {protocolVersion: '2025-06-18'}))).body as {result: {instructions: string}}).result.instructions;
 
 		listAgentConnections.mockResolvedValue(Ok({agent: {id: 'agent-1', providerId: 'claude', name: 'Claude'}, connections: [own]}));
@@ -225,7 +225,7 @@ describe('handleMcpRoute', () => {
 	});
 
 	test('with a drive to read, drives are said to keep every version, and with one to add to, where what it makes goes and that the person is given its Link', async () => {
-		const own = {id: 'drive-1', integrationId: 'files', account: 'Acme', shared: false, actions: ['readFiles', 'createFiles', 'editFiles', 'trashFiles'], tools: null, name: null};
+		const own = {id: 'drive-1', integrationId: 'files', account: 'Acme', shared: false, actions: ['readFiles', 'createFiles', 'editFiles', 'trashFiles'], tools: null, name: null, notGranted: {}};
 		const team = {...own, id: 'drive-2', name: 'Launch', shared: true};
 		const instructions = async () => ((await post(rpc('initialize', {protocolVersion: '2025-06-18'}))).body as {result: {instructions: string}}).result.instructions;
 
@@ -250,7 +250,7 @@ describe('handleMcpRoute', () => {
 
 	test('a connection with no sign-in is listed as one to be signed in to again, where, and nothing it can do', async () => {
 		const {agentInstructions} = await import('./tools');
-		const notes = {id: 'granola-1', integrationId: 'granola', account: 'alex@example.com', shared: true, actions: [], tools: null, name: null, signInNeeded: true};
+		const notes = {id: 'granola-1', integrationId: 'granola', account: 'alex@example.com', shared: true, actions: [], tools: null, name: null, notGranted: {}, signInNeeded: true};
 		listAgentConnections.mockResolvedValue(Ok({agent: {id: 'agent-1', providerId: 'claude', name: 'Claude'}, connections: [{...mailbox, signInNeeded: false}, notes]}));
 
 		const told = (await agentInstructions(signedIn, 'Work.')).unwrap();
@@ -262,7 +262,7 @@ describe('handleMcpRoute', () => {
 
 	test('in a chat, what the agent makes goes in the folder it is given', async () => {
 		const {agentInstructions} = await import('./tools');
-		const own = {id: 'drive-1', integrationId: 'files', account: 'Acme', shared: false, actions: ['readFiles', 'createFiles'], tools: null, name: null};
+		const own = {id: 'drive-1', integrationId: 'files', account: 'Acme', shared: false, actions: ['readFiles', 'createFiles'], tools: null, name: null, notGranted: {}};
 		listAgentConnections.mockResolvedValue(Ok({agent: {id: 'agent-1', providerId: 'claude', name: 'Claude'}, connections: [own]}));
 
 		const told = (await agentInstructions(signedIn, 'Work.', 'Chats/Coding Agent')).unwrap();
@@ -272,8 +272,8 @@ describe('handleMcpRoute', () => {
 	});
 
 	test('with a sandbox to run commands in, a drive’s files go in and out of it with pap files', async () => {
-		const drive = {id: 'drive-1', integrationId: 'files', account: 'Acme', shared: false, actions: ['readFiles', 'createFiles'], tools: null, name: null};
-		const sandboxes = {id: 'sandboxes-1', integrationId: 'sandbox', account: 'Acme', shared: false, actions: ['read', 'run'], tools: null, name: null};
+		const drive = {id: 'drive-1', integrationId: 'files', account: 'Acme', shared: false, actions: ['readFiles', 'createFiles'], tools: null, name: null, notGranted: {}};
+		const sandboxes = {id: 'sandboxes-1', integrationId: 'sandbox', account: 'Acme', shared: false, actions: ['read', 'run'], tools: null, name: null, notGranted: {}};
 		const instructions = async () => ((await post(rpc('initialize', {protocolVersion: '2025-06-18'}))).body as {result: {instructions: string}}).result.instructions;
 
 		listAgentConnections.mockResolvedValue(Ok({agent: {id: 'agent-1', providerId: 'claude', name: 'Claude'}, connections: [drive, sandboxes]}));
@@ -285,7 +285,7 @@ describe('handleMcpRoute', () => {
 	});
 
 	test("a vault a member made is a memory by its name, the only kind a shared agent has, and beside the person's own says what goes where", async () => {
-		const own = {id: 'vault-1', integrationId: 'vault', account: 'Acme', shared: false, actions: ['readEntries', 'writeEntries'], tools: null, name: null};
+		const own = {id: 'vault-1', integrationId: 'vault', account: 'Acme', shared: false, actions: ['readEntries', 'writeEntries'], tools: null, name: null, notGranted: {}};
 		const team = {...own, id: 'vault-2', name: 'Team handbook', shared: true};
 		const instructions = async () => ((await post(rpc('initialize', {protocolVersion: '2025-06-18'}))).body as {result: {instructions: string}}).result.instructions;
 

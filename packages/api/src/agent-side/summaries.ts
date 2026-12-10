@@ -1,5 +1,6 @@
-import {findIntegration, integrationFor} from '@proxy/integrations';
+import {findIntegration, integrationFor, type Integration} from '@proxy/integrations';
 import type {AgentConnection} from '@proxy/contracts/agent-side';
+import {partsReachedText, type PartsReached} from '@proxy/contracts/connections';
 
 import type {AgentTool} from './tools';
 
@@ -18,13 +19,29 @@ function describeActions(connection: AgentConnection, on: boolean): string {
 		.join(', ');
 }
 
+/** What the sign-in didn't grant of the actions `actionIds`, in words; empty where it granted all of them. */
+export function notGrantedText(integration: Integration | undefined, notGranted: Record<string, PartsReached> | null, actionIds: string[]): string {
+	if (notGranted === null) {
+		return 'what the sign-in granted isn’t known: a request may be turned down for a permission it lacks, until whoever connected it signs in again granting it';
+	}
+	const parts = (integration?.actions ?? []).flatMap((action) => {
+		const reached = actionIds.includes(action.id) ? notGranted[action.id] : undefined;
+		return reached === undefined ? [] : [`${action.label} (${partsReachedText(reached)})`];
+	});
+	if (parts.length === 0) {
+		return '';
+	}
+	return `the sign-in was granted ${parts.join('; ')}: a request beyond that is turned down until whoever connected it signs in again granting it`;
+}
+
 /**
  * A connection by its integration, and the name the person gave it where they did: what the agent
  * can do with it, and what the person hasn't turned on for it or its sign-in didn't allow, so it
  * knows to ask rather than think it can't be done. One that isn't signed in says so instead.
  */
 export function connectionSummary(connection: AgentConnection) {
-	const off = connection.signInNeeded ? '' : describeActions(connection, false);
+	const integration = integrationFor(connection);
+	const off = connection.signInNeeded ? '' : [describeActions(connection, false), notGrantedText(integration, connection.notGranted, connection.actions)].filter((part) => part !== '').join('; ');
 	return {
 		connection: connection.id,
 		integration: findIntegration(connection.integrationId)?.name ?? connection.integrationId,

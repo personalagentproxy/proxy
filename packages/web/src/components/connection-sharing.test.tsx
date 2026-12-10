@@ -42,6 +42,7 @@ function mailbox(
 		tools: null,
 		name: null,
 		unavailable: [],
+		notGranted: {},
 		signInNeeded: false,
 	};
 }

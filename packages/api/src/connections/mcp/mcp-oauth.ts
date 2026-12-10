@@ -64,12 +64,13 @@ const TIMEOUT_MS = 15_000;
 // Refreshed a minute early, so a token doesn't run out between the check and the call.
 const EXPIRY_MARGIN_MS = 60_000;
 
-/** What a sign-in to an MCP server leaves: the client it signed in with and its tokens, kept in the connection's credential (`mcp-credential.ts`). */
+/** What a sign-in to an MCP server leaves: the client it signed in with, its tokens and the scopes it was granted, kept in the connection's credential (`mcp-credential.ts`). */
 export const mcpTokensSchema = z.object({
 	clientId: z.string(),
 	accessToken: z.string(),
 	refreshToken: z.string().nullable(),
 	expiresAt: z.string().nullable(),
+	scopes: z.array(z.string()).optional(),
 });
 
 export type McpTokens = z.infer<typeof mcpTokensSchema>;
@@ -80,7 +81,14 @@ const tokensSchema = z.object({
 	access_token: z.string().min(1),
 	refresh_token: z.string().optional(),
 	expires_in: z.number().optional(),
+	// Left out where unchanged (RFC 6749 §5.1).
+	scope: z.string().optional(),
 });
+
+// Scopes as OAuth writes them: "notes.read notes.write".
+function scopeList(scope: string): string[] {
+	return scope.split(' ').filter(Boolean);
+}
 
 // The OAuth errors (RFC 6749 §5.2) that say the grant, or the client this connection registered,
 // is no good: a refresh token revoked or already used, a code spent, a client the server forgot.
@@ -136,7 +144,12 @@ export function mcpAuthorizeUrl(server: McpServer, args: {clientId: string; redi
 	return url.toString();
 }
 
-async function requestTokens(server: McpServer, clientId: string, params: Record<string, string>, previousRefreshToken: string | null): Promise<Result<McpTokens, ApiError>> {
+async function requestTokens(
+	server: McpServer,
+	clientId: string,
+	params: Record<string, string>,
+	previous: {refreshToken: string | null; scopes: string[] | undefined},
+): Promise<Result<McpTokens, ApiError>> {
 	const tokens = await checkedRequest(
 		server.tokenUrl,
 		{
@@ -148,18 +161,27 @@ async function requestTokens(server: McpServer, clientId: string, params: Record
 	);
 	return tokens
 		.mapErr((error) => mcpAuthError(server.name, error))
-		.map((value) => ({
-			clientId,
-			accessToken: value.access_token,
-			// A server may keep the refresh token as it is rather than send a new one.
-			refreshToken: value.refresh_token ?? previousRefreshToken,
-			expiresAt: value.expires_in === undefined ? null : new Date(Date.now() + value.expires_in * 1000).toISOString(),
-		}));
+		.map((value) => {
+			const scopes = value.scope === undefined ? previous.scopes : scopeList(value.scope);
+			return {
+				clientId,
+				accessToken: value.access_token,
+				// A server may keep the refresh token as it is rather than send a new one.
+				refreshToken: value.refresh_token ?? previous.refreshToken,
+				expiresAt: value.expires_in === undefined ? null : new Date(Date.now() + value.expires_in * 1000).toISOString(),
+				...(scopes === undefined ? {} : {scopes}),
+			};
+		});
 }
 
 /** Trades the code the server sent back for the connection's first tokens. */
 export function exchangeMcpCode(server: McpServer, args: {clientId: string; redirectUri: string; code: string; verifier: string}): Promise<Result<McpTokens, ApiError>> {
-	return requestTokens(server, args.clientId, {grant_type: 'authorization_code', code: args.code, redirect_uri: args.redirectUri, code_verifier: args.verifier}, null);
+	return requestTokens(
+		server,
+		args.clientId,
+		{grant_type: 'authorization_code', code: args.code, redirect_uri: args.redirectUri, code_verifier: args.verifier},
+		{refreshToken: null, scopes: server.scope ? scopeList(server.scope) : undefined},
+	);
 }
 
 /** New tokens for a connection whose access token ran out; turned down once the server revoked it. */
@@ -167,7 +189,7 @@ export async function refreshMcpTokens(server: McpServer, credential: McpTokens)
 	if (!credential.refreshToken) {
 		return Err(ApiErr.credentialsRejected());
 	}
-	return requestTokens(server, credential.clientId, {grant_type: 'refresh_token', refresh_token: credential.refreshToken}, credential.refreshToken);
+	return requestTokens(server, credential.clientId, {grant_type: 'refresh_token', refresh_token: credential.refreshToken}, {refreshToken: credential.refreshToken, scopes: credential.scopes});
 }
 
 export function isExpiring(credential: McpTokens): boolean {

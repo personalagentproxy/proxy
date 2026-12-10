@@ -15,11 +15,20 @@ mock.module('../utils/secret-crypto', () => ({
 	decryptSecret: (stored: string): Result<string, ApiError> => (stored.startsWith('enc:') ? Ok(stored.slice('enc:'.length)) : Err(ApiErr.internalError(new Error('Unreadable secret')))),
 }));
 
-// Of the integrations' modules, Google's partial consent alone, read from its credential.
-const {unavailableGoogleConnectionActions} = await import('./google/unavailable');
+// Of the integrations' modules, Google's and Cloudflare's scopes alone.
+const {GOOGLE_ACTION_SCOPES} = await import('./google/scopes');
+const {CLOUDFLARE_ACTION_SCOPES, CLOUDFLARE_SCOPES} = await import('./cloudflare/scopes');
 
 mock.module('./integrations', () => ({
-	apiIntegration: (id: string) => (id === 'google' ? {id, connectors: {}, unavailableActions: unavailableGoogleConnectionActions} : undefined),
+	apiIntegration: (id: string) => {
+		if (id === 'google') {
+			return {id, connectors: {}, actionScopes: GOOGLE_ACTION_SCOPES};
+		}
+		if (id === 'cloudflare') {
+			return {id, connectors: {}, actionScopes: CLOUDFLARE_ACTION_SCOPES};
+		}
+		return undefined;
+	},
 }));
 
 const ALL_SCOPES = [
@@ -139,10 +148,58 @@ describe('unavailableActions', () => {
 		const {unavailableActions} = await import('./unavailable');
 		const every = findIntegration('google')?.actions.map((action) => action.id);
 
-		for (const credential of ['v1.other-key', 'enc:{"accessToken":1}', 'enc:not json', null]) {
+		for (const credential of ['v1.other-key', 'enc:{"scopes":1}', 'enc:not json', null]) {
 			expect(unavailableActions({id: 'google-1', integrationId: 'google', credential, credentialRejectedAt: null})).toEqual(every ?? []);
 		}
-		expect(warn).toHaveBeenCalledWith('A Google credential could not be read', {connectionId: 'google-1'});
+		expect(warn).toHaveBeenCalledWith('A credential could not be read', {connectionId: 'google-1'});
+	});
+});
+
+function cloudflare(credential: Record<string, unknown>) {
+	return {id: 'cloudflare-1', integrationId: 'cloudflare', credential: `enc:${JSON.stringify(credential)}`, credentialRejectedAt: null};
+}
+
+const signIn = (scopes?: string[]) => cloudflare({auth: 'oauth', clientId: 'client-1', accessToken: 'access-1', refreshToken: null, expiresAt: null, ...(scopes ? {scopes} : {})});
+
+describe('Cloudflare', () => {
+	test('a sign-in that granted every scope covers all of every action', async () => {
+		const {connectionGrant} = await import('./unavailable');
+
+		expect(connectionGrant(signIn(CLOUDFLARE_SCOPES))).toEqual({unavailable: [], notGranted: {}});
+	});
+
+	test('a sign-in narrowed on Cloudflare’s page covers its actions, naming the fewer of the products they reach and those they don’t', async () => {
+		const {connectionGrant} = await import('./unavailable');
+		const narrowed = signIn(CLOUDFLARE_SCOPES.filter((scope) => !['workers-scripts.write', 'd1.read', 'd1.write'].includes(scope)));
+		const fewWrites = signIn(CLOUDFLARE_SCOPES.filter((scope) => !scope.endsWith('.write') || ['zone.write', 'dns.write'].includes(scope)));
+
+		expect(connectionGrant(narrowed)).toEqual({
+			unavailable: [],
+			notGranted: {read: {not: ['D1']}, write: {not: ['Workers Scripts', 'D1']}, delete: {not: ['Workers Scripts', 'D1']}},
+		});
+		expect(connectionGrant(fewWrites)).toEqual({unavailable: [], notGranted: {write: {only: ['Zone', 'DNS', 'Cache Purge']}, delete: {only: ['Zone', 'DNS']}}});
+	});
+
+	test('a sign-in that may only read the accounts, as one made for its server as a custom MCP server, can change and delete nothing', async () => {
+		const {connectionGrant} = await import('./unavailable');
+
+		expect(connectionGrant(signIn(['user:read', 'account:read']))).toEqual({
+			unavailable: ['write', 'delete'],
+			notGranted: {read: {only: ['Accounts']}},
+		});
+	});
+
+	test('purging the cache alone changes, but deletes nothing', async () => {
+		const {unavailableActions} = await import('./unavailable');
+
+		expect(unavailableActions(signIn(['user:read', 'account:read', 'zone.read', 'cache.purge']))).toEqual(['delete']);
+	});
+
+	test('a sign-in that kept no scopes covers its actions, what it was granted not known; an API token is the person’s to set', async () => {
+		const {connectionGrant} = await import('./unavailable');
+
+		expect(connectionGrant(signIn())).toEqual({unavailable: [], notGranted: null});
+		expect(connectionGrant(cloudflare({auth: 'token', token: 'cf-token'}))).toEqual({unavailable: [], notGranted: {}});
 	});
 });
 

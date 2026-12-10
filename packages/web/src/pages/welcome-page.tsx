@@ -17,7 +17,7 @@ import {StepHeading} from '@/components/step-heading';
 import {SuccessLine} from '@/components/success-line';
 import {PillButton} from '@proxy/ui/components/pill-button';
 import {Card} from '@proxy/ui/components/card';
-import {defaultActions, integrationOf} from '@/lib/access';
+import {defaultActions, grantedInPart, integrationOf} from '@/lib/access';
 import {
 	describeDatabase,
 	EMAIL_FORM,
@@ -306,7 +306,7 @@ function ConnectionStep({
 	const [error, setError] = useState<string | null>(null);
 	const defaults = defaultActions(connection);
 	const signInAgain =
-		connection.unavailable.length > 0
+		connection.unavailable.length > 0 || grantedInPart(connection)
 			? signInPath(org, connection.integrationId, {
 					returnTo: 'welcome',
 					account: connection.account,
@@ -332,6 +332,7 @@ function ConnectionStep({
 					defaults={defaults}
 					unavailable={connection.unavailable}
 					signInNeeded={connection.signInNeeded}
+					notGranted={connection.notGranted}
 					onChange={async (changes) => {
 						const result = await setConnectionDefaults(org, connection.id, changes);
 						setError(result.isErr() ? describeFetchError(result.error) : null);

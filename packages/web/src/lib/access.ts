@@ -1,6 +1,6 @@
 import type {AuditEntry} from '@proxy/contracts/activity';
 import type {AgentLogin} from '@proxy/contracts/agents';
-import type {Connection} from '@proxy/contracts/connections';
+import {partsReachedText, type Connection} from '@proxy/contracts/connections';
 import type {Member} from '@proxy/contracts/orgs';
 import type {DataRecord} from '@proxy/contracts/records';
 import {
@@ -97,6 +97,21 @@ export function actionsFor(agent: AgentLogin, connection: Connection): string[] 
 		ownSettings(agent, connection.id),
 		connection.unavailable,
 	);
+}
+
+// Whether the sign-in left out parts of the actions it covers.
+export function grantedInPart(connection: Connection): boolean {
+	return Object.keys(connection.notGranted ?? {}).length > 0;
+}
+
+// " · Only for DNS, Zone and Cache Purge.": what of an action the sign-in reaches, where only part.
+export function notGrantedNote(notGranted: Connection['notGranted'], actionId: string): string {
+	const reached = notGranted?.[actionId];
+	if (reached === undefined) {
+		return '';
+	}
+	const text = partsReachedText(reached);
+	return ` · ${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
 }
 
 // "Read, Archive, Send": what the actions are called, in the catalog's order.

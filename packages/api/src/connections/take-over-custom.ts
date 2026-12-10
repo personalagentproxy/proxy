@@ -105,8 +105,8 @@ export function movedCredential(builtIn: BuiltInMcp, custom: CustomCredential | 
 	if (serverAddress(custom.url) !== serverAddress(builtIn.server.url) || custom.server.tokenUrl !== builtIn.server.tokenUrl) {
 		return {kind: 'moved', credential: null};
 	}
-	const {clientId, accessToken, refreshToken, expiresAt} = custom;
-	return {kind: 'moved', credential: {auth: 'oauth', clientId, accessToken, refreshToken, expiresAt}};
+	const {url, server, ...signIn} = custom;
+	return {kind: 'moved', credential: signIn};
 }
 
 // Nothing carried over: the server's address as the account, until it is signed in to.

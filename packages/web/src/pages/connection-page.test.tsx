@@ -45,6 +45,7 @@ const mailbox: Connection = {
 	tools: null,
 	name: null,
 	unavailable: [],
+	notGranted: {},
 	signInNeeded: false,
 };
 
@@ -1242,6 +1243,7 @@ test('a custom MCP server’s All row saves the defaults of only the tools the s
 		name: 'Example server',
 		defaults: [],
 		unavailable: ['blocked'],
+		notGranted: {},
 		tools: [
 			{name: 'read', inputSchema: {type: 'object'}},
 			{name: 'write', inputSchema: {type: 'object'}},
@@ -1374,5 +1376,36 @@ describe('editing a custom MCP server', () => {
 		} finally {
 			fetch.mockRestore();
 		}
+	});
+});
+
+describe('a Cloudflare sign-in narrowed on Cloudflare’s page', () => {
+	const cloudflare: Connection = {
+		...mailbox,
+		integrationId: 'cloudflare',
+		defaults: ['read', 'write'],
+	};
+
+	test('says what of each action it reaches, or doesn’t, offering to sign in again', async () => {
+		renderConnectionPage('/acme/connections/conn-1', {
+			...cloudflare,
+			notGranted: {
+				write: {only: ['Zone', 'DNS', 'Cache Purge']},
+				delete: {not: ['Workers Scripts', 'D1']},
+			},
+		});
+
+		expect(await screen.findByText(/Only for Zone, DNS and Cache Purge\./)).toBeDefined();
+		expect(screen.getByText(/Not for Workers Scripts and D1\./)).toBeDefined();
+		expect(screen.getByText(/weren't allowed, or not in full/)).toBeDefined();
+	});
+
+	test('where what it was granted wasn’t kept, says agents may be turned down, offering to sign in again', async () => {
+		renderConnectionPage('/acme/connections/conn-1', {...cloudflare, notGranted: null});
+
+		expect(
+			await screen.findByText(/allowed wasn't kept, so agents may be turned down/),
+		).toBeDefined();
+		expect(screen.getByRole('link', {name: 'Sign in again'})).toBeDefined();
 	});
 });

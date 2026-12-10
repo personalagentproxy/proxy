@@ -47,6 +47,7 @@ const connection: Connection = {
 	tools: null,
 	name: null,
 	unavailable: [],
+	notGranted: {},
 	signInNeeded: false,
 };
 

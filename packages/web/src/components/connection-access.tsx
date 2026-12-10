@@ -3,7 +3,8 @@ import {useId, useRef, useState} from 'react';
 import {PillButton} from '@proxy/ui/components/pill-button';
 import {cn} from '@proxy/ui/lib/utils';
 import {Checkbox} from '@proxy/ui/components/checkbox';
-import {groupsOf, howManyOn} from '@/lib/access';
+import type {Connection} from '@proxy/contracts/connections';
+import {groupsOf, howManyOn, notGrantedNote} from '@/lib/access';
 import {onSignInClick} from '@/lib/desktop';
 
 type Props = {
@@ -16,6 +17,8 @@ type Props = {
 	unavailable?: string[];
 	// The connection has no sign-in at all yet, so none of its actions is covered.
 	signInNeeded?: boolean;
+	// What the sign-in didn't grant of the actions it covers, by action.
+	notGranted?: Connection['notGranted'];
 };
 
 // The actions, one under another, a line between them, spaced by the list rather than each row,
@@ -35,6 +38,7 @@ export function ConnectionAccess({
 	onChange,
 	unavailable = [],
 	signInNeeded = false,
+	notGranted = {},
 }: Props) {
 	// A connection's actions show on more than one page section, so the ids need their own prefix.
 	const idPrefix = useId();
@@ -184,6 +188,7 @@ export function ConnectionAccess({
 							(signInNeeded
 								? ' · Sign in to allow it.'
 								: ' · Not allowed at sign-in. Sign in again to allow it.')}
+						{notGrantedNote(notGranted, action.id)}
 					</span>
 				</div>
 			</li>
@@ -249,10 +254,11 @@ export function ConnectionAccess({
 
 // On a connection's page, or under the welcome flow's permissions: in red where agents can't use
 // the connection at all, as it has no sign-in, never signed in to or turned down by its service
-// (`needed`); quietly where its sign-in didn't cover some actions (`unavailable`), as when the
-// person unticked them at Google's consent screen, or for an integration that says nothing of who
-// signed in, so only this page renews its connection (`renew`). Signing in again, or a new API key
-// where the integration takes one (`onUseKey`), gives the same connection its new credential, its
+// (`needed`); quietly where its sign-in didn't cover some actions or parts of them
+// (`unavailable`), as when the person unticked them at a consent page, where what it covered wasn't
+// kept (`unknown`), or for an integration that says nothing of who signed in, so only this page
+// renews its connection (`renew`). Signing in again, or a new API key where the integration takes
+// one (`onUseKey`), gives the same connection its new credential, its
 // defaults and every agent's settings kept. Only whoever connected it signs in to it again, so
 // another's account isn't put behind it: `connectedBy` names them where it isn't the person. Without
 // `href` its integration is connected on a form of its own, so it is connected again instead.
@@ -263,7 +269,7 @@ export function SignInAgain({
 	connectedBy,
 }: {
 	href: string | null;
-	reason: 'unavailable' | 'needed' | 'renew';
+	reason: 'unavailable' | 'unknown' | 'needed' | 'renew';
 	onUseKey?: () => void;
 	connectedBy?: string;
 }) {
@@ -308,10 +314,22 @@ export function SignInAgain({
 			</p>
 		);
 	}
+	if (reason === 'unknown' && href !== null) {
+		return (
+			<p className="text-sm text-muted-foreground">
+				What this account's sign-in allowed wasn't kept, so agents may be turned down for a
+				permission it lacks.{' '}
+				<a href={href} onClick={onSignInClick} className={cn(link, 'text-foreground')}>
+					Sign in again
+				</a>{' '}
+				to keep it, with every agent's settings.
+			</p>
+		);
+	}
 	if (reason === 'unavailable' && href !== null) {
 		return (
 			<p className="text-sm text-muted-foreground">
-				Some actions weren't allowed when this account was signed in.{' '}
+				Some actions weren't allowed, or not in full, when this account was signed in.{' '}
 				<a href={href} onClick={onSignInClick} className={cn(link, 'text-foreground')}>
 					Sign in again
 				</a>{' '}

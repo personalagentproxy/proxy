@@ -1,4 +1,5 @@
 import type {AgentLogin} from '@proxy/contracts/agents';
+import type {Connection} from '@proxy/contracts/connections';
 import type {Action, OwnSettings} from '@proxy/integrations';
 import {useState} from 'react';
 import {Link} from 'react-router';
@@ -7,7 +8,7 @@ import {Checkbox} from '@proxy/ui/components/checkbox';
 import {PillButton} from '@proxy/ui/components/pill-button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@proxy/ui/components/tooltip';
 import {cn} from '@proxy/ui/lib/utils';
-import {groupsOf} from '@/lib/access';
+import {groupsOf, notGrantedNote} from '@/lib/access';
 import {useOrgSlug} from '@/hooks/use-org';
 
 /** An agent that reaches the connection, as a column: its own settings there, and whether the person may change them. */
@@ -24,6 +25,8 @@ type Props = {
 	unavailable: string[];
 	// The connection has no sign-in at all yet, so none of its actions is covered.
 	signInNeeded: boolean;
+	// What the sign-in didn't grant of the actions it covers, by action.
+	notGranted?: Connection['notGranted'];
 	// The defaults are the person's to set; else they see them.
 	mayChangeDefaults: boolean;
 	// Turns default actions on or off.
@@ -67,6 +70,7 @@ export function AccessGrid({
 	agents,
 	unavailable,
 	signInNeeded,
+	notGranted = {},
 	mayChangeDefaults,
 	onChangeDefaults,
 	onChangeAgent,
@@ -231,6 +235,7 @@ export function AccessGrid({
 							(signInNeeded
 								? ' · Sign in to allow it.'
 								: ' · Not allowed at sign-in. Sign in again to allow it.')}
+						{notGrantedNote(notGranted, action.id)}
 					</span>
 				</th>
 				<td className={cn(BOX, 'py-3')}>
