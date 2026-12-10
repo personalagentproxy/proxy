@@ -6,9 +6,11 @@ import {httpPageFailure, pageError, type PageFailure} from '../page-failure';
 /**
  * Exa's MCP server and what its tools answer: text made for models. A search is its results, one
  * a block ("Title: …", "URL: …", "Published: …", "Highlights:" and the passages), the blocks
- * between "---" lines; a page is "# Title", "URL: …" and its text as Markdown, cut without a word
- * where it reaches `maxCharacters`. A tool that fails says why in words; a page that couldn't be
- * read, its address and a code: "Error fetching URL(s): https://example.com/gone: CRAWL_NOT_FOUND".
+ * between "---" lines; a page is "# Title", "URL: …" and its text as Markdown, at most 40,000
+ * bytes of it, one that goes on ending with where to read on from: "[Showing characters 0 to
+ * 38934. Call web_fetch_exa with this URL and offset=38934 to read more.]". A tool that fails says
+ * why in words; a page that couldn't be read, its address and a code:
+ * "Error fetching URL(s): https://example.com/gone: CRAWL_NOT_FOUND".
  */
 
 const AUTH_BASE = 'https://auth.exa.ai';
@@ -63,20 +65,25 @@ function exaToolError(text: string): ApiError {
 
 const PAGE_HEADING = /^# (.*)\nURL: .*\n+/;
 
+// What Exa ends a page that goes on with, naming its own tool.
+const GOES_ON = /\n*\[Showing characters \d+ to \d+\. Call web_fetch_exa with this URL and offset=\d+ to read more\.\]\s*$/;
+
 // What `web_fetch_exa` answers, not as an error, when Exa read nothing and had no code for why.
 const NO_CONTENT = 'No content found for the provided URL(s).';
 
 /**
- * A page's title and text out of what `web_fetch_exa` answers; all of it the text when it has no
- * heading, and none when Exa found nothing.
+ * A page's title and text out of what `web_fetch_exa` answers, and whether Exa says it goes on;
+ * all of it the text when it has no heading, and none when Exa found nothing.
  */
-export function parseExaPage(text: string): {title: string; content: string} {
+export function parseExaPage(text: string): {title: string; content: string; goesOn: boolean} {
 	if (text.trim() === NO_CONTENT) {
-		return {title: '', content: ''};
+		return {title: '', content: '', goesOn: false};
 	}
-	const heading = PAGE_HEADING.exec(text);
+	const goesOn = GOES_ON.test(text);
+	const page = text.replace(GOES_ON, '');
+	const heading = PAGE_HEADING.exec(page);
 	if (!heading) {
-		return {title: '', content: text.trim()};
+		return {title: '', content: page.trim(), goesOn};
 	}
-	return {title: heading[1]?.trim() ?? '', content: text.slice(heading[0].length).trim()};
+	return {title: heading[1]?.trim() ?? '', content: page.slice(heading[0].length).trim(), goesOn};
 }

@@ -7,15 +7,21 @@ import {EXA, parseExaPage} from './exa-mcp';
 describe('parseExaPage', () => {
 	test("reads the title from the heading Exa puts before a page's text", () => {
 		const text = '# Mocks | Bun Docs\nURL: https://bun.sh/docs/test/mocks\n\n# Mocks\n\nMocking replaces a dependency.\n';
-		expect(parseExaPage(text)).toEqual({title: 'Mocks | Bun Docs', content: '# Mocks\n\nMocking replaces a dependency.'});
+		expect(parseExaPage(text)).toEqual({title: 'Mocks | Bun Docs', content: '# Mocks\n\nMocking replaces a dependency.', goesOn: false});
+	});
+
+	test('a page that goes on is told by the line Exa ends it with, which is left out of its text', () => {
+		const text =
+			'# Reference | Example Docs\nURL: https://docs.example.com/reference\n\nSection one. \n\n[Showing characters 0 to 38934. Call web_fetch_exa with this URL and offset=38934 to read more.]';
+		expect(parseExaPage(text)).toEqual({title: 'Reference | Example Docs', content: 'Section one.', goesOn: true});
 	});
 
 	test('keeps all of it as the text when there is no heading', () => {
-		expect(parseExaPage('Just text\n')).toEqual({title: '', content: 'Just text'});
+		expect(parseExaPage('Just text\n')).toEqual({title: '', content: 'Just text', goesOn: false});
 	});
 
 	test('has no text where Exa found nothing and had no code for why', () => {
-		expect(parseExaPage('No content found for the provided URL(s).')).toEqual({title: '', content: ''});
+		expect(parseExaPage('No content found for the provided URL(s).')).toEqual({title: '', content: '', goesOn: false});
 	});
 });
 
@@ -36,7 +42,7 @@ describe('EXA.toolError', () => {
 	test('a site that turned the crawler away, a page with no text or one that isn’t text, is turned down, saying trying again won’t help', () => {
 		expect(page('https://example.com/members/report', 'CRAWL_HTTP_403')).toEqual(
 			ApiErr.validationError(
-				'https://example.com/members/report turned Exa’s crawler away (HTTP 403): the site needs a sign-in or blocks crawlers. Trying again won’t help: find the same content at another address with searches_run, or ask the person for it.',
+				'https://example.com/members/report turned Exa’s crawler away (HTTP 403): the site may need a sign-in or block crawlers, or there may be nothing at that address. Trying again won’t help: check the address, or find the same content at another address with searches_run, or ask the person for it.',
 			),
 		);
 		expect(page('https://example.com/members/report', 'CRAWL_HTTP_401')).toMatchObject({kind: 'validation_error', message: expect.stringContaining('(HTTP 401)')});

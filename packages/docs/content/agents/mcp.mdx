@@ -111,8 +111,9 @@ finishes the task, saying what it did, and starts a new one for the next thing y
 don't always say so: a task the agent never finishes is taken as left open once 20 minutes pass
 with nothing done for it or its sub-tasks. If the agent comes back to it within 20 minutes more,
 its next call picks the task up again where it was; after that the task stays ended, and the agent
-starts a new one for what it does next. An agent can have any number of tasks
-under way at once, each with its own requests.
+starts a new one for what it does next. An agent that finishes a task once it has ended, back from
+working on something else for longer, still says what it did, though the task stays left open. An
+agent can have any number of tasks under way at once, each with its own requests.
 
 An agent may split what you asked for among sub-agents of its own, which sign in as it does and
 have its access. Each part is a sub-task, started with the task it was handed from as its parent,

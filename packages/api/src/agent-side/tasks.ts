@@ -2,7 +2,7 @@ import {Err, type Result} from 'ts-results-es';
 import {ApiErr, type ApiError, Do, parseSchema, requirePresent} from '@proxy/utils';
 import type {SignedInAgent} from '@proxy/db/agent';
 import {type AgentTask, finishTaskBodySchema, startTaskBodySchema} from '@proxy/contracts/agent-side';
-import {taskEndedLongAgo} from '@proxy/utils/tasks';
+import {TASK_LEFT_OPEN_AFTER_MS, TASK_REOPENABLE_FOR_MS, taskEndedLongAgo} from '@proxy/utils/tasks';
 import {type AgentTaskRow, createAgentTask, finishAgentTask as markAgentTaskFinished, getAgentTask, touchAgentTask} from '@proxy/db/task';
 
 import type {AgentCaller} from './tools';
@@ -20,7 +20,7 @@ import type {AgentCaller} from './tools';
  * finishes its sub-tasks still under way too. A task the agent left open, never finished with
  * nothing done for it in 20 minutes, is taken up again by the next call made for it within 20
  * minutes more; after that it stays ended, and a call for it is refused as one for a task finished
- * is (@proxy/utils/tasks).
+ * is (@proxy/utils/tasks), though finishing it still keeps what the agent says it did.
  */
 
 const MAX_TITLE = 120;
@@ -31,9 +31,9 @@ const MAX_OUTCOME = 2000;
 // finished without it (@proxy/utils/tasks).
 const finishedAbove = (task: Pick<AgentTaskRow, 'id' | 'title'>) =>
 	`Task ${task.id} (${task.title}), or a task it is part of, is finished. Start a new task for what you are doing now, and give its id as task.`;
-// Why a task left open more than 20 minutes ago can't be worked on, nor finished (@proxy/utils/tasks).
+// Why a task left open more than 20 minutes ago can't be worked on (@proxy/utils/tasks).
 const leftOpenLongAgo = (task: Pick<AgentTaskRow, 'id' | 'title'>) =>
-	`Task ${task.id} (${task.title}) has ended: it was left open, with nothing done for it for too long. Start a new task for what you are doing now, and give its id as task.`;
+	`Task ${task.id} (${task.title}) has ended: nothing was done for it for ${TASK_LEFT_OPEN_AFTER_MS / 60_000} minutes, so it was left open, and nothing took it up again within ${TASK_REOPENABLE_FOR_MS / 60_000} minutes more. Start a new task for what you are doing now, and give its id as task.`;
 
 function toResponse(task: AgentTaskRow): AgentTask {
 	return {
@@ -89,8 +89,9 @@ export function startAgentTask(caller: AgentCaller, args: unknown): Promise<Resu
  * agent gives one; its sub-tasks still under way are finished with it. One finished already keeps
  * when it was, taking the outcome only where it has none, such as a sub-task finished with its
  * parent. One left open (@proxy/utils/tasks) is taken up again to be finished, unless it was left
- * open more than 20 minutes ago, or a task it is part of was finished without it, when it is
- * refused as a conflict.
+ * open more than 20 minutes ago, or a task it is part of was finished without it: it stays left
+ * open, `finishedAt` null, and takes the outcome the same way, so an agent back from working
+ * elsewhere for long still says what it did.
  */
 export function finishAgentTask(caller: AgentCaller, args: unknown): Promise<Result<AgentTask, ApiError>> {
 	return Do(async ($) => {
@@ -100,12 +101,6 @@ export function finishAgentTask(caller: AgentCaller, args: unknown): Promise<Res
 			return $(Err(ApiErr.validationError(`The outcome is ${outcome.length} characters long; keep it under ${MAX_OUTCOME}, a sentence or two.`)));
 		}
 		const task = $(requirePresent($(await markAgentTaskFinished(caller.agent.orgId, caller.agent.agentId, taskId, outcome)), ApiErr.notFound('task', taskId)));
-		if (task.finishedAt === null && taskEndedLongAgo(task, new Date())) {
-			return $(Err(ApiErr.conflict(leftOpenLongAgo(task))));
-		}
-		if (task.finishedAt === null) {
-			return $(Err(ApiErr.conflict(`Task ${taskId} (${task.title}) was left open, and a task it is part of was finished without it, so it can't be finished any more.`)));
-		}
 		return toResponse(task);
 	});
 }

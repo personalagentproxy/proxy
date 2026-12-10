@@ -127,7 +127,7 @@ describe('startAgentTask', () => {
 			const {startAgentTask} = await import('./tasks');
 			const result = await startAgentTask(caller, {title: 'Triage inbox', goal: 'Archive the newsletters', parent: 'task-0'});
 
-			expect(result.unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('Task task-0 (Plan the week) has ended: it was left open')});
+			expect(result.unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('Task task-0 (Plan the week) has ended: nothing was done for it for 20 minutes')});
 			expect(createAgentTask).not.toHaveBeenCalled();
 		});
 
@@ -176,30 +176,15 @@ describe('finishAgentTask', () => {
 		expect(result.unwrapErr()).toMatchObject({kind: 'not_found', resource: 'task', id: 'task-9'});
 	});
 
-	test('a task left open under a task finished without it is refused as a conflict', async () => {
-		finishAgentTask.mockResolvedValue(Ok(row));
-		const {finishAgentTask: finish} = await import('./tasks');
-		const result = await finish(caller, {task: 'task-1', outcome: 'Archived 12 newsletters'});
-
-		expect(result.unwrapErr()).toEqual({
-			kind: 'conflict',
-			statusCode: 409,
-			message: "Task task-1 (Triage inbox) was left open, and a task it is part of was finished without it, so it can't be finished any more.",
-		});
-	});
-
-	test('a task left open more than 20 minutes ago is refused as a conflict, saying to start a new task', async () => {
+	test('a task left open that can’t be taken up again answers as it stays, left open, with the outcome kept', async () => {
 		// Left open at 09:20, 40 minutes ago, and not taken up again to be finished.
 		setSystemTime(new Date('2026-10-16T10:00:00Z'));
-		finishAgentTask.mockResolvedValue(Ok(row));
+		finishAgentTask.mockResolvedValue(Ok({...row, outcome: 'Archived 12 newsletters'}));
 		const {finishAgentTask: finish} = await import('./tasks');
 		const result = await finish(caller, {task: 'task-1', outcome: 'Archived 12 newsletters'});
 
-		expect(result.unwrapErr()).toEqual({
-			kind: 'conflict',
-			statusCode: 409,
-			message: 'Task task-1 (Triage inbox) has ended: it was left open, with nothing done for it for too long. Start a new task for what you are doing now, and give its id as task.',
-		});
+		expect(finishAgentTask).toHaveBeenCalledWith('org-1', 'agent-1', 'task-1', 'Archived 12 newsletters');
+		expect(result.unwrap()).toEqual({...response, outcome: 'Archived 12 newsletters'});
 	});
 });
 
@@ -251,7 +236,8 @@ describe('requireOpenTask', () => {
 		expect(result.unwrapErr()).toEqual({
 			kind: 'conflict',
 			statusCode: 409,
-			message: 'Task task-1 (Triage inbox) has ended: it was left open, with nothing done for it for too long. Start a new task for what you are doing now, and give its id as task.',
+			message:
+				'Task task-1 (Triage inbox) has ended: nothing was done for it for 20 minutes, so it was left open, and nothing took it up again within 20 minutes more. Start a new task for what you are doing now, and give its id as task.',
 		});
 		expect(touchAgentTask).not.toHaveBeenCalled();
 	});

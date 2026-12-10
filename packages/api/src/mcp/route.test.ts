@@ -441,6 +441,18 @@ describe('handleMcpRoute', () => {
 		expect(missing).toEqual({text: expect.stringContaining('emails_list on nope: No connection nope; see pap.connections().'), isError: true});
 	});
 
+	test('a connection that isn’t one of the agent’s names those of its connections closest to it, as one mistyped', async () => {
+		const otherMailbox = {...mailbox, id: 'mail-2'};
+		listAgentConnections.mockResolvedValue(Ok({agent: {id: 'agent-1', providerId: 'claude', name: 'Claude'}, connections: [mailbox, otherMailbox]}));
+		runAgentTool.mockResolvedValue(Err(ApiErr.notFound('connection', 'mall-1')));
+		const one = await script(`await pap.call('mall-1', 'emails_list');`, 'task-1');
+		listAgentTools.mockResolvedValue(Err(ApiErr.notFound('connection', 'mail-3')));
+		const two = await script(`await pap.tools('mail-3');`, 'task-1');
+
+		expect(one.text).toContain('emails_list on mall-1: No connection mall-1; did you mean mail-1 (Email)? See pap.connections().');
+		expect(two.text).toContain('No connection mail-3; did you mean one of mail-1 (Email), mail-2 (Email)? See pap.connections().');
+	});
+
 	test('a not found or out-of-reach error says so in the words it came with, and one without any in the usual ones', async () => {
 		const texts = [];
 		for (const error of [

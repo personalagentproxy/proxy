@@ -13,6 +13,7 @@ import {finishAgentTask, requireOpenTask, startAgentTask} from '../agent-side/ta
 import {type AgentCaller, agentViewer, listAgentConnections, listAgentTools, refreshAgentTools, runAgentTool} from '../agent-side/tools';
 import {log, serializeError} from '../observability/log';
 import {loadConnection} from '../records/target';
+import {closest} from './closest';
 import {jsonSchema, type Json} from './protocol';
 import type {PapAnswer, ScriptHost} from './run-script';
 
@@ -103,7 +104,7 @@ function argsOf<T>(via: ScriptVia, method: PapMethod, schema: z.ZodType<T>, args
 export function agentErrorMessage(error: ApiError, via: ScriptVia, tool?: string): string {
 	const usage = usageFor(via);
 	if (error.kind === 'not_found' && error.resource === 'connection') {
-		return `No connection ${error.id ?? ''}; see ${usage.connections}.`;
+		return error.message ?? `No connection ${error.id ?? ''}; see ${usage.connections}.`;
 	}
 	if (error.kind === 'not_found' && error.resource === 'tool') {
 		return `No tool ${error.id ?? ''}; see ${usage.tools}.`;
@@ -231,6 +232,28 @@ function answer(signedIn: SignedInAgent, options: HostOptions, state: HostState,
 	});
 }
 
+// A connection not found, named with those of the agent's whose ids are closest to it, so one
+// mistyped by a character isn't taken for a connection that is broken.
+async function withClosestConnections(signedIn: SignedInAgent, options: HostOptions, error: ApiError): Promise<ApiError> {
+	if (error.kind !== 'not_found' || error.resource !== 'connection' || !error.id) {
+		return error;
+	}
+	const listed = await listAgentConnections(signedIn);
+	if (listed.isErr()) {
+		return error;
+	}
+	const summaries = listed.value.connections.filter((one) => options.sandboxes || one.integrationId !== SANDBOX_INTEGRATION_ID).map(connectionSummary);
+	const meant = closest(
+		error.id,
+		summaries.map((one) => one.connection),
+	);
+	if (meant.length === 0) {
+		return error;
+	}
+	const named = summaries.filter((one) => meant.includes(one.connection)).map((one) => `${one.connection} (${one.integration})`);
+	return ApiErr.notFound('connection', error.id, `No connection ${error.id}; did you mean ${named.length === 1 ? named[0] : `one of ${named.join(', ')}`}? See ${usageFor(options.via).connections}.`);
+}
+
 // What went wrong, for a tool run naming the tool and the connection first, so a script that ran
 // several at once can tell which failed.
 function callError(via: ScriptVia, method: PapMethod, args: Json[], error: ApiError): string {
@@ -258,7 +281,8 @@ export function agentScriptHost(signedIn: SignedInAgent, options: HostOptions): 
 		answer: async (method, args): Promise<PapAnswer> => {
 			const result = await answer(signedIn, options, state, method, args);
 			if (result.isErr()) {
-				return Err({kind: result.error.kind, message: callError(options.via, method, args, result.error)});
+				const error = await withClosestConnections(signedIn, options, result.error);
+				return Err({kind: error.kind, message: callError(options.via, method, args, error)});
 			}
 			return Ok(JSON.stringify(result.value));
 		},

@@ -88,19 +88,17 @@ describe('webConnector', () => {
 	test('reads a page with Exa, as much of it as is kept', async () => {
 		const record = (await run('exa', 'read', {url: 'https://bun.sh/docs/test/mocks'})).unwrap();
 
-		// A little more than is kept, to tell a page that goes on from one that ends there.
-		expect(tools.calls).toEqual([{server: 'Exa', name: 'web_fetch_exa', args: {urls: ['https://bun.sh/docs/test/mocks'], maxCharacters: 101_000}}]);
+		expect(tools.calls).toEqual([{server: 'Exa', name: 'web_fetch_exa', args: {urls: ['https://bun.sh/docs/test/mocks'], maxCharacters: 100_000}}]);
 		expect(record?.values).toEqual({url: 'https://bun.sh/docs/test/mocks', title: 'Mocks | Bun Docs', content: 'Mocking replaces a dependency.'});
 	});
 
-	test('a page Exa cut is cut where it is kept, saying after it that the page goes on', async () => {
-		const text = 'Section one. '.repeat(10_000).slice(0, 101_000);
-		tools.answer = () => `# Reference | Example Docs\nURL: https://docs.example.com/reference\n\n${text}`;
+	test('a page Exa says goes on is cut where Exa stopped, saying after it that the page goes on', async () => {
+		tools.answer = () =>
+			'# Reference | Example Docs\nURL: https://docs.example.com/reference\n\nSection one. \n\n[Showing characters 0 to 13. Call web_fetch_exa with this URL and offset=13 to read more.]';
 		const content = (await run('exa', 'read', {url: 'https://docs.example.com/reference'})).unwrap()?.values.content ?? '';
 
-		expect(content.startsWith(text.slice(0, 100_000))).toBe(true);
-		expect(content.slice(100_000)).toBe(
-			'\n\n[Cut short: the page goes on past 100,000 characters, of which these are the first 100,000. Read a part of it at its own address, such as one section or chapter, or search for the passage you need with searches_run.]',
+		expect(content).toBe(
+			'Section one.\n\n[Cut short: the page goes on past these 12 characters. Read a part of it at its own address, such as one section or chapter, or search for the passage you need with searches_run.]',
 		);
 	});
 

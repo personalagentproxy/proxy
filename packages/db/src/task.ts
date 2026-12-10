@@ -220,11 +220,11 @@ export async function getAgentTask(
  * Marks the agent's task finished now, with what was done where the agent said, and its sub-tasks
  * still under way finished with it, in one transaction. Finishing is something done for it and
  * every task above it, as a request is (touchLine), so one left open (@proxy/utils/tasks) is taken
- * up again to be finished, unless it was left open too long ago, when it stays as it is. One
- * already finished keeps the time it was, and takes the outcome only
- * where it has none, as a sub-task finished with its parent does; one left open under a task
- * finished without it stays as it is, ended when it was left open. `Ok(null)` means the agent has
- * no such task.
+ * up again to be finished. One that can't be, left open too long ago or under a task finished
+ * without it, stays left open, ended when it was, and takes the outcome only where it has none,
+ * so what an agent did away from Personal Agent Proxy for longer than that isn't lost; one already
+ * finished keeps the time it was, and takes the outcome the same way, as a sub-task finished with
+ * its parent does. `Ok(null)` means the agent has no such task.
  */
 export async function finishAgentTask(
 	orgId: string,
@@ -250,7 +250,7 @@ export async function finishAgentTask(
 			}
 			if (!open && outcome !== null) {
 				await tx.agentTask.updateMany({
-					where: {id: taskId, orgId, agentId, finishedAt: {not: null}, outcome: null},
+					where: {id: taskId, orgId, agentId, outcome: null},
 					data: {outcome},
 				});
 			}

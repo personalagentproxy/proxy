@@ -52,7 +52,9 @@ export function pageError(provider: string, url: string, failure: PageFailure): 
 		return ApiErr.providerUnreachable(siteStatus(url, failure.status), `The site at ${url} failed to answer ${provider}’s crawler (HTTP ${failure.status}). Try again in a few minutes.`);
 	}
 	if (failure.kind === 'refused') {
-		return ApiErr.validationError(`${url} turned ${provider}’s crawler away (HTTP ${failure.status}): the site needs a sign-in or blocks crawlers. Trying again won’t help: ${ELSEWHERE}.`);
+		return ApiErr.validationError(
+			`${url} turned ${provider}’s crawler away (HTTP ${failure.status}): the site may need a sign-in or block crawlers, or there may be nothing at that address. Trying again won’t help: check the address, or ${ELSEWHERE}.`,
+		);
 	}
 	if (failure.kind === 'unsupported') {
 		return ApiErr.validationError(

@@ -120,7 +120,7 @@ describe.skipIf(!databaseUrl)('tasks, against the database', () => {
 		expect(finished?.outcome).toBe('Listed the events');
 	});
 
-	test('a sub-task left open under a task finished without it stays as it was', async () => {
+	test('a sub-task left open under a task finished without it stays as it was, taking the outcome', async () => {
 		const {parentId, childId} = await leftOpenLine('Book travel');
 		unwrap(await finishAgentTask(orgId, agentId, parentId, 'Booked the train'));
 		const before = await read(childId);
@@ -129,18 +129,21 @@ describe.skipIf(!databaseUrl)('tasks, against the database', () => {
 		const finished = unwrap(await finishAgentTask(orgId, agentId, childId, 'Found a hotel'));
 
 		expect(finished?.finishedAt).toBeNull();
+		expect(finished?.outcome).toBe('Found a hotel');
 		expect(finished?.lastActiveAt).toEqual(before?.lastActiveAt);
 	});
 
-	test('a task left open more than 20 minutes ago is not taken up again, nor finished', async () => {
+	test('a task left open more than 20 minutes ago is not taken up again, nor finished, but takes the outcome once', async () => {
 		const {parentId, childId} = await leftOpenLine('Sort the photos', 41 * MINUTE);
 		const before = await read(childId);
 
 		expect(unwrap(await touchAgentTask(orgId, agentId, before))).toBe(false);
 		const finished = unwrap(await finishAgentTask(orgId, agentId, parentId, 'Sorted them'));
+		const again = unwrap(await finishAgentTask(orgId, agentId, parentId, 'Sorted them twice'));
 
 		expect(finished?.finishedAt).toBeNull();
-		expect(finished?.outcome).toBeNull();
+		expect(finished?.outcome).toBe('Sorted them');
+		expect(again?.outcome).toBe('Sorted them');
 		expect((await read(childId)).lastActiveAt).toEqual(before.lastActiveAt);
 		expect((await read(parentId)).lastActiveAt).toEqual(before.lastActiveAt);
 	});
