@@ -237,7 +237,7 @@ export function Composer({
 				}}
 			/>
 			{/* No focus ring: the caret says where typing goes. */}
-			<InputGroup className="rounded-xl bg-background shadow-xs has-[[data-slot=input-group-control]:focus-visible]:border-input has-[[data-slot=input-group-control]:focus-visible]:ring-0">
+			<InputGroup className="rounded-3xl bg-background shadow-xs has-[[data-slot=input-group-control]:focus-visible]:border-input has-[[data-slot=input-group-control]:focus-visible]:ring-0">
 				<MessageEditor
 					key={box.made}
 					ref={editor}

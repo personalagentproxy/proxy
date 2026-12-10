@@ -198,6 +198,17 @@
 	* {
 		@apply border-border outline-ring/50;
 	}
+	/* Corners ease into their edges, as continuous curves rather than circular arcs, where the browser
+	   draws them (Chromium); elsewhere they are round as before. Pills and circles stay round: a
+	   squircle would flatten a pill's ends and make a dot a rounded square. */
+	*,
+	::before,
+	::after {
+		corner-shape: squircle;
+	}
+	[class*='rounded-full'] {
+		corner-shape: round;
+	}
 	button:not(:disabled) {
 		@apply cursor-pointer;
 	}

@@ -242,6 +242,8 @@ body:has([data-slot='sidebar'][data-state])::before,
 	border-top: 1px solid var(--border);
 	border-left: 1px solid var(--sidebar-border);
 	border-top-left-radius: var(--title-bar-corner-radius);
+	/* Round, not squircle, to meet the fill's circular mask above. */
+	corner-shape: round;
 }
 
 /* Where the window is narrow, as a phone's or a desktop window zoomed in, the sidebars are sheets
