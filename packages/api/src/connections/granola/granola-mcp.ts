@@ -31,7 +31,7 @@ const userInfoSchema = z.object({sub: z.string(), email: z.string().optional(), 
 export async function getGranolaAccount(accessToken: string): Promise<Result<string, ApiError>> {
 	const info = await httpRequest(`${AUTH_BASE}/oauth2/userinfo`, {headers: {authorization: `Bearer ${accessToken}`}}, {schema: userInfoSchema, timeoutMs: 15_000});
 	if (info.isErr()) {
-		return Err(mcpAuthError(info.error));
+		return Err(mcpAuthError('Granola', info.error));
 	}
 	return Ok(info.value.email?.toLowerCase() ?? info.value.name ?? info.value.sub);
 }

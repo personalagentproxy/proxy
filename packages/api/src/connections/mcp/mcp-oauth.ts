@@ -83,11 +83,11 @@ const tokensSchema = z.object({
 });
 
 /** A server turning a request down is the credential rejected; anything else is the server out of reach. */
-export function mcpAuthError(error: FetchError): ApiError {
+export function mcpAuthError(provider: string, error: FetchError): ApiError {
 	if (error.kind === 'http' && error.status >= 400 && error.status < 500) {
 		return ApiErr.credentialsRejected();
 	}
-	return ApiErr.providerUnreachable(error);
+	return ApiErr.providerFailed(provider, error);
 }
 
 /** Registers Personal Agent Proxy with the server for one sign-in, returning back to `redirectUri`. */
@@ -108,7 +108,7 @@ export async function registerMcpClient(server: McpServer, redirectUri: string):
 		},
 		{schema: registrationSchema, timeoutMs: TIMEOUT_MS},
 	);
-	return registration.map(({client_id}) => client_id).mapErr((error) => ApiErr.providerUnreachable(error));
+	return registration.map(({client_id}) => client_id).mapErr((error) => ApiErr.providerFailed(server.name, error));
 }
 
 /** The server's sign-in page, coming back to `redirectUri` with `state`. */
@@ -137,13 +137,15 @@ async function requestTokens(server: McpServer, clientId: string, params: Record
 		},
 		{schema: tokensSchema, timeoutMs: TIMEOUT_MS},
 	);
-	return tokens.mapErr(mcpAuthError).map((value) => ({
-		clientId,
-		accessToken: value.access_token,
-		// A server may keep the refresh token as it is rather than send a new one.
-		refreshToken: value.refresh_token ?? previousRefreshToken,
-		expiresAt: value.expires_in === undefined ? null : new Date(Date.now() + value.expires_in * 1000).toISOString(),
-	}));
+	return tokens
+		.mapErr((error) => mcpAuthError(server.name, error))
+		.map((value) => ({
+			clientId,
+			accessToken: value.access_token,
+			// A server may keep the refresh token as it is rather than send a new one.
+			refreshToken: value.refresh_token ?? previousRefreshToken,
+			expiresAt: value.expires_in === undefined ? null : new Date(Date.now() + value.expires_in * 1000).toISOString(),
+		}));
 }
 
 /** Trades the code the server sent back for the connection's first tokens. */

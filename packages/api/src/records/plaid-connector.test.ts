@@ -316,6 +316,16 @@ describe('Plaid’s errors', () => {
 		expect((await plaidAccountsConnector.list(accounts, LIST)).unwrapErr().kind).toBe('credentials_rejected');
 		plaid.error = {status: 400, body: {error_type: 'INSTITUTION_ERROR', error_code: 'INSTITUTION_DOWN', error_message: 'down'}};
 		expect((await plaidAccountsConnector.list(accounts, LIST)).unwrapErr().kind).toBe('provider_unreachable');
+		expect(messageOf(await plaidAccountsConnector.list(accounts, LIST))).toBe('The bank isn’t answering Plaid just now (INSTITUTION_DOWN). Try again later.');
+	});
+
+	test('Plaid rate limiting says so, and Plaid failing says its status', async () => {
+		const {plaidAccountsConnector} = await import('./plaid-connector');
+
+		plaid.error = {status: 429, body: {error_type: 'RATE_LIMIT_EXCEEDED', error_code: 'ACCOUNTS_LIMIT', error_message: 'rate limit exceeded'}};
+		expect(messageOf(await plaidAccountsConnector.list(accounts, LIST))).toBe('Plaid is rate limiting requests. Wait a minute before trying again, and make fewer calls to it at once.');
+		plaid.error = {status: 500, body: {error_type: 'API_ERROR', error_code: 'INTERNAL_SERVER_ERROR', error_message: 'unexpected error'}};
+		expect(messageOf(await plaidAccountsConnector.list(accounts, LIST))).toBe('Plaid answered with an error (HTTP 500). Try again in a moment.');
 	});
 });
 

@@ -1,7 +1,7 @@
 import {Err, Result} from 'ts-results-es';
 import {z} from 'zod';
 
-import {ApiErr, type ApiError, Do, parseSchema} from '@proxy/utils';
+import {ApiErr, type ApiError, Do, type FetchError, parseSchema} from '@proxy/utils';
 import {mcpToolSchema, type McpTool} from '@proxy/integrations';
 
 import {checkedRequest} from '../../utils/checked-request';
@@ -72,6 +72,23 @@ function jsonRpcBody(body: string): string {
 
 type Posted = {json: unknown; sessionId: string | null};
 
+// The longest `Retry-After` a 429 is waited out for, once, before the call fails as rate limited.
+const RETRY_WITHIN_MS = 5_000;
+
+// A request sent again once after a 429 with a short `Retry-After`: the server didn't handle it.
+async function retriedOnce(send: () => Promise<Result<Response, FetchError>>): Promise<Result<Response, FetchError>> {
+	const response = await send();
+	if (response.isOk() || response.error.kind !== 'http' || response.error.status !== 429) {
+		return response;
+	}
+	const wait = response.error.retryAfterMs;
+	if (wait === undefined || wait > RETRY_WITHIN_MS) {
+		return response;
+	}
+	await Bun.sleep(wait);
+	return send();
+}
+
 // What a server needs beyond what the sign-in granted, as the spec has it say on a 403:
 // `Bearer error="insufficient_scope", scope="…", error_description="This operation needs the dns.write scope"`.
 const INSUFFICIENT_SCOPE = /error="insufficient_scope"/;
@@ -113,16 +130,18 @@ function post(server: McpEndpoint, accessToken: string | null, session: McpSessi
 		if (session?.sessionId) {
 			headers['mcp-session-id'] = session.sessionId;
 		}
-		const response = await checkedRequest(
-			server.url,
-			{method: 'POST', headers, body: JSON.stringify({jsonrpc: '2.0', ...message})},
-			{parse: 'response', timeoutMs: TIMEOUT_MS, allowStatus: (status) => (status >= 200 && status < 300) || status === 403},
+		const response = await retriedOnce(() =>
+			checkedRequest(
+				server.url,
+				{method: 'POST', headers, body: JSON.stringify({jsonrpc: '2.0', ...message})},
+				{parse: 'response', timeoutMs: TIMEOUT_MS, allowStatus: (status) => (status >= 200 && status < 300) || status === 403},
+			),
 		);
 		if (response.isErr() && response.error.kind === 'http' && response.error.status === 401) {
 			return $(Err(ApiErr.credentialsRejected()));
 		}
 
-		const answer = $(response.mapErr((error) => ApiErr.providerUnreachable(error)));
+		const answer = $(response.mapErr((error) => ApiErr.providerFailed(server.name, error)));
 		if (answer.status === 403) {
 			// Its body is never read, so it is let go, for the connection to be used again.
 			await Result.wrapAsync(async () => answer.body?.cancel());
@@ -133,7 +152,7 @@ function post(server: McpEndpoint, accessToken: string | null, session: McpSessi
 		if (body.trim() === '') {
 			return {json: null, sessionId};
 		}
-		const json = $(Result.wrap((): unknown => JSON.parse(jsonRpcBody(body))).mapErr((cause) => ApiErr.providerUnreachable(cause)));
+		const json = $(Result.wrap((): unknown => JSON.parse(jsonRpcBody(body))).mapErr((cause) => ApiErr.providerFailed(server.name, {kind: 'parse', url: server.url, cause})));
 		return {json, sessionId};
 	});
 }
@@ -142,7 +161,11 @@ function post(server: McpEndpoint, accessToken: string | null, session: McpSessi
 // in the error's own words where it has some, such as a param the tool doesn't take.
 function readResult<T extends {result?: unknown; error?: {message: string}}>(server: McpEndpoint, what: string, schema: z.ZodType<T>, json: unknown): Result<NonNullable<T['result']>, ApiError> {
 	return Do<NonNullable<T['result']>, ApiError>(($) => {
-		const message = $(parseSchema(schema, json).mapErr((error) => ApiErr.providerUnreachable(error)));
+		const parsed = schema.safeParse(json);
+		if (!parsed.success) {
+			return $(Err(ApiErr.providerFailed(server.name, {kind: 'schema', url: server.url, issues: parsed.error.issues})));
+		}
+		const message = parsed.data;
 		if (message.error || message.result === undefined || message.result === null) {
 			const said = message.error?.message.trim();
 			return $(Err(ApiErr.providerUnreachable(new Error(`${server.name}'s ${what} failed: ${said || 'no result'}`), said ? `${server.name} answered with an error: ${said}` : undefined)));
