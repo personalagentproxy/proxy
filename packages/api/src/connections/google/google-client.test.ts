@@ -6,8 +6,8 @@ import type {ApiError, FetchError} from '@proxy/utils';
 
 // The connection's row: its credential, given to the refresh that claims it and replaced by what it saves.
 const row = {credential: null as string | null};
-const claimCredentialRefresh = mock(async () => Ok({credential: row.credential}));
-const endCredentialRefresh = mock(async (_connectionId: string, refreshed: {credential: string} | null) => {
+const claimCredentialRefresh = mock(async () => Ok({credential: row.credential, until: new Date()}));
+const endCredentialRefresh = mock(async (_connectionId: string, _until: Date, refreshed: {credential: string} | null) => {
 	row.credential = refreshed?.credential ?? row.credential;
 	return Ok(undefined);
 });

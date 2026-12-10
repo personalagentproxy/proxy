@@ -70,8 +70,8 @@ function freshFrom<C>(refresher: TokenRefresher<C>, session: Session<C>, stored:
 
 // New tokens, refreshed under a claim on the connection's refresh and saved as the claim is let
 // go. A server finding it claimed tries again every `POLL_MS`, so it goes on with what the claim's
-// holder saved, or refreshes itself once the claim is let go without a save, or lapses. Polling
-// longer than a claim holds finds the connection gone.
+// holder saved, or refreshes itself once the claim is let go without a save, or lapses; one still
+// claimed by others after a claim's length is the provider out of reach.
 function refresh<C>(refresher: TokenRefresher<C>, connectionId: string, session: Session<C>): Promise<Result<string, ApiError>> {
 	return Do(async ($) => {
 		for (let waited = 0; waited <= CLAIM_MS; waited += POLL_MS) {
@@ -79,12 +79,12 @@ function refresh<C>(refresher: TokenRefresher<C>, connectionId: string, session:
 			if (claimed) {
 				const fresh = await freshFrom(refresher, session, claimed.credential);
 				const saved = fresh.isOk() && fresh.value !== claimed.credential ? {credential: fresh.value, previous: claimed.credential} : null;
-				$(await endCredentialRefresh(connectionId, saved));
+				$(await endCredentialRefresh(connectionId, claimed.until, saved));
 				return $(fresh);
 			}
 			await Bun.sleep(POLL_MS);
 		}
-		return $(Err(ApiErr.notFound('connection', connectionId)));
+		return $(Err(ApiErr.providerUnreachable(new Error(`The refresh of connection ${connectionId} stayed claimed`))));
 	});
 }
 

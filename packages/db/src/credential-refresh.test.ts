@@ -44,36 +44,53 @@ describe.skipIf(!databaseUrl)('a claim on a connection’s refresh, against the 
 		}
 	});
 
+	// A claim's credential, and the claim itself, which only it lets go.
+	async function claim(claimMs = 30_000) {
+		return (await claimCredentialRefresh(connectionId, claimMs)).unwrap();
+	}
+
 	test('goes to one server at a time, and is let go saving the refreshed credential only over the one claimed', async () => {
-		const claims = await Promise.all(
-			Array.from({length: 4}, () => claimCredentialRefresh(connectionId, 30_000)),
-		);
-		expect(claims.map((claim) => claim.unwrap())).toContainEqual({credential: 'enc:old'});
-		expect(claims.filter((claim) => claim.unwrap() !== null)).toHaveLength(1);
+		const claims = await Promise.all(Array.from({length: 4}, () => claim()));
+		const held = claims.filter((found) => found !== null);
+		expect(held.map((found) => found.credential)).toEqual(['enc:old']);
 
 		(
-			await endCredentialRefresh(connectionId, {credential: 'enc:new', previous: 'enc:old'})
+			await endCredentialRefresh(connectionId, held[0]!.until, {
+				credential: 'enc:new',
+				previous: 'enc:old',
+			})
 		).unwrap();
-		expect((await claimCredentialRefresh(connectionId, 30_000)).unwrap()).toEqual({
-			credential: 'enc:new',
-		});
+		const next = await claim();
+		expect(next?.credential).toBe('enc:new');
 
 		// A sign-in made meanwhile isn't undone.
 		await db.connection.update({where: {id: connectionId}, data: {credential: 'enc:signed-in'}});
 		(
-			await endCredentialRefresh(connectionId, {credential: 'enc:stale', previous: 'enc:new'})
+			await endCredentialRefresh(connectionId, next!.until, {
+				credential: 'enc:stale',
+				previous: 'enc:new',
+			})
 		).unwrap();
-		expect((await claimCredentialRefresh(connectionId, 30_000)).unwrap()).toEqual({
-			credential: 'enc:signed-in',
-		});
-		(await endCredentialRefresh(connectionId, null)).unwrap();
+		const last = await claim();
+		expect(last?.credential).toBe('enc:signed-in');
+		(await endCredentialRefresh(connectionId, last!.until, null)).unwrap();
 	});
 
-	test('lapses where the server holding it is gone', async () => {
-		expect((await claimCredentialRefresh(connectionId, 50)).unwrap()).not.toBeNull();
-		expect((await claimCredentialRefresh(connectionId, 50)).unwrap()).toBeNull();
+	test('lapses where the server holding it is gone, and one that lapsed never lets go the claim made after it', async () => {
+		const lapsed = await claim(50);
+		expect(await claim(50)).toBeNull();
 		await Bun.sleep(100);
-		expect((await claimCredentialRefresh(connectionId, 30_000)).unwrap()).not.toBeNull();
-		(await endCredentialRefresh(connectionId, null)).unwrap();
+		const after = await claim();
+		expect(after).not.toBeNull();
+
+		(await endCredentialRefresh(connectionId, lapsed!.until, null)).unwrap();
+		expect(await claim()).toBeNull();
+		(await endCredentialRefresh(connectionId, after!.until, null)).unwrap();
+		expect(await claim()).not.toBeNull();
+	});
+
+	test('is not found once the connection is gone', async () => {
+		const result = await claimCredentialRefresh('no-such-connection', 30_000);
+		expect(result.isErr() && result.error.kind).toBe('not_found');
 	});
 });

@@ -1,6 +1,6 @@
-import {Ok, type Result} from 'ts-results-es';
+import {Err, Ok, type Result} from 'ts-results-es';
 
-import {type ApiError, wrapDb} from '@proxy/utils';
+import {ApiErr, type ApiError, Do, wrapDb} from '@proxy/utils';
 import {BUILT_IN_AGENT_PROVIDER} from '@proxy/utils/agent-providers';
 
 import {db} from '.';
@@ -335,32 +335,48 @@ export async function renewConnection(data: {
 	return updated.map(() => undefined);
 }
 
+/** A server's claim on the refresh of a connection's credential: the credential then, and until when it holds. */
+export type CredentialClaim = {credential: string | null; until: Date};
+
 /**
  * Claims the refresh of a connection's credential for `claimMs`, unless another server's claim
- * holds: the credential as it is now, to refresh, or null while another server holds the refresh,
- * or the connection is gone. A claim holds no database connection, so a provider slow to answer
- * holds none either; it lapses by itself where the server holding it is gone.
+ * holds: the claim, or null while another server's holds; not found once the connection is gone.
+ * A claim holds no database connection, so a provider slow to answer holds none either; it lapses
+ * by itself where the server holding it is gone.
  */
 export async function claimCredentialRefresh(
 	connectionId: string,
 	claimMs: number,
-): Promise<Result<{credential: string | null} | null, ApiError>> {
-	const claimed = await wrapDb(
-		() => db.$queryRaw<Array<{credential: string | null}>>`
-			UPDATE "Connection" SET "credentialRefreshingUntil" = now() + ${claimMs}::int * interval '1 millisecond'
-			WHERE "id" = ${connectionId} AND ("credentialRefreshingUntil" IS NULL OR "credentialRefreshingUntil" < now())
-			RETURNING "credential"`,
-	);
-	return claimed.map((rows) => rows[0] ?? null);
+): Promise<Result<CredentialClaim | null, ApiError>> {
+	return Do(async ($) => {
+		const claimed = $(
+			await wrapDb(
+				() => db.$queryRaw<CredentialClaim[]>`
+					UPDATE "Connection" SET "credentialRefreshingUntil" = now() + ${claimMs}::int * interval '1 millisecond'
+					WHERE "id" = ${connectionId} AND ("credentialRefreshingUntil" IS NULL OR "credentialRefreshingUntil" < now())
+					RETURNING "credential", "credentialRefreshingUntil" AS "until"`,
+			),
+		);
+		if (claimed[0]) {
+			return claimed[0];
+		}
+		const exists = $(await wrapDb(() => db.connection.count({where: {id: connectionId}})));
+		if (exists === 0) {
+			return $(Err(ApiErr.notFound('connection', connectionId)));
+		}
+		return null;
+	});
 }
 
 /**
- * Lets a claim on a connection's refresh go, saving the refreshed credential, as not turned down,
- * where there is one: only over `previous`, the credential claimed, so a sign-in made meanwhile
- * isn't undone.
+ * Lets a claim on a connection's refresh go, while it is still this one (`until`) rather than
+ * another server's made once it lapsed, saving the refreshed credential, as not turned down, where
+ * there is one: only over `previous`, the credential claimed, so a sign-in made meanwhile isn't
+ * undone.
  */
 export async function endCredentialRefresh(
 	connectionId: string,
+	until: Date,
 	refreshed: {credential: string; previous: string | null} | null,
 ): Promise<Result<void, ApiError>> {
 	const ended = await wrapDb(() =>
@@ -374,7 +390,7 @@ export async function endCredentialRefresh(
 					]
 				: []),
 			db.connection.updateMany({
-				where: {id: connectionId},
+				where: {id: connectionId, credentialRefreshingUntil: until},
 				data: {credentialRefreshingUntil: null},
 			}),
 		]),

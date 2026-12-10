@@ -14,9 +14,9 @@ const claimCredentialRefresh = mock(async () => {
 		return Ok(null);
 	}
 	row.claimed = true;
-	return Ok({credential: row.credential});
+	return Ok({credential: row.credential, until: new Date()});
 });
-const endCredentialRefresh = mock(async (_connectionId: string, refreshed: {credential: string; previous: string | null} | null) => {
+const endCredentialRefresh = mock(async (_connectionId: string, _until: Date, refreshed: {credential: string; previous: string | null} | null) => {
 	if (refreshed && row.credential === refreshed.previous) {
 		row.credential = refreshed.credential;
 	}
