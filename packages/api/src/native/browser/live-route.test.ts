@@ -175,4 +175,10 @@ describe('the live view’s socket', () => {
 		expect(await openView('/api/orgs/acme/connections/profile-1/browser/live')).toEqual({kind: 'refused', status: 404});
 		expect(await openView('/api/orgs/acme/connections/profile-1/browser/tabs/tab-1/live/more')).toEqual({kind: 'refused', status: 404});
 	});
+
+	test('refuses an address that won’t decode, without anyone signed in, rather than failing the server', async () => {
+		expect(await openView('/api/orgs/%ZZ/connections/profile-1/browser/tabs/tab-1/live', {})).toEqual({kind: 'refused', status: 404});
+		expect(await openView('/api/orgs/acme/connections/profile-1/browser/tabs/%E0%A4%A/live', {})).toEqual({kind: 'refused', status: 404});
+		expect(await openView(LIVE)).toMatchObject({kind: 'message'});
+	});
 });

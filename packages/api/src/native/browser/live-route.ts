@@ -1,7 +1,7 @@
 import type {IncomingMessage} from 'node:http';
 import type {Duplex} from 'node:stream';
 
-import {Err, type Result} from 'ts-results-es';
+import {Err, Result} from 'ts-results-es';
 import {WebSocketServer, type WebSocket} from 'ws';
 
 import {ApiErr, type ApiError, Do} from '@proxy/utils';
@@ -37,13 +37,24 @@ const allowedOrigin = getAllowedOrigin();
 
 type Asked = {org: string; connectionId: string; tabId: string};
 
-// The organization, connection and tab the upgrade is for, where it is the live view's address.
+// The organization, connection and tab the upgrade is for, where it is the live view's address:
+// none where a part of it won't decode, as `%ZZ`, which would otherwise throw where nothing catches
+// it, before anyone is asked who they are.
 function readPath(url: string | undefined): Asked | null {
 	const match = PATH.exec(URL.canParse(url ?? '', 'http://api') ? new URL(url ?? '', 'http://api').pathname : '');
 	if (match === null) {
 		return null;
 	}
-	return {org: decodeURIComponent(match[1] ?? ''), connectionId: decodeURIComponent(match[2] ?? ''), tabId: decodeURIComponent(match[3] ?? '')};
+	const parts = Result.all([decoded(match[1]), decoded(match[2]), decoded(match[3])]);
+	if (parts.isErr()) {
+		return null;
+	}
+	const [org, connectionId, tabId] = parts.value;
+	return {org, connectionId, tabId};
+}
+
+function decoded(part: string | undefined): Result<string, Error> {
+	return Result.wrap<string, Error>(() => decodeURIComponent(part ?? ''));
 }
 
 // The profile the member watches, their own, by the request's origin, session cookie and address.
