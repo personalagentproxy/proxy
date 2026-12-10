@@ -295,6 +295,22 @@ describe.skipIf(!databaseUrl)('blobs, through a drive of Files', () => {
 		expect([fetched.status, fetched.headers.get('content-type'), await fetched.text()]).toEqual([200, 'application/octet-stream', 'x']);
 	});
 
+	test('keeps a blob’s type, by its name, else as it was sent, and sends it as that, shown in place only where nothing in it runs', async () => {
+		async function fetched(name: string | null, type: string | null) {
+			const {url} = await pap('upload', []);
+			const headers = type === null ? undefined : {'content-type': type};
+			const sent = await fetch(`${local(String(url))}${name === null ? '' : `?name=${encodeURIComponent(name)}`}`, {method: 'PUT', body: 'x', headers});
+			const download = await pap('download', [(await sent.json()).blob]);
+			const got = await fetch(local(String(download.url)));
+			return [download.type, got.headers.get('content-type'), got.headers.get('content-disposition')?.split(';')[0], got.headers.get('x-content-type-options')];
+		}
+
+		expect(await fetched(null, 'image/png; name=chart')).toEqual(['image/png', 'image/png', 'inline', 'nosniff']);
+		expect(await fetched('chart.png', 'text/plain;charset=UTF-8')).toEqual(['image/png', 'image/png', 'inline', 'nosniff']);
+		expect(await fetched('logo.svg', null)).toEqual(['image/svg+xml', 'image/svg+xml', 'attachment', 'nosniff']);
+		expect(await fetched(null, 'text/html')).toEqual(['text/html', 'text/html', 'attachment', 'nosniff']);
+	});
+
 	test('hands a blob over to attach to an email, to the agent that made it alone', async () => {
 		const {attachedBlobs} = await import('../records/email-attachments');
 		const {loadRunTarget} = await import('../agent-side/tools');

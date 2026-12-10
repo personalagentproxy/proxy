@@ -10,10 +10,11 @@ import {z} from 'zod';
  * good for an hour, so it needs no session, no token and no particular origin.
  *
  * - `PUT {BLOBS_PATH}/<token>[?name=<file name>]`, from `pap.upload()`: the body, the file as
- *   bytes whatever its `Content-Type`, becomes a new blob of the agent's, called what `name`
- *   says, where it says. Each PUT makes a blob of its own, so a URL takes as many files as are
- *   sent to it in its hour. 200: `blobStoredSchema`. 4xx: `blobRefusedSchema`.
- * - `GET {BLOBS_PATH}/<token>`, from `pap.download(blob)`: the blob's bytes.
+ *   bytes, becomes a new blob of the agent's, called what `name` says, where it says, and of the
+ *   type the name's extension says, else its `Content-Type`. Each PUT makes a blob of its own, so
+ *   a URL takes as many files as are sent to it in its hour. 200: `blobStoredSchema`. 4xx:
+ *   `blobRefusedSchema`.
+ * - `GET {BLOBS_PATH}/<token>`, from `pap.download(blob)`: the blob's bytes, as its type.
  */
 export const BLOBS_PATH = '/api/blobs';
 

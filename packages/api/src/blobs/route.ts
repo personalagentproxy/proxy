@@ -6,6 +6,7 @@ import type {BlobRefused, BlobStored} from '@proxy/contracts/blobs';
 import {getSignedInAgentById} from '@proxy/db/agent';
 
 import {openContent, requestBytes, sendContent, setDownloadHeaders} from '../native/files/content';
+import {isShownImage} from '../native/files/names';
 import {log, serializeError} from '../observability/log';
 import {env} from '../utils/env';
 import {type AgentBlob, type BlobOwner, requireBlob, storeBlob} from './blobs';
@@ -16,8 +17,9 @@ import {type BlobClaims, verifyBlobToken} from './token';
  * sandbox's `pap`: the token in the address is the one credential, so there is no session and no
  * origin check, and the address is never logged (server/middleware/request-logger.ts).
  * - `PUT /api/blobs/:token[?name=]`: the body, read as it comes, counted and hashed as it passes,
- *   becomes a new blob of the token's agent. More than a file may be is refused as it comes.
- * - `GET /api/blobs/:token`: the bytes of the blob the token names.
+ *   becomes a new blob of the token's agent, of the type its `Content-Type` says where the name
+ *   doesn't. More than a file may be is refused as it comes.
+ * - `GET /api/blobs/:token`: the bytes of the blob the token names, as its type.
  */
 
 type Refusal = {status: number; body: BlobRefused};
@@ -72,7 +74,7 @@ function receive(request: Request): Promise<Result<BlobStored, Refusal>> {
 		const owner: BlobOwner = {orgId: claims.orgId, agentId: claims.agentId};
 		$(await requireAgent(owner));
 		const body = $(requestBytes(request).mapErr(fromApiError));
-		const stored = await storeBlob(owner, {name: nameOf(request), type: null}, body);
+		const stored = await storeBlob(owner, {name: nameOf(request), type: request.headers['content-type'] ?? null}, body);
 		if (stored.isErr()) {
 			const {error} = stored;
 			return $(Err(error.kind === 'validation_error' ? refused(413, 'too_large', error.message) : fromApiError(error)));
@@ -108,7 +110,7 @@ function open(request: Request): Promise<Result<{blob: AgentBlob; body: Readable
 	});
 }
 
-/** `GET /api/blobs/:token`: the bytes of the blob the token names, sent to be saved, as a drive's file's are. */
+/** `GET /api/blobs/:token`: the bytes of the blob the token names, sent as a drive's file's are: to be saved, but for a picture a browser shows as it is. */
 export async function handleBlobGetRoute(request: Request, response: Response): Promise<void> {
 	const opened = await open(request);
 	if (opened.isErr()) {
@@ -117,7 +119,8 @@ export async function handleBlobGetRoute(request: Request, response: Response): 
 	}
 	const {blob, body} = opened.value;
 	response.status(200);
-	setDownloadHeaders(response, {name: blob.name ?? blob.id, type: blob.type ?? 'application/octet-stream', size: blob.size}, false);
+	const type = blob.type ?? 'application/octet-stream';
+	setDownloadHeaders(response, {name: blob.name ?? blob.id, type, size: blob.size}, isShownImage(type));
 	const sent = await sendContent(response, body);
 	if (sent.isErr()) {
 		log.warn('A blob fetched failed partway', {blobId: blob.id, ...serializeError(sent.error)});
