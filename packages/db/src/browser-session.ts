@@ -119,12 +119,25 @@ export function createBrowser(
 	return wrapDb(() => db.browserSession.create({data}));
 }
 
-/** Deletes the tab's row where `only` says; whether it did. */
+/**
+ * Deletes the tab's row where `only` says: what it had as it was deleted, what the agent asked and
+ * the thread waiting on it, read in the delete itself, so one that began waiting while the tab was
+ * being closed is told too; `Ok(null)` where nothing was deleted.
+ */
 export function deleteBrowser(
 	browserId: string,
 	only: DeleteIf,
-): Promise<Result<boolean, ApiError>> {
-	return changed(db.browserSession.deleteMany({where: {id: browserId, ...only}}));
+): Promise<Result<HandedBack | null, ApiError>> {
+	return wrapDb(async () => {
+		const [was] = await db.$queryRaw<HandedBack[]>`
+			DELETE FROM "BrowserSession"
+			WHERE "id" = ${browserId}
+			${only.controller === undefined ? Prisma.empty : Prisma.sql`AND "controller" = ${only.controller}::"BrowserController"`}
+			${only.state === undefined ? Prisma.empty : Prisma.sql`AND "state" = ${only.state}::"BrowserState"`}
+			${only.backendRef === undefined ? Prisma.empty : Prisma.sql`AND "backendRef" = ${only.backendRef}`}
+			RETURNING "reason", "wakeThreadId"`;
+		return was ?? null;
+	});
 }
 
 /** Deletes the tabs asleep and unused since `since`; how many. */
@@ -229,7 +242,7 @@ export function waitOnBrowser(
 	);
 }
 
-/** What an agent's tab given back had, as the person had it: what the agent asked, none for one they took, and the thread waiting on it, none for none. */
+/** What an agent's tab given back or closed had, as the person had it: what the agent asked, none for one they took, and the thread waiting on it, none for none. */
 export type HandedBack = Pick<BrowserSessionRow, 'reason' | 'wakeThreadId'>;
 
 /**

@@ -696,6 +696,21 @@ describe('the thread waiting on a tab', () => {
 		expect(woken).toEqual([{threadId: 'sub-agent-3', text: `The person gave tab ${tab} back, which they had taken over to use themselves. ${READ_FIRST}`}]);
 	});
 
+	test('a sub-agent refused a tab the person took while they close it, its sign-ins being saved, is told it is gone', async () => {
+		const tab = await newTab();
+		(await takeAgentsTab(profile, tab)).unwrap();
+		rows.meanwhile.deleteBrowser = async () => (await runBrowserClick(inThread({tab, ref: 12}))).unwrapErr();
+
+		await finish(tab, 'closed');
+		expect(rows.browsers.has(tab)).toBe(false);
+		expect(woken).toEqual([
+			{
+				threadId: 'sub-agent-3',
+				text: `The person closed tab ${tab}, which they had taken over: it is gone, with whatever was in it. Where you still need a tab, open a new one with browser_open {url}, and go on.`,
+			},
+		]);
+	});
+
 	test('an MCP client refused a tab the person took notes nothing', async () => {
 		const tab = await newTab();
 		(await takeAgentsTab(profile, tab)).unwrap();

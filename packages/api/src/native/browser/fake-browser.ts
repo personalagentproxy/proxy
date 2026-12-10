@@ -60,10 +60,10 @@ export function fakeBrowserRows() {
 			await happen('deleteBrowser');
 			const browser = browsers.get(browserId);
 			if (browser === undefined || !deletes(browser, only)) {
-				return Ok(false);
+				return Ok(null);
 			}
 			browsers.delete(browserId);
-			return Ok(true);
+			return Ok({reason: browser.reason, wakeThreadId: browser.wakeThreadId});
 		},
 		deleteBrowsersAsleepSince: async (since: Date) => {
 			const gone = [...browsers.values()].filter((browser) => browser.state === 'asleep' && browser.lastUsedAt < since);

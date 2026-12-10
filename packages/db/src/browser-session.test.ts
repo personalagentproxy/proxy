@@ -142,9 +142,9 @@ describe.skipIf(!databaseUrl)('browser profiles’ browsers, against the databas
 			own.id,
 		]);
 		for (const browser of [first, second, own]) {
-			expect(await close(browser)).toBe(true);
+			expect(await close(browser)).not.toBeNull();
 		}
-		expect(await close(first)).toBe(false);
+		expect(await close(first)).toBeNull();
 	});
 
 	test('an agent’s tab is handed over by that agent alone, given back once, and deleted only as `only` says', async () => {
@@ -153,7 +153,7 @@ describe.skipIf(!databaseUrl)('browser profiles’ browsers, against the databas
 		expect(unwrap(await handOverBrowser(browser.id, 'another-agent', 'Sign in.', null))).toBe(
 			false,
 		);
-		expect(unwrap(await deleteBrowser(browser.id, {controller: 'person'}))).toBe(false);
+		expect(unwrap(await deleteBrowser(browser.id, {controller: 'person'}))).toBeNull();
 		expect(unwrap(await handOverBrowser(browser.id, agentId, 'Sign in.', 'thread-1'))).toBe(true);
 		expect(unwrap(await handOverBrowser(browser.id, agentId, 'Again.', 'thread-2'))).toBe(false);
 		expect(unwrap(await getBrowser(connectionId, browser.id))).toMatchObject({
@@ -173,13 +173,31 @@ describe.skipIf(!databaseUrl)('browser profiles’ browsers, against the databas
 			wakeThreadId: null,
 			unread: true,
 		});
-		expect(unwrap(await deleteBrowser(browser.id, {controller: 'person'}))).toBe(false);
-		expect(unwrap(await deleteBrowser(browser.id, {state: 'asleep'}))).toBe(false);
+		expect(unwrap(await deleteBrowser(browser.id, {controller: 'person'}))).toBeNull();
+		expect(unwrap(await deleteBrowser(browser.id, {state: 'asleep'}))).toBeNull();
 
 		const own = await open(null);
 		expect(unwrap(await handBackBrowser(own.id))).toBeNull();
-		expect(unwrap(await deleteBrowser(own.id, {controller: 'person'}))).toBe(true);
+		expect(unwrap(await deleteBrowser(own.id, {controller: 'person'}))).toEqual({
+			reason: null,
+			wakeThreadId: null,
+		});
 		await close(browser);
+	});
+
+	test('a tab handed over and closed says, in the delete itself, what it asked and the thread waiting on it, even one that began waiting since it was read', async () => {
+		const browser = await open(await agents());
+		unwrap(await handOverBrowser(browser.id, agentId, 'Sign in.', null));
+		const read = unwrap(await getBrowser(connectionId, browser.id));
+		expect(read?.wakeThreadId).toBeNull();
+
+		expect(unwrap(await waitOnBrowser(browser.id, 'thread-late'))).toBe(true);
+		expect(
+			unwrap(
+				await deleteBrowser(browser.id, {controller: 'person', backendRef: browser.backendRef!}),
+			),
+		).toEqual({reason: 'Sign in.', wakeThreadId: 'thread-late'});
+		expect(unwrap(await getBrowser(connectionId, browser.id))).toBeNull();
 	});
 
 	test('an agent’s tab is taken by the person once, asleep or not, with no reason, and given back unread, its clock restarted', async () => {
@@ -300,8 +318,8 @@ describe.skipIf(!databaseUrl)('browser profiles’ browsers, against the databas
 		expect(unwrap(await getBrowser(connectionId, browser.id))).toMatchObject({unread: false});
 
 		// A close of the browser it was in before takes none it is in now.
-		expect(unwrap(await deleteBrowser(browser.id, {backendRef: browser.backendRef!}))).toBe(false);
-		expect(unwrap(await deleteBrowser(browser.id, {backendRef: 'ref-again'}))).toBe(true);
+		expect(unwrap(await deleteBrowser(browser.id, {backendRef: browser.backendRef!}))).toBeNull();
+		expect(unwrap(await deleteBrowser(browser.id, {backendRef: 'ref-again'}))).not.toBeNull();
 	});
 
 	test('the sweeper finds running tabs left unused, and puts one to sleep only while it is still left', async () => {

@@ -280,10 +280,11 @@ function saveRunning(browser: RunningBrowserRow): Promise<Result<TabAt | null, A
 }
 
 // Closes the tab for good where `only` says, with `save`, what its browser changed of the sign-ins
-// saved first; whether it did. An asleep one's sign-ins were saved as it went to sleep. One whose
-// row is gone meanwhile, as another closed it, is left alone; a browser that won't close is closed
-// by its backend at the end of its lifetime.
-function closeTab(browser: BrowserSessionRow, only: DeleteIf, save: boolean): Promise<Result<boolean, ApiError>> {
+// saved first: what its row had as it was deleted, the thread waiting on it among it, or null where
+// it wasn't. An asleep one's sign-ins were saved as it went to sleep. One whose row is gone
+// meanwhile, as another closed it, is left alone; a browser that won't close is closed by its
+// backend at the end of its lifetime.
+function closeTab(browser: BrowserSessionRow, only: DeleteIf, save: boolean): Promise<Result<HandedBack | null, ApiError>> {
 	return Do(async ($) => {
 		if (!isRunning(browser)) {
 			return $(await deleteBrowser(browser.id, {...only, state: 'asleep'}));
@@ -291,11 +292,12 @@ function closeTab(browser: BrowserSessionRow, only: DeleteIf, save: boolean): Pr
 		if (save) {
 			$(await saveRunning(browser));
 		}
-		if (!$(await deleteBrowser(browser.id, {...only, backendRef: browser.backendRef}))) {
-			return false;
+		const had = $(await deleteBrowser(browser.id, {...only, backendRef: browser.backendRef}));
+		if (had === null) {
+			return null;
 		}
 		await destroy(browser);
-		return true;
+		return had;
 	});
 }
 
@@ -455,11 +457,13 @@ export function finishPersonsTab(connection: StoredConnectionRow, browserId: str
 			return $(Err(ApiErr.conflict(NOTHING_TO_SKIP)));
 		}
 		if (end === 'closed' || browser.agentId === null) {
-			if (!$(await closeTab(browser, {controller: 'person'}, true))) {
+			const had = $(await closeTab(browser, {controller: 'person'}, true));
+			if (had === null) {
 				return $(Err(ApiErr.conflict(notPersons($(await getBrowser(connection.id, browserId))) ?? TAB_CLOSED)));
 			}
-			// The thread waiting on it as the person last had it, read before it was closed.
-			await tellWaiting(browser.id, 'closed', browser);
+			// The thread waiting on it as it was closed, one that began waiting while its sign-ins
+			// were saved among them.
+			await tellWaiting(browser.id, 'closed', had);
 			return;
 		}
 		const had = $(await saveAndHandBack(browser));
@@ -671,6 +675,6 @@ export function closeAgentsTab(connection: StoredConnectionRow, user: TabUser, t
 		if (browser.controller === 'person') {
 			return $(Err($(await refusedWhilePersons(browser, user))));
 		}
-		return $(await closeTab(browser, {controller: 'agent'}, true));
+		return $(await closeTab(browser, {controller: 'agent'}, true)) !== null;
 	});
 }
