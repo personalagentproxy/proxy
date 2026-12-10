@@ -177,26 +177,21 @@ export function BrowserPanel({connection, browser}: Props) {
 	return (
 		<div className="flex flex-col gap-3">
 			{outcome && <SuccessLine>{OUTCOMES[outcome]}</SuccessLine>}
-			<div className="flex flex-wrap items-center justify-between gap-2">
-				<p className="min-w-0 flex-1 text-sm text-muted-foreground">
-					{tabs.length === 0
-						? 'Agents browse in this profile signed in wherever you signed in in it, each tab in a browser of its own. Open a tab to sign in to a site, or again where one signed you out: what the browser keeps of each sign-in is saved, encrypted, as you finish. Your passwords are never saved.'
-						: 'Every tab of this profile, each in a browser of its own, asleep once left for 5 minutes. Open one to watch it, take it over, or do what an agent asks of you in it.'}
-				</p>
-				<div className="flex gap-2">
-					{tabs.length > 0 && (
-						<PillButton variant="ghost" disabled={pending !== null} onClick={() => void refresh()}>
-							{pending === 'refreshing' ? 'Refreshing…' : 'Refresh'}
-						</PillButton>
-					)}
-					<PillButton
-						variant={tabs.length === 0 ? 'default' : 'ghost'}
-						disabled={pending !== null}
-						onClick={() => void open()}
-					>
-						{pending === 'opening' ? 'Opening a tab…' : 'Open a tab'}
+			<p className="text-sm text-muted-foreground">
+				{tabs.length === 0
+					? 'Agents browse in this profile signed in wherever you signed in in it, each tab in a browser of its own. Open a tab to sign in to a site, or again where one signed you out: what the browser keeps of each sign-in is saved, encrypted, as you finish. Your passwords are never saved.'
+					: 'Every tab of this profile, each in a browser of its own, asleep once left for 5 minutes. Open one to watch it, take it over, or do what an agent asks of you in it.'}
+			</p>
+			{/* The buttons in a row of their own: Open a tab, the page's main action, first. */}
+			<div className="flex flex-wrap gap-2">
+				<PillButton disabled={pending !== null} onClick={() => void open()}>
+					{pending === 'opening' ? 'Opening a tab…' : 'Open a tab'}
+				</PillButton>
+				{tabs.length > 0 && (
+					<PillButton variant="ghost" disabled={pending !== null} onClick={() => void refresh()}>
+						{pending === 'refreshing' ? 'Refreshing…' : 'Refresh'}
 					</PillButton>
-				</div>
+				)}
 			</div>
 			{error && shownId === null && <p className="text-sm text-destructive">{error}</p>}
 			{tabs.length > 0 && (
@@ -229,8 +224,9 @@ export function BrowserPanel({connection, browser}: Props) {
 	);
 }
 
-// A tab in the list: its name, where it stands with what follows, and its site, opening it over
-// the page. One waiting for the person is marked as needing them.
+// A tab in the list, on one line: its name, where it stands with what follows, quieter and cut
+// short first, and its site, opening it over the page. One waiting for the person is marked as
+// needing them.
 function TabRow({tab, onOpen}: {tab: BrowserTabView; onOpen: () => void}) {
 	const status = tabStatus(tab);
 	const host = tabHost(tab);
@@ -238,13 +234,15 @@ function TabRow({tab, onOpen}: {tab: BrowserTabView; onOpen: () => void}) {
 		<Row
 			onClick={onOpen}
 			icon={<StatusDot kind={status.kind} asleep={tab.asleep} />}
-			title={tabName(tab)}
-			subtitle={
-				<span data-status={status.kind}>
-					<span className={cn(status.kind === 'waiting' && 'font-medium text-attention')}>
-						{status.label}
+			title={
+				<span className="flex min-w-0 items-baseline gap-2">
+					<span className="max-w-3/5 shrink-0 truncate">{tabName(tab)}</span>
+					<span data-status={status.kind} className="min-w-0 truncate text-muted-foreground">
+						<span className={cn(status.kind === 'waiting' && 'font-medium text-attention')}>
+							{status.label}
+						</span>
+						{status.detail !== null && ` · ${status.detail}`}
 					</span>
-					{status.detail !== null && ` · ${status.detail}`}
 				</span>
 			}
 			cells={

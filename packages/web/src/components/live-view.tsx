@@ -14,12 +14,13 @@ import {
 	useRef,
 	useState,
 	type FormEvent,
+	type ReactNode,
 	type KeyboardEvent,
 	type PointerEvent,
 } from 'react';
 import {Result} from 'ts-results-es';
 import {IconButton} from '@/components/icon-button';
-import {DEFAULT_VIEWPORT, stageWidth, type Viewport} from '@/lib/live-stage';
+import {DEFAULT_VIEWPORT, popupWidth, TOP_BAR, type Viewport} from '@/lib/live-stage';
 
 type Props = {
 	org: string;
@@ -33,6 +34,8 @@ type Props = {
 	onControl?: (by: LiveViewController) => void;
 	// The person pressed the view while only watching it, which sends nothing.
 	onWatchedPress?: () => void;
+	// What goes at the end of the address bar, such as the popup's own buttons.
+	trailing?: ReactNode;
 };
 
 // Opening the socket, the first time or again after it was lost; open; ended by the api, with why;
@@ -44,8 +47,6 @@ type Status =
 	| {kind: 'ended'; message: string}
 	| {kind: 'failed'};
 
-// The address bar's height, over the picture, in the frame's.
-const ADDRESS_BAR = '2.5rem';
 // Sockets that never opened, in a row, before the view gives up; and the longest wait between them.
 const MAX_FAILURES = 5;
 const MAX_RETRY_MS = 10_000;
@@ -91,8 +92,8 @@ function pointOn(
 }
 
 // A tab of a browser profile's browser as the api streams it (`@proxy/contracts/live-view`), its
-// popups in its place until they close: drawn on a canvas under its address bar, as large as fits
-// the stage it is on at the browser's shape, with the person's pointer, wheel and keys sent back at
+// popups in its place until they close: drawn on a canvas under its address bar, as wide as a tab's
+// popup is at the browser's shape, edge to edge, with the person's pointer, wheel and keys sent back at
 // the browser's pixels while the api says the tab is theirs to drive. While an agent drives it, or
 // before the api has said, it is only watched: nothing is sent, the page under it scrolls as any,
 // and a press is told to whoever shows it, to say how to drive it. Keys go to a hidden text area
@@ -106,6 +107,7 @@ export function LiveView({
 	onEnded,
 	onControl,
 	onWatchedPress,
+	trailing,
 }: Props) {
 	const canvas = useRef<HTMLCanvasElement>(null);
 	const keys = useRef<HTMLTextAreaElement>(null);
@@ -405,13 +407,10 @@ export function LiveView({
 	const open = status.kind === 'open';
 	const yours = open && control === 'person';
 	return (
-		<div
-			className="flex max-h-full flex-col overflow-hidden rounded-xl border border-border bg-muted focus-within:border-ring"
-			style={{width: stageWidth(viewport, ADDRESS_BAR)}}
-		>
+		<div className="flex flex-col bg-muted" style={{width: popupWidth(viewport)}}>
 			<div
 				className="flex shrink-0 items-center gap-1 border-b border-border bg-background px-2"
-				style={{height: ADDRESS_BAR}}
+				style={{height: TOP_BAR}}
 			>
 				{HISTORY.map(({action, label, Icon}) => (
 					<IconButton
@@ -441,6 +440,7 @@ export function LiveView({
 						}}
 					/>
 				</form>
+				{trailing}
 			</div>
 			<div className="relative min-h-0">
 				<canvas

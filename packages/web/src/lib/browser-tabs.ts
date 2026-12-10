@@ -73,3 +73,9 @@ export function orderTabs(tabs: BrowserTabView[]): BrowserTabView[] {
 		.sort((a, b) => rank(a.tab) - rank(b.tab) || b.index - a.index)
 		.map(({tab}) => tab);
 }
+
+/**
+ * A ghost button's fill under the pointer on a surface tinted as needing the person: a deeper shade
+ * of the tint, where the app's grey would look cut out of it.
+ */
+export const ON_ATTENTION = 'hover:bg-attention/15 dark:hover:bg-attention/20';

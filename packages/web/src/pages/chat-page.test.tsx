@@ -1321,7 +1321,7 @@ describe('ChatPage', () => {
 			expect(log.querySelector('.text-attention, .bg-attention')).toBeNull();
 		});
 
-		test('one handed to the person needs them, with what the agent asked, Take over, Done and Skip', async () => {
+		test('one handed to the person is what the agent asked, tinted as needing them, with Skip and Take over', async () => {
 			renderChatPage({views: {general: chat(general, booking, {tabs: [waiting]})}});
 
 			const log = await screen.findByLabelText('Chat');
@@ -1330,19 +1330,19 @@ describe('ChatPage', () => {
 			expect(card.getAttribute('aria-describedby')).toBe(
 				within(card).getByText('Sign in to the booking site, then press Done.').id,
 			);
-			expect(within(card).getByText('Needs you').className).toContain('text-attention');
-			expect(within(card).getByText('Sign in · tables.example.com')).toBeTruthy();
+			expect(card.className).toContain('bg-attention');
+			expect(within(card).queryByText(/Needs you|tables\.example\.com/)).toBeNull();
 			expect(
 				within(card)
 					.getAllByRole('button')
 					.map((button) => button.textContent),
-			).toEqual(['Skip', 'Done', 'Take over']);
+			).toEqual(['Skip', 'Take over']);
 		});
 
-		test('Done gives it back, Skip and Done held back meanwhile, and the card shows the tab as it is after', async () => {
+		test('Skip gives it back without doing it, by its own route, held back meanwhile, and the card shows the tab as it is after', async () => {
 			let answer: (response: Response) => void = () => undefined;
 			answering((url, init) =>
-				url.endsWith('/tabs/tab-2/done') && init?.method === 'POST'
+				url.endsWith('/tabs/tab-2/skip') && init?.method === 'POST'
 					? new Promise<Response>((resolve) => {
 							answer = resolve;
 						})
@@ -1353,12 +1353,11 @@ describe('ChatPage', () => {
 				name: 'Needs you',
 			});
 
-			fireEvent.click(within(card).getByRole('button', {name: 'Done'}));
-			const giving = await within(card).findByRole('button', {name: 'Giving it back…'});
-			expect(giving.hasAttribute('disabled')).toBe(true);
-			expect(within(card).getByRole('button', {name: 'Skip'}).hasAttribute('disabled')).toBe(true);
+			fireEvent.click(within(card).getByRole('button', {name: 'Skip'}));
+			const skipping = await within(card).findByRole('button', {name: 'Skipping…'});
+			expect(skipping.hasAttribute('disabled')).toBe(true);
 			expect(fetchMock).toHaveBeenCalledWith(
-				'/api/orgs/acme/connections/profile-1/browser/tabs/tab-2/done',
+				'/api/orgs/acme/connections/profile-1/browser/tabs/tab-2/skip',
 				expect.objectContaining({method: 'POST'}),
 			);
 
@@ -1372,26 +1371,6 @@ describe('ChatPage', () => {
 			await waitFor(() =>
 				expect(cards(log)).toEqual([['working', 'Sign inBrowsing · tables.example.comOpen']]),
 			);
-		});
-
-		test('Skip gives it back without doing it, by its own route', async () => {
-			renderChatPage({views: {general: chat(general, booking, {tabs: [waiting]})}});
-			const card = within(await screen.findByLabelText('Chat')).getByRole('region', {
-				name: 'Needs you',
-			});
-			served.general = chat(general, booking, {
-				tabs: [{...waiting, controller: 'agent', reason: null}],
-			});
-
-			fireEvent.click(within(card).getByRole('button', {name: 'Skip'}));
-			await waitFor(() =>
-				expect(fetchMock).toHaveBeenCalledWith(
-					'/api/orgs/acme/connections/profile-1/browser/tabs/tab-2/skip',
-					expect.objectContaining({method: 'POST'}),
-				),
-			);
-			const log = screen.getByLabelText('Chat');
-			await waitFor(() => expect(cards(log)[0]?.[0]).toBe('working'));
 		});
 
 		test('a step the api refuses says why on its card', async () => {
@@ -1436,7 +1415,7 @@ describe('ChatPage', () => {
 
 			const card = within(log).getByRole('region', {name: 'Needs you'});
 			fireEvent.click(within(card).getByRole('button', {name: 'Take over'}));
-			expect(await screen.findByText('You’re in control')).toBeTruthy();
+			expect(await screen.findByText(/asks you:$/)).toBeTruthy();
 			expect(popup().getByRole('button', {name: 'Done'})).toBeTruthy();
 			expect(popup().getByRole('button', {name: 'Skip'})).toBeTruthy();
 		});

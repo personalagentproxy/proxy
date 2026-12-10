@@ -1054,9 +1054,7 @@ describe('ConnectionPage', () => {
 	test('a tab the person took is given back, its popup going on watching it', async () => {
 		let current = [takenTab];
 		renderProfile(() => ({tabs: current}), linkTo('tab-6'));
-		expect(
-			await screen.findByText(/The agent does nothing in this tab until you give it back/),
-		).toBeDefined();
+		expect(await screen.findByText(/The agent waits until you give it back/)).toBeDefined();
 		expect(popup().queryByRole('button', {name: 'Done'})).toBeNull();
 
 		current = [{...takenTab, controller: 'agent'}];
@@ -1087,7 +1085,6 @@ describe('ConnectionPage', () => {
 		expect(
 			popup().getByText('The cart holds 2 items, $34.10 in all: place the order.'),
 		).toBeDefined();
-		expect(popup().getByText('You’re in control')).toBeDefined();
 		expect(popup().getByRole('button', {name: 'Close tab'})).toBeDefined();
 
 		current = [{...handedTab, controller: 'agent', reason: null}];
@@ -1101,7 +1098,7 @@ describe('ConnectionPage', () => {
 	test('a tab handed over can be skipped instead, given back without doing it, closing its popup', async () => {
 		let current = [handedTab];
 		renderProfile(() => ({tabs: current}), linkTo('tab-2'));
-		expect(await screen.findByText(/Or\s+Skip it, and the agent goes on without it/)).toBeDefined();
+		expect(await screen.findByText('“Order the blue socks” asks you:')).toBeDefined();
 
 		current = [{...handedTab, controller: 'agent', reason: null}];
 		expect(
@@ -1122,7 +1119,7 @@ describe('ConnectionPage', () => {
 	test('the person’s own tab is finished with Done, saving their sign-ins and closing it', async () => {
 		let current = [ownTab];
 		renderProfile(() => ({tabs: current}), linkTo('tab-1'));
-		expect(await screen.findByText(/your sign-ins are saved as the tab closes/)).toBeDefined();
+		expect(await screen.findByText(/then press Done to save your sign-ins/)).toBeDefined();
 		expect(popup().getByText('Your tab')).toBeDefined();
 		expect(popup().queryByRole('button', {name: 'Close tab'})).toBeNull();
 		expect(popup().queryByRole('button', {name: 'Take control'})).toBeNull();

@@ -321,7 +321,6 @@ export function Conversation({
 					busy={steps.pending !== null}
 					error={steps.error?.tabId === tab.id ? steps.error.message : null}
 					onOpen={() => steps.show(tab)}
-					onGiveBack={() => void steps.giveBack(tab)}
 					onSkip={() => void steps.skip(tab)}
 				/>
 			</div>
