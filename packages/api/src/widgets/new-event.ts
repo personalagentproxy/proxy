@@ -18,12 +18,12 @@ export function handleCreateEventRoute(request: AuthenticatedRequest): Promise<R
 	return Do(async ($) => {
 		const body = $(parseSchema(newEventBodySchema, request.body));
 		const viewer = $(await requireViewer(request));
-		const values = {title: body.title, start: body.start, end: body.end, location: body.location, guests: body.guests.join(', ')};
+		const values = {title: body.title, start: body.start, end: body.end, location: body.location, guests: body.guests.join(', '), meet: body.meet ? 'Yes' : ''};
 		const written = Object.keys(values).filter((key) => key !== 'guests' || body.guests.length > 0);
 		const source = $(await requireWritable(viewer, body.connectionId, 'events', 'create', written));
 		const create = $(requirePresent(source.connector.create, ApiErr.forbidden()));
 		const made = $(await create(source, values, body.calendarId));
 		await afterWrite({viewer, source, action: 'create', title: made.values.title ?? body.title, parent: body.calendarId});
-		return {title: made.values.title ?? body.title, link: made.url ?? null};
+		return {title: made.values.title ?? body.title, link: made.url ?? null, meeting: made.values.meeting || null};
 	});
 }

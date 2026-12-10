@@ -133,6 +133,8 @@ export const newEventBodySchema = z.object({
 	end: z.iso.datetime({offset: true}),
 	location: z.string().trim().max(500).default(''),
 	guests: z.array(z.email()).max(100).default([]),
+	/** A new Google Meet for it. */
+	meet: z.boolean().default(false),
 });
 
 export type NewEvent = z.input<typeof newEventBodySchema>;
@@ -155,8 +157,12 @@ export const eventChangeBodySchema = z.object({
 
 export type EventChange = z.input<typeof eventChangeBodySchema>;
 
-/** The answer to `POST` and `PUT widgets/events`: the event as it was made or changed. */
-export const madeEventSchema = z.object({title: z.string(), link: z.string().nullable()});
+/** The answer to `POST` and `PUT widgets/events`: the event as it was made or changed, and its video call's address. */
+export const madeEventSchema = z.object({
+	title: z.string(),
+	link: z.string().nullable(),
+	meeting: z.string().nullable(),
+});
 
 export type MadeEvent = z.infer<typeof madeEventSchema>;
 

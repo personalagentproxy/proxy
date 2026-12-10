@@ -1697,6 +1697,14 @@ const google: Integration = {
 				// Everyone invited but the account itself and the rooms booked, by their addresses.
 				{key: 'guests', label: 'Guests', type: 'email', action: 'inviteGuests'},
 				{key: 'description', label: 'Description', type: 'longtext'},
+				{
+					key: 'meet',
+					label: 'Google Meet',
+					type: 'select',
+					options: ['Yes', 'No'],
+					description:
+						'Yes adds a new Google Meet to an event without a video call, its link then in meeting',
+				},
 				// Each guest's answer, one a line: "Sam Lee <sam@example.com>: Accepted".
 				{key: 'answers', label: 'Guests’ answers', type: 'longtext', system: true},
 				// The account's own answer, on an event someone else invited it to.

@@ -457,8 +457,14 @@ describe('google', () => {
 			'location',
 			'guests',
 			'description',
+			'meet',
 		]);
 		expect(create?.inputSchema.properties?.guests?.description).toContain('Invite guests');
+		expect(create?.inputSchema.properties?.meet).toMatchObject({
+			type: 'string',
+			enum: ['Yes', 'No'],
+		});
+		expect(create?.inputSchema.properties?.meet?.description).toContain('Google Meet');
 		const update = findTool(google, 'events_update');
 		expect(update?.kind === 'update' ? update.where : null).toEqual({
 			field: 'kind',

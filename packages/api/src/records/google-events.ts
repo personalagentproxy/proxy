@@ -1,3 +1,5 @@
+import {randomUUID} from 'node:crypto';
+
 import {Err, Ok, type Result} from 'ts-results-es';
 import {z} from 'zod';
 
@@ -52,6 +54,8 @@ import {readPageToken, writePageToken} from './page-token';
  * An event's guests are told by Google of everything done to it: an event made or changed while it
  * has guests sends them Google's invitation or update, and one without them tells no one. Answering
  * an invitation tells its organizer. Events are never deleted here.
+ *
+ * An event made, or one without a video call, gets a new Google Meet where `meet` is Yes.
  *
  * What is new for a watch on the account is every event made, changed or cancelled since the last
  * look, in the calendars Google Calendar shows, by the time Google says it was changed.
@@ -196,6 +200,7 @@ function eventValues(event: GoogleEvent): RecordValues {
 		response: responseOf(event),
 		organizer: event.organizer?.self ? '' : named(event.organizer ?? {}),
 		repeats: event.recurringEventId ? 'Yes' : '',
+		meet: event.hangoutLink ? 'Yes' : '',
 		meeting: meetingOf(event),
 	};
 }
@@ -423,6 +428,13 @@ function optional(text: string | undefined): string | undefined {
 	return text?.trim() ? text : undefined;
 }
 
+function newMeet(calendar: GoogleCalendar): Result<EventWrite['conferenceData'], ApiError> {
+	if (calendar.conferenceProperties?.allowedConferenceSolutionTypes?.includes('hangoutsMeet') === false) {
+		return Err(ApiErr.validationError('Google Meet is turned off for this calendar, as a Google Workspace admin can do'));
+	}
+	return Ok({createRequest: {requestId: randomUUID(), conferenceSolutionKey: {type: 'hangoutsMeet'}}});
+}
+
 /** An event in the calendar given, or the primary one; Google invites its guests where it has any. */
 function createEvent(target: RecordTarget, values: RecordValues, parent: string | null): Promise<Result<DataRecord, ApiError>> {
 	return callGoogle(target.connection, (token) =>
@@ -436,6 +448,7 @@ function createEvent(target: RecordTarget, values: RecordValues, parent: string 
 				location: optional(values.location),
 				...times,
 				...(guests.length > 0 ? {attendees: withGuests(null, guests)} : {}),
+				...(values.meet === 'Yes' ? {conferenceData: $(newMeet(calendar))} : {}),
 			};
 			const made = $(await insertEvent(token, calendar.id, event, guests.length > 0 ? 'all' : 'none'));
 			return eventRecord(calendar.id, made);
@@ -445,8 +458,8 @@ function createEvent(target: RecordTarget, values: RecordValues, parent: string 
 
 /**
  * Changes what was written differently: the title, description and location, the times, an end
- * kept moving with its start, and the guests. Google tells the guests of an event that has any,
- * before the change or after it.
+ * kept moving with its start, the guests, and a Google Meet asked for. Google tells the guests of
+ * an event that has any, before the change or after it.
  */
 function updateEvent(target: RecordTarget, recordId: string, values: RecordValues): Promise<Result<DataRecord, ApiError>> {
 	return callGoogle(target.connection, (token) =>
@@ -472,6 +485,9 @@ function updateEvent(target: RecordTarget, recordId: string, values: RecordValue
 			const guests = $(parseGuests(values.guests ?? ''));
 			if (!sameGuests(had, guests)) {
 				changes.attendees = withGuests(event, guests);
+			}
+			if (values.meet === 'Yes' && meetingOf(event) === '') {
+				changes.conferenceData = $(newMeet($(await requireCalendar(token, ref.calendarId))));
 			}
 			if (Object.keys(changes).length === 0) {
 				return eventRecord(ref.calendarId, event);

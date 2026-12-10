@@ -103,6 +103,11 @@ const FOCUS = {
 
 type Request = {method: string; url: URL; body: string};
 
+// An event written as Google answers it, with the Google Meet it asked for made.
+function withMeet(event: {conferenceData?: object}): object {
+	return event.conferenceData ? {...event, hangoutLink: 'https://meet.google.com/new-meet-ing'} : event;
+}
+
 const google = {requests: [] as Request[], answer: (_request: Request): Response | null => null};
 
 const EVENTS: Record<string, object> = {ev1: FOCUS, ev2: PLANNING, ev3: OFFSITE};
@@ -127,7 +132,7 @@ spyOn(globalThis, 'fetch').mockImplementation((async (input: string | URL | Requ
 		return Response.json({items: [FOCUS, PLANNING], nextPageToken: 'google-page-2'});
 	}
 	if (path.endsWith('/events') && request.method === 'POST') {
-		return Response.json({id: 'ev9', status: 'confirmed', organizer: {self: true}, ...JSON.parse(request.body)});
+		return Response.json({id: 'ev9', status: 'confirmed', organizer: {self: true}, ...withMeet(JSON.parse(request.body))});
 	}
 	const id = path.split('/').at(-1) ?? '';
 	const event = EVENTS[id];
@@ -135,7 +140,7 @@ spyOn(globalThis, 'fetch').mockImplementation((async (input: string | URL | Requ
 		return Response.json({error: {code: 404, message: 'Not Found'}}, {status: 404});
 	}
 	if (request.method === 'PATCH') {
-		return Response.json({...event, ...JSON.parse(request.body)});
+		return Response.json({...event, ...withMeet(JSON.parse(request.body))});
 	}
 	return Response.json(event);
 }) as typeof fetch);
@@ -233,6 +238,7 @@ describe('opening', () => {
 			response: 'Needs action',
 			organizer: 'Sam Lee <sam@example.com>',
 			repeats: 'Yes',
+			meet: 'Yes',
 			meeting: 'https://meet.google.com/abc-defg-hij',
 		});
 		expect(record.url).toBe('https://www.google.com/calendar/event?eid=ev2');
@@ -242,7 +248,7 @@ describe('opening', () => {
 		const {eventsConnector} = await import('./google-events');
 		const record = (await eventsConnector.get(target, 'alex@example.com:ev3')).unwrap();
 
-		expect(record.values).toMatchObject({start: '2026-10-20', end: '2026-10-21', response: '', organizer: ''});
+		expect(record.values).toMatchObject({start: '2026-10-20', end: '2026-10-21', response: '', organizer: '', meet: '', meeting: ''});
 	});
 
 	test('a calendar opens as one, and an event that is gone or an id that is no event is not found', async () => {
@@ -254,7 +260,7 @@ describe('opening', () => {
 	});
 });
 
-const BLANK = {title: '', start: '', end: '', location: '', guests: '', description: ''};
+const BLANK = {title: '', start: '', end: '', location: '', guests: '', description: '', meet: ''};
 
 describe('creating', () => {
 	test('an event without guests goes in the calendar given, on its clock, an hour long, telling no one', async () => {
@@ -299,6 +305,29 @@ describe('creating', () => {
 		const insert = google.requests.find((request) => request.method === 'POST');
 		expect(insert?.url.searchParams.get('sendUpdates')).toBe('all');
 		expect(JSON.parse(insert?.body ?? '').attendees).toEqual([{email: 'sam@example.com'}, {email: 'lee@example.com'}]);
+	});
+
+	test('a Google Meet asked for is made by Google with the event, a new request each time', async () => {
+		const {eventsConnector} = await import('./google-events');
+		const record = (await eventsConnector.create(target, {...BLANK, title: 'Pricing review', start: '2026-10-15T14:00', meet: 'Yes'}, null)).unwrap();
+		await eventsConnector.create(target, {...BLANK, title: 'Pricing review, again', start: '2026-10-16T14:00', meet: 'Yes'}, null);
+
+		const [insert, again] = google.requests.filter((request) => request.method === 'POST');
+		expect(insert?.url.searchParams.get('conferenceDataVersion')).toBe('1');
+		const asked = JSON.parse(insert?.body ?? '').conferenceData;
+		expect(asked).toEqual({createRequest: {requestId: expect.any(String), conferenceSolutionKey: {type: 'hangoutsMeet'}}});
+		expect(JSON.parse(again?.body ?? '').conferenceData.createRequest.requestId).not.toBe(asked.createRequest.requestId);
+		expect(record.values).toMatchObject({meet: 'Yes', meeting: 'https://meet.google.com/new-meet-ing'});
+	});
+
+	test('a Google Meet is refused before the event is made where the calendar has Meet off', async () => {
+		const {eventsConnector} = await import('./google-events');
+		google.answer = (request) => (request.url.pathname.includes('/calendarList/') ? Response.json({...PRIMARY, conferenceProperties: {allowedConferenceSolutionTypes: ['eventNamedHangout']}}) : null);
+
+		expect(messageOf(await eventsConnector.create(target, {...BLANK, title: 'Standup', start: '2026-10-15T09:00', meet: 'Yes'}, null))).toBe(
+			'Google Meet is turned off for this calendar, as a Google Workspace admin can do',
+		);
+		expect(google.requests.filter((request) => request.method === 'POST')).toEqual([]);
 	});
 
 	test('a time Google would not take, a missing start or a day with a time is refused before Google is asked', async () => {
@@ -353,6 +382,26 @@ describe('editing', () => {
 				{email: 'kim@example.com'},
 			],
 		});
+	});
+
+	test('a Google Meet asked for is added to an event without a video call', async () => {
+		const {eventsConnector} = await import('./google-events');
+		const before = (await eventsConnector.get(target, 'alex@example.com:ev1')).unwrap();
+		const record = (await eventsConnector.update(target, 'alex@example.com:ev1', {...before.values, meet: 'Yes'})).unwrap();
+
+		const patch = google.requests.find((request) => request.method === 'PATCH');
+		expect(JSON.parse(patch?.body ?? '')).toEqual({conferenceData: {createRequest: {requestId: expect.any(String), conferenceSolutionKey: {type: 'hangoutsMeet'}}}});
+		expect(record.values.meeting).toBe('https://meet.google.com/new-meet-ing');
+	});
+
+	test('an event with a video call of another kind gets no Google Meet', async () => {
+		const {eventsConnector} = await import('./google-events');
+		const zoom = {...FOCUS, conferenceData: {entryPoints: [{entryPointType: 'video', uri: 'https://zoom.example.com/j/1'}]}};
+		google.answer = (request) => (request.method === 'GET' && request.url.pathname.endsWith('/ev1') ? Response.json(zoom) : null);
+		const before = (await eventsConnector.get(target, 'alex@example.com:ev1')).unwrap();
+		await eventsConnector.update(target, 'alex@example.com:ev1', {...before.values, meet: 'Yes'});
+
+		expect(google.requests.filter((request) => request.method === 'PATCH')).toEqual([]);
 	});
 
 	test('nothing written differently sends nothing', async () => {

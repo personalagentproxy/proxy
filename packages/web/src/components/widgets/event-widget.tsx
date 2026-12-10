@@ -1,4 +1,5 @@
 import {CalendarIcon, ClockIcon, MapPinIcon} from 'lucide-react';
+import {Checkbox} from '@proxy/ui/components/checkbox';
 import type {Intent} from '@/client/intent-client';
 import {createEvent, type Agenda} from '@/client/widgets-client';
 import {ConnectWidget} from '@/components/widgets/connect-widget';
@@ -79,6 +80,7 @@ export function EventWidget({
 	const [edited, setTitle] = useSuggested(
 		title ?? (firstNames.length > 0 ? `${firstNames.join(', ')} and me` : 'New meeting'),
 	);
+	const [meet, setMeet] = useState(false);
 	const [status, setStatus] = useWriteStatus(typed);
 
 	if (agenda.data?.sources.length === 0) {
@@ -112,16 +114,20 @@ export function EventWidget({
 			end: time.end.toISOString(),
 			location,
 			guests: invited,
+			meet,
 		}).then((result) => {
 			if (result.isErr()) {
 				setStatus({kind: 'failed', message: writeErrorMessage(result.error)});
 				return;
 			}
 			useAgenda.clear();
+			const {link, meeting} = result.value;
+			const made = invited.length > 0 ? 'Invite sent' : 'Event created';
 			setStatus({
 				kind: 'done',
-				message: invited.length > 0 ? 'Invite sent' : 'Event created',
-				link: result.value.link,
+				message: meet && !meeting ? `${made}, but Google gave it no Meet link` : made,
+				link,
+				...(meeting ? {call: meeting} : {}),
 			});
 		});
 	};
@@ -167,6 +173,12 @@ export function EventWidget({
 						)}
 					</DetailRow>
 					<DetailRow icon={MapPinIcon}>{location || <Missing>No location</Missing>}</DetailRow>
+					<DetailRow
+						as="label"
+						lead={<Checkbox checked={meet} onCheckedChange={(checked) => setMeet(checked)} />}
+					>
+						Add Google Meet
+					</DetailRow>
 					{options.length > 1 && (
 						<DetailRow icon={CalendarIcon}>
 							<WidgetSelect
@@ -177,13 +189,10 @@ export function EventWidget({
 							/>
 						</DetailRow>
 					)}
-					<ul className="flex flex-col gap-2" aria-label="Guests">
-						<li className="flex items-center gap-3">
-							<Avatar name="Me" />
-							<span>
-								Me <span className="text-muted-foreground">· organizer</span>
-							</span>
-						</li>
+					<ul className="flex flex-col gap-3" aria-label="Guests">
+						<DetailRow as="li" lead={<Avatar name="Me" />}>
+							Me <span className="text-muted-foreground">· organizer</span>
+						</DetailRow>
 						{guests.map((guest) => (
 							<GuestRow
 								key={guest.name}
@@ -211,8 +220,7 @@ export function GuestRow({
 }) {
 	const shown = guest.person?.name ?? guest.name;
 	return (
-		<li className="flex min-w-0 items-center gap-3">
-			<Avatar name={shown} />
+		<DetailRow as="li" lead={<Avatar name={shown} />}>
 			{guest.matches.length > 1 && guest.person ? (
 				<WidgetSelect
 					label={`Which ${guest.name}`}
@@ -224,14 +232,14 @@ export function GuestRow({
 					onChange={onChoose}
 				/>
 			) : (
-				<span className="min-w-0 truncate">
+				<>
 					{shown}{' '}
 					<span className="text-muted-foreground">
 						· {guest.address ?? (loading ? 'looking…' : 'not in your contacts, not invited')}
 					</span>
-				</span>
+				</>
 			)}
-		</li>
+		</DetailRow>
 	);
 }
 

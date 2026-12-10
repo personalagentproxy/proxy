@@ -25,7 +25,7 @@ function AgentPicker({
 	if (personas.length < 2) {
 		// Where the picker's name would be, as Chat's model is where it can't be changed.
 		return (
-			<span className="flex min-w-0 items-center gap-1.5 px-1.5">
+			<span className="flex min-w-0 items-center gap-1.5">
 				<Head look={persona.look} color={persona.color} size={16} className="shrink-0" />
 				<span className="truncate text-foreground">{persona.name}</span>
 			</span>

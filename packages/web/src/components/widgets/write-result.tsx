@@ -20,6 +20,14 @@ export function WriteResult({status}: {status: WriteStatus}) {
 						</a>
 					</>
 				)}
+				{status.call && (
+					<>
+						{' · '}
+						<a href={status.call} target="_blank" rel="noreferrer" className="underline">
+							{status.call.replace(/^https:\/\//, '')}
+						</a>
+					</>
+				)}
 			</span>
 		);
 	}

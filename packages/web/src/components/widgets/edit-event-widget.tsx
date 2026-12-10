@@ -1,4 +1,4 @@
-import {CalendarIcon, ClockIcon, MapPinIcon} from 'lucide-react';
+import {CalendarIcon, ClockIcon, MapPinIcon, UsersIcon} from 'lucide-react';
 import {useState} from 'react';
 import type {Intent} from '@/client/intent-client';
 import {editEvent, type AgendaEvent, type EventChange} from '@/client/widgets-client';
@@ -227,19 +227,18 @@ export function EditEventWidget({
 								)}
 								{location || <Missing>No location</Missing>}
 							</DetailRow>
-							<ul className="flex flex-col gap-2" aria-label="Guests">
+							<ul className="flex flex-col gap-3" aria-label="Guests">
 								{had.map((guest) => (
-									<li key={guest} className="flex min-w-0 items-center gap-3">
-										<Avatar name={guest} />
-										<span
-											className={`min-w-0 truncate ${removed.has(guest) ? 'text-muted-foreground line-through' : ''}`}
-										>
-											{guest}
-										</span>
-										{removed.has(guest) && (
-											<span className="text-muted-foreground">· taken off</span>
+									<DetailRow key={guest} as="li" lead={<Avatar name={guest} />}>
+										{removed.has(guest) ? (
+											<>
+												<span className="text-muted-foreground line-through">{guest}</span>
+												<span className="text-muted-foreground"> · taken off</span>
+											</>
+										) : (
+											guest
 										)}
-									</li>
+									</DetailRow>
 								))}
 								{invited
 									.filter((guest) => !guest.address || !had.includes(guest.address))
@@ -252,7 +251,9 @@ export function EditEventWidget({
 										/>
 									))}
 								{had.length === 0 && invited.length === 0 && (
-									<li className="text-muted-foreground">No guests</li>
+									<DetailRow as="li" icon={UsersIcon}>
+										<Missing>No guests</Missing>
+									</DetailRow>
 								)}
 							</ul>
 						</div>
