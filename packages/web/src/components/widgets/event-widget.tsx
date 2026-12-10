@@ -1,4 +1,4 @@
-import {CalendarIcon, ClockIcon, MapPinIcon, VideoIcon} from 'lucide-react';
+import {CalendarIcon, ClockIcon, MapPinIcon} from 'lucide-react';
 import {Checkbox} from '@proxy/ui/components/checkbox';
 import type {Intent} from '@/client/intent-client';
 import {createEvent, type Agenda} from '@/client/widgets-client';
@@ -173,11 +173,11 @@ export function EventWidget({
 						)}
 					</DetailRow>
 					<DetailRow icon={MapPinIcon}>{location || <Missing>No location</Missing>}</DetailRow>
-					<DetailRow icon={VideoIcon}>
-						<label className="flex items-center gap-2">
-							<Checkbox checked={meet} onCheckedChange={(checked) => setMeet(checked)} />
-							Add Google Meet
-						</label>
+					<DetailRow
+						as="label"
+						lead={<Checkbox checked={meet} onCheckedChange={(checked) => setMeet(checked)} />}
+					>
+						Add Google Meet
 					</DetailRow>
 					{options.length > 1 && (
 						<DetailRow icon={CalendarIcon}>
@@ -189,13 +189,10 @@ export function EventWidget({
 							/>
 						</DetailRow>
 					)}
-					<ul className="flex flex-col gap-2" aria-label="Guests">
-						<li className="flex items-center gap-3">
-							<Avatar name="Me" />
-							<span>
-								Me <span className="text-muted-foreground">· organizer</span>
-							</span>
-						</li>
+					<ul className="flex flex-col gap-3" aria-label="Guests">
+						<DetailRow as="li" lead={<Avatar name="Me" />}>
+							Me <span className="text-muted-foreground">· organizer</span>
+						</DetailRow>
 						{guests.map((guest) => (
 							<GuestRow
 								key={guest.name}
@@ -223,8 +220,7 @@ export function GuestRow({
 }) {
 	const shown = guest.person?.name ?? guest.name;
 	return (
-		<li className="flex min-w-0 items-center gap-3">
-			<Avatar name={shown} />
+		<DetailRow as="li" lead={<Avatar name={shown} />}>
 			{guest.matches.length > 1 && guest.person ? (
 				<WidgetSelect
 					label={`Which ${guest.name}`}
@@ -236,14 +232,14 @@ export function GuestRow({
 					onChange={onChoose}
 				/>
 			) : (
-				<span className="min-w-0 truncate">
+				<>
 					{shown}{' '}
 					<span className="text-muted-foreground">
 						· {guest.address ?? (loading ? 'looking…' : 'not in your contacts, not invited')}
 					</span>
-				</span>
+				</>
 			)}
-		</li>
+		</DetailRow>
 	);
 }
 

@@ -4,6 +4,7 @@ import {Input} from '@proxy/ui/components/input';
 import {Textarea} from '@proxy/ui/components/textarea';
 import {cn} from '@proxy/ui/lib/utils';
 import type {Failure} from '@/client/widgets-client';
+import {PILL_BLEED} from '@/components/widgets/widget-select';
 import {initials} from '@/lib/widget-values';
 
 type Props = {
@@ -65,24 +66,37 @@ export function WidgetTextarea({className, ...props}: ComponentProps<typeof Text
 	return <Textarea className={cn('min-h-0 resize-none', BARE, className)} {...props} />;
 }
 
+// A person's initials in a circle: small, as wide as a line's icon, where it starts a line of a
+// widget, or large, heading a widget about the person.
 export function Avatar({name, large}: {name: string; large?: boolean}) {
 	return (
 		<span
 			aria-hidden
-			className={`flex shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground ${large ? 'size-12' : 'size-7'}`}
+			className={`flex shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground ${large ? 'size-12' : 'size-5 text-[0.625rem]'}`}
 		>
 			{initials(name)}
 		</span>
 	);
 }
 
-// A labelled line of a widget: its icon, then what it is.
-export function DetailRow({icon: Icon, children}: {icon: LucideIcon; children: ReactNode}) {
+// A line of a widget: what starts it, then what it is. What starts it is an icon, or a checkbox or
+// an avatar in its place, in a column as wide as a small avatar, so what follows starts in the same
+// place on every line. A line that is a checkbox's is its label, so the whole line ticks it. What it
+// is cuts off at its width, but for room on either side for a picker's pill (`PILL_BLEED`).
+export function DetailRow({
+	children,
+	as: Line = 'div',
+	...start
+}: ({icon: LucideIcon} | {lead: ReactNode}) & {children: ReactNode; as?: 'div' | 'li' | 'label'}) {
 	return (
-		<div className="flex min-w-0 items-center gap-3">
-			<Icon className="size-4 shrink-0 text-muted-foreground" />
-			<div className="min-w-0 flex-1 truncate">{children}</div>
-		</div>
+		<Line className="flex min-w-0 items-center gap-3">
+			<span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground">
+				{'icon' in start ? <start.icon className="size-4" /> : start.lead}
+			</span>
+			<div className={`${PILL_BLEED} -mx-(--bleed) min-w-0 flex-1 truncate px-(--bleed)`}>
+				{children}
+			</div>
+		</Line>
 	);
 }
 
