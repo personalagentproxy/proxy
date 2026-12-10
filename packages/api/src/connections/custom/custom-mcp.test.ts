@@ -48,7 +48,7 @@ for (const [credential, authorization] of [
 	test(`a custom server's ${credential.auth === 'none' ? 'connection without a sign-in' : 'token'}, turned down, is sent once more as it is, and noted only when turned down again`, async () => {
 		const connection = {id: 'conn-1', credential: `enc:${JSON.stringify({url: 'https://mcp.example.com/mcp', ...credential})}`};
 		server.turnDowns = 1;
-		expect((await callCustomTool(connection, 'list_tickets', {})).unwrap()).toBe('Three open tickets');
+		expect((await callCustomTool(connection, 'list_tickets', {})).unwrap().text).toBe('Three open tickets');
 		expect(server.sent).toEqual([authorization, authorization]);
 		expect(markCredentialRejected).not.toHaveBeenCalled();
 
