@@ -294,6 +294,16 @@ describe('POST /api/cli/call', () => {
 		expect(usage.body.message).toStartWith('Takes `pap tools <connection>`:');
 	});
 
+	test('a connection mistyped names the closest of the agent’s, sandboxes left out as they are from `pap connections`', async () => {
+		runAgentTool.mockResolvedValueOnce(Err(ApiErr.notFound('connection', 'mail-2')));
+		listAgentTools.mockResolvedValueOnce(Err(ApiErr.notFound('connection', 'sandboxes-2')));
+		const mistyped = await call({method: 'call', args: ['mail-2', 'emails_list', {}]});
+		const sandbox = await call({method: 'tools', args: ['sandboxes-2']});
+
+		expect(mistyped.body.message).toBe('emails_list on mail-2: No connection mail-2; did you mean mail-1 (Email)? See `pap connections`.');
+		expect(sandbox.body.message).toBe('No connection sandboxes-2; see `pap connections`.');
+	});
+
 	test('the token’s task is the one used: starting and finishing one are refused', async () => {
 		const start = await call({method: 'startTask', args: [{title: 'Other', goal: 'Something else'}]});
 		const finish = await call({method: 'finishTask', args: []});

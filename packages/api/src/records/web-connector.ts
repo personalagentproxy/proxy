@@ -14,7 +14,8 @@ import type {DataRecord, RunOnly} from './connector';
  * server with the connection's tokens, as two collections, `searches` and `pages`, only run, never
  * listed, opened or kept: a search answers with the provider's results, written out the same way for both, a page
  * with its title and text, the first MAX_PAGE_CHARACTERS of it and a line after them saying it was
- * cut where it goes on. A page with no text is a failure.
+ * cut where it goes on, or, where it is about as long as Exa reads of a page, that it may go on. A
+ * page with no text is a failure.
  */
 
 const MAX_PAGE_CHARACTERS = 100_000;
@@ -22,6 +23,10 @@ const MAX_PAGE_CHARACTERS = 100_000;
 // Exa is asked for a little more of a page than is kept, so one that goes on past what is kept is
 // told from one that ends there whatever space it trims at the end.
 const EXA_PAGE_CHARACTERS = MAX_PAGE_CHARACTERS + 1_000;
+
+// Exa stops at a cap of its own, at most MAX_PAGE_CHARACTERS, whatever it is asked for, and says
+// nothing of it: a page this long or longer may have been cut there, so it reads as maybe going on.
+const EXA_MAY_GO_ON_AT = MAX_PAGE_CHARACTERS - 1_000;
 
 type Page = {title: string; content: string};
 
@@ -69,15 +74,21 @@ function requireText(provider: WebProvider, url: string, page: Page): Result<Pag
 	return Ok(page);
 }
 
-// A page's text, whole, or its start and a line after it saying it goes on, and how to read less
-// of it, so a cut page never reads as all of it.
+const READ_LESS = 'Read a part of it at its own address, such as one section or chapter, or search for the passage you need with searches_run.';
+
+// A page's text, whole, or its start and a line after it saying it goes on, or, from a provider
+// that stops where it is, may go on, and how to read less of it, so a cut page never reads as all
+// of it.
 function keptText(provider: WebProvider, content: string): string {
-	if (content.length <= MAX_PAGE_CHARACTERS) {
+	const kept = MAX_PAGE_CHARACTERS.toLocaleString('en-US');
+	if (content.length > MAX_PAGE_CHARACTERS) {
+		const length = provider.readsWhole ? `is ${content.length.toLocaleString('en-US')} characters long` : `goes on past ${kept} characters`;
+		return `${content.slice(0, MAX_PAGE_CHARACTERS)}\n\n[Cut short: the page ${length}, of which these are the first ${kept}. ${READ_LESS}]`;
+	}
+	if (provider.readsWhole || content.length < EXA_MAY_GO_ON_AT) {
 		return content;
 	}
-	const kept = MAX_PAGE_CHARACTERS.toLocaleString('en-US');
-	const length = provider.readsWhole ? `is ${content.length.toLocaleString('en-US')} characters long` : `goes on past ${kept} characters`;
-	return `${content.slice(0, MAX_PAGE_CHARACTERS)}\n\n[Cut short: the page ${length}, of which these are the first ${kept}. Read a part of it at its own address, such as one section or chapter, or search for the passage you need with searches_run.]`;
+	return `${content}\n\n[Maybe cut short: ${provider.server.name} reads at most about ${kept} characters of a page, and these are ${content.length.toLocaleString('en-US')}, so the page may go on. ${READ_LESS}]`;
 }
 
 // The provider's two collections: its searches, run on a query, and its pages, read by address.

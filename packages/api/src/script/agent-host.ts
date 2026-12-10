@@ -13,6 +13,7 @@ import {finishAgentTask, requireOpenTask, startAgentTask} from '../agent-side/ta
 import {type AgentCaller, agentViewer, listAgentConnections, listAgentTools, refreshAgentTools, runAgentTool} from '../agent-side/tools';
 import {log, serializeError} from '../observability/log';
 import {loadConnection} from '../records/target';
+import {closest} from './closest';
 import {jsonSchema, type Json} from './protocol';
 import type {PapAnswer, ScriptHost} from './run-script';
 
@@ -98,10 +99,14 @@ function argsOf<T>(via: ScriptVia, method: PapMethod, schema: z.ZodType<T>, args
 
 /**
  * What went wrong, in words a model can act on: what to call instead, named as the way it came in
- * calls it (`usageFor`), or who can fix it.
+ * calls it (`usageFor`), or who can fix it. `meant`, for a connection not found, are those of the
+ * agent's it may have meant (closestConnections).
  */
-export function agentErrorMessage(error: ApiError, via: ScriptVia, tool?: string): string {
+export function agentErrorMessage(error: ApiError, via: ScriptVia, {tool, meant = []}: {tool?: string; meant?: string[]} = {}): string {
 	const usage = usageFor(via);
+	if (error.kind === 'not_found' && error.resource === 'connection' && meant.length > 0) {
+		return `No connection ${error.id ?? ''}; did you mean ${meant.length === 1 ? meant[0] : `one of ${meant.join(', ')}`}? See ${usage.connections}.`;
+	}
 	if (error.kind === 'not_found' && error.resource === 'connection') {
 		return `No connection ${error.id ?? ''}; see ${usage.connections}.`;
 	}
@@ -231,14 +236,33 @@ function answer(signedIn: SignedInAgent, options: HostOptions, state: HostState,
 	});
 }
 
+// For a connection not found, the agent's whose ids are closest to the one it gave, with their
+// integrations, so one mistyped by a character isn't taken for a connection that is broken; none
+// where it is one of the agent's, or none is close (./closest.ts).
+async function closestConnections(signedIn: SignedInAgent, options: HostOptions, error: ApiError): Promise<string[]> {
+	if (error.kind !== 'not_found' || error.resource !== 'connection' || !error.id) {
+		return [];
+	}
+	const listed = await listAgentConnections(signedIn);
+	if (listed.isErr()) {
+		return [];
+	}
+	const summaries = listed.value.connections.filter((one) => options.sandboxes || one.integrationId !== SANDBOX_INTEGRATION_ID).map(connectionSummary);
+	const meant = closest(
+		error.id,
+		summaries.map((one) => one.connection),
+	);
+	return summaries.filter((one) => meant.includes(one.connection)).map((one) => `${one.connection} (${one.integration})`);
+}
+
 // What went wrong, for a tool run naming the tool and the connection first, so a script that ran
 // several at once can tell which failed.
-function callError(via: ScriptVia, method: PapMethod, args: Json[], error: ApiError): string {
+function callError(via: ScriptVia, method: PapMethod, args: Json[], error: ApiError, meant: string[]): string {
 	const [connection, tool] = args;
 	if (method !== 'call' || typeof connection !== 'string' || typeof tool !== 'string') {
-		return agentErrorMessage(error, via);
+		return agentErrorMessage(error, via, {meant});
 	}
-	return `${tool} on ${connection}: ${agentErrorMessage(error, via, tool)}`;
+	return `${tool} on ${connection}: ${agentErrorMessage(error, via, {tool, meant})}`;
 }
 
 /**
@@ -258,7 +282,8 @@ export function agentScriptHost(signedIn: SignedInAgent, options: HostOptions): 
 		answer: async (method, args): Promise<PapAnswer> => {
 			const result = await answer(signedIn, options, state, method, args);
 			if (result.isErr()) {
-				return Err({kind: result.error.kind, message: callError(options.via, method, args, result.error)});
+				const meant = await closestConnections(signedIn, options, result.error);
+				return Err({kind: result.error.kind, message: callError(options.via, method, args, result.error, meant)});
 			}
 			return Ok(JSON.stringify(result.value));
 		},

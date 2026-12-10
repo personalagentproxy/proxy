@@ -36,7 +36,7 @@ describe('EXA.toolError', () => {
 	test('a site that turned the crawler away, a page with no text or one that isn’t text, is turned down, saying trying again won’t help', () => {
 		expect(page('https://example.com/members/report', 'CRAWL_HTTP_403')).toEqual(
 			ApiErr.validationError(
-				'https://example.com/members/report turned Exa’s crawler away (HTTP 403): the site needs a sign-in or blocks crawlers. Trying again won’t help: find the same content at another address with searches_run, or ask the person for it.',
+				'https://example.com/members/report turned Exa’s crawler away (HTTP 403): the site may need a sign-in or block crawlers, or there may be nothing at that address. Trying again won’t help: check the address, or find the same content at another address with searches_run, or ask the person for it.',
 			),
 		);
 		expect(page('https://example.com/members/report', 'CRAWL_HTTP_401')).toMatchObject({kind: 'validation_error', message: expect.stringContaining('(HTTP 401)')});

@@ -104,6 +104,32 @@ describe('webConnector', () => {
 		);
 	});
 
+	test('a page about as long as Exa reads of one is kept whole, saying after it that it may go on', async () => {
+		// Exa stopped at its own cap, short of what it was asked for and of what is kept.
+		const text = `${'Section two. '.repeat(7_660)}The end?`;
+		tools.answer = () => `# Reference | Example Docs\nURL: https://docs.example.com/reference\n\n${text}`;
+		const content = (await run('exa', 'read', {url: 'https://docs.example.com/reference'})).unwrap()?.values.content ?? '';
+
+		expect(content).toBe(
+			`${text}\n\n[Maybe cut short: Exa reads at most about 100,000 characters of a page, and these are 99,588, so the page may go on. Read a part of it at its own address, such as one section or chapter, or search for the passage you need with searches_run.]`,
+		);
+	});
+
+	test('a page Exa reads well short of what it reads at most is kept whole, with nothing after it', async () => {
+		const text = 'Section three. '.repeat(6_000).trim();
+		tools.answer = () => `# Reference | Example Docs\nURL: https://docs.example.com/reference\n\n${text}`;
+		const content = (await run('exa', 'read', {url: 'https://docs.example.com/reference'})).unwrap()?.values.content ?? '';
+
+		expect(content).toBe(text);
+	});
+
+	test('a page Parallel reads in full keeps no note where it is about as long as Exa reads', async () => {
+		tools.answer = () => JSON.stringify({results: [{url: 'https://docs.example.com/reference', title: 'Reference', excerpts: [], full_content: 'y'.repeat(99_500)}], errors: []});
+		const content = (await run('parallel', 'read', {url: 'https://docs.example.com/reference'})).unwrap()?.values.content ?? '';
+
+		expect(content).toBe('y'.repeat(99_500));
+	});
+
 	test('reads a page with Parallel in full, keeping the first 100,000 characters and saying how long it was', async () => {
 		const record = (await run('parallel', 'read', {url: 'https://bun.sh/docs/test/mocks'})).unwrap();
 		const content = record?.values.content ?? '';
