@@ -158,8 +158,9 @@ describe('httpRequest', () => {
 			});
 
 			stubFetch(async () => new Response('', {status: 503}));
-			const none = (await httpRequest('https://api.test/x')).unwrapErr();
-			expect('retryAfterMs' in none).toBe(false);
+			expect(await httpRequest('https://api.test/x')).toMatchObject({
+				error: {kind: 'http', status: 503, retryAfterMs: undefined},
+			});
 		});
 
 		it('allowStatus widens the success predicate (e.g. 304 → Ok)', async () => {
@@ -268,10 +269,10 @@ describe('parseRetryAfter', () => {
 		expect(parseRetryAfter('Wed, 21 Oct 2026 07:27:00 GMT', now)).toBe(0);
 	});
 
-	it('is null for no header or one that is neither', () => {
-		expect(parseRetryAfter(null)).toBeNull();
-		expect(parseRetryAfter('')).toBeNull();
-		expect(parseRetryAfter('soon')).toBeNull();
-		expect(parseRetryAfter('-5')).toBeNull();
+	it('is undefined for no header or one that is neither', () => {
+		expect(parseRetryAfter(null)).toBeUndefined();
+		expect(parseRetryAfter('')).toBeUndefined();
+		expect(parseRetryAfter('soon')).toBeUndefined();
+		expect(parseRetryAfter('-5')).toBeUndefined();
 	});
 });

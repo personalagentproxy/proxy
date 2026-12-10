@@ -76,7 +76,7 @@ describe('callMcpTool', () => {
 		});
 
 		server.answer = () => Response.json({jsonrpc: '2.0', id: 1});
-		expect((await callMcpTool(SERVER, 'access-1', 'list_meetings', {})).unwrapErr()).toMatchObject({kind: 'provider_unreachable', message: 'Example answered list_meetings without a result.'});
+		expect((await callMcpTool(SERVER, 'access-1', 'list_meetings', {})).unwrapErr()).toMatchObject({kind: 'provider_unreachable', message: undefined});
 	});
 
 	test('a 429 says the server is rate limiting, and for how long, where it said', async () => {

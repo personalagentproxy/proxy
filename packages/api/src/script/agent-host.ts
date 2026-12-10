@@ -1,7 +1,7 @@
 import {Err, Ok, type Result} from 'ts-results-es';
 import {z} from 'zod';
 
-import {ApiErr, type ApiError, Do, fetchFailureSchema, providerFailureMessage, requirePresent} from '@proxy/utils';
+import {ApiErr, type ApiError, Do, requirePresent} from '@proxy/utils';
 import {SANDBOX_INTEGRATION_ID} from '@proxy/integrations';
 import type {SignedInAgent} from '@proxy/db/agent';
 import type {PapMethod} from '@proxy/contracts/cli';
@@ -133,13 +133,8 @@ export function agentErrorMessage(error: ApiError, via: ScriptVia, tool?: string
 	if (error.kind === 'credentials_rejected') {
 		return 'Sign-in rejected: the person must reconnect this account. Retrying won’t help.';
 	}
-	if (error.kind === 'provider_unreachable' && error.message) {
-		return error.message;
-	}
-	// A request that failed without words of its own, such as a token refresh, still says how:
-	// rate limited, failing, too slow or out of reach.
 	if (error.kind === 'provider_unreachable') {
-		return providerFailureMessage('The provider', fetchFailureSchema.safeParse(error.cause).data ?? {kind: 'network'});
+		return error.message ?? 'The provider could not be reached; try again.';
 	}
 	if (error.kind === 'unauthenticated') {
 		return 'This login is signed out.';

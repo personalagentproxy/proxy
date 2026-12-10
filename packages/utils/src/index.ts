@@ -5,12 +5,11 @@ export type {ChatModel} from './chat-models';
 export {Do} from './do';
 export {EXPERIMENTS, hasExperiment, isExperiment, organizationExperiments} from './experiments';
 export type {Experiment} from './experiments';
-export {formatFetchError, httpRequest, parseRetryAfter, readJsonValidated} from './fetch';
+export {formatFetchError, httpRequest, readJsonValidated} from './fetch';
 export type {FetchError} from './fetch';
 export {mapWithLimit} from './map-with-limit';
 export {parseSchema, requirePresent} from './parse';
-export {fetchFailureSchema, providerFailureMessage, rateLimitedMessage} from './provider-failure';
-export type {FetchFailure} from './provider-failure';
+export {rateLimitedMessage} from './provider-failure';
 export {semaphore} from './semaphore';
 export type {Semaphore} from './semaphore';
 export {

@@ -103,7 +103,7 @@ function tokenError(error: FetchError): ApiError {
 	if (error.kind === 'http' && tokenErrorSchema.safeParse(error.body).data?.error === 'invalid_grant') {
 		return ApiErr.credentialsRejected();
 	}
-	return ApiErr.providerUnreachable(error);
+	return ApiErr.providerFailed('Google', error);
 }
 
 function requestTokens(client: GoogleClient, params: Record<string, string>): Promise<Result<Tokens, ApiError>> {

@@ -55,10 +55,13 @@ async function readErrorBody(response: Response): Promise<unknown> {
 
 /**
  * How long a `Retry-After` asks to wait, in milliseconds, from `now`: as seconds, `120`, or as a
- * date, `Wed, 21 Oct 2026 07:28:00 GMT`, one already past being no wait; null for no header or one
- * that is neither.
+ * date, `Wed, 21 Oct 2026 07:28:00 GMT`, one already past being no wait; undefined for no header
+ * or one that is neither.
  */
-export function parseRetryAfter(value: string | null, now: number = Date.now()): number | null {
+export function parseRetryAfter(
+	value: string | null,
+	now: number = Date.now(),
+): number | undefined {
 	const trimmed = value?.trim() ?? '';
 	if (/^\d+$/.test(trimmed)) {
 		return Number(trimmed) * 1000;
@@ -66,7 +69,7 @@ export function parseRetryAfter(value: string | null, now: number = Date.now()):
 	// An HTTP date is always in GMT; anything else is no date, however a lenient parse reads it.
 	const at = trimmed.endsWith(' GMT') ? Date.parse(trimmed) : Number.NaN;
 	if (Number.isNaN(at)) {
-		return null;
+		return undefined;
 	}
 	return Math.max(0, at - now);
 }
@@ -183,9 +186,6 @@ export async function httpRequest(
 	if (!allowStatus(response.value.status)) {
 		const body = await readErrorBody(response.value);
 		const retryAfterMs = parseRetryAfter(response.value.headers.get('retry-after'));
-		if (retryAfterMs === null) {
-			return Err({kind: 'http', url, status: response.value.status, body});
-		}
 		return Err({kind: 'http', url, status: response.value.status, body, retryAfterMs});
 	}
 

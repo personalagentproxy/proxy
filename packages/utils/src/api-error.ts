@@ -68,14 +68,9 @@ export const ApiErr = {
 		cause,
 		message,
 	}),
-	// A request to `provider` that failed, the error its cause, and the message saying how: rate
-	// limited, failing, too slow or out of reach.
-	providerFailed: (provider: string, error: FetchError): ApiError => ({
-		kind: 'provider_unreachable',
-		statusCode: 502,
-		cause: error,
-		message: providerFailureMessage(provider, error),
-	}),
+	// A request to `provider` that failed, saying how: rate limited, failing, too slow or out of reach.
+	providerFailed: (provider: string, error: FetchError): ApiError =>
+		ApiErr.providerUnreachable(error, providerFailureMessage(provider, error)),
 	unavailable: (message: string): ApiError => ({kind: 'unavailable', statusCode: 503, message}),
 };
 

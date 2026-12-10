@@ -100,7 +100,7 @@ function requestTokens(client: GitHubClient, params: Record<string, string>): Pr
 					},
 					{schema: tokenAnswerSchema, timeoutMs: TIMEOUT_MS},
 				)
-			).mapErr((error: FetchError) => ApiErr.providerUnreachable(error)),
+			).mapErr((error: FetchError) => ApiErr.providerFailed('GitHub', error)),
 		);
 		if ('error' in answer) {
 			return $(Err(refused(answer, TOKEN_URL)));
@@ -118,7 +118,9 @@ const userSchema = z.object({id: z.number(), login: z.string().min(1), name: z.s
 /** The account a token is for, as GitHub says. */
 export async function githubAccount(accessToken: string): Promise<Result<GitHubAccount, ApiError>> {
 	return Do(async ($) => {
-		const user = $((await httpRequest(`${GITHUB_API}/user`, {headers: githubHeaders(accessToken)}, {schema: userSchema, timeoutMs: TIMEOUT_MS})).mapErr((error) => ApiErr.providerUnreachable(error)));
+		const user = $(
+			(await httpRequest(`${GITHUB_API}/user`, {headers: githubHeaders(accessToken)}, {schema: userSchema, timeoutMs: TIMEOUT_MS})).mapErr((error) => ApiErr.providerFailed('GitHub', error)),
+		);
 		return {id: String(user.id), login: user.login, name: user.name ?? null};
 	});
 }
@@ -169,5 +171,5 @@ export async function revokeGitHubGrant(client: GitHubClient, credential: GitHub
 		},
 		{timeoutMs: TIMEOUT_MS, allowStatus: (status) => (status >= 200 && status < 300) || status === 404},
 	);
-	return revoked.map(() => undefined).mapErr((error) => ApiErr.providerUnreachable(error));
+	return revoked.map(() => undefined).mapErr((error) => ApiErr.providerFailed('GitHub', error));
 }
