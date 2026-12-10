@@ -5,7 +5,7 @@ import type {ApiError} from '@proxy/utils';
 import {findCollection, findIntegration, type Collection} from '@proxy/integrations';
 
 const markCredentialRejected = mock(async () => Ok(true));
-mock.module('@proxy/db/connection', () => ({markCredentialRejected, refreshConnectionCredential: mock()}));
+mock.module('@proxy/db/connection', () => ({markCredentialRejected, claimCredentialRefresh: mock(), endCredentialRefresh: mock()}));
 
 mock.module('../observability/log', () => ({
 	log: {debug: mock(), info: mock(), warn: mock(), error: mock()},

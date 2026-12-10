@@ -4,7 +4,7 @@ import {Ok, type Result} from 'ts-results-es';
 import type {ApiError} from '@proxy/utils';
 
 const markCredentialRejected = mock(async () => Ok(true));
-mock.module('@proxy/db/connection', () => ({markCredentialRejected, refreshConnectionCredential: mock()}));
+mock.module('@proxy/db/connection', () => ({markCredentialRejected, claimCredentialRefresh: mock(), endCredentialRefresh: mock()}));
 
 mock.module('../../utils/env', () => ({env: {NODE_ENV: 'production', ALLOW_PRIVATE_HOSTS: false}}));
 

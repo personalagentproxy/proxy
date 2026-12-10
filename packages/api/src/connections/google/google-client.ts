@@ -231,6 +231,7 @@ export function requireGoogleClient(): Result<GoogleClient, ApiError> {
 export const googleRefresher: TokenRefresher<GoogleCredential> = {
 	schema: googleCredentialSchema,
 	isExpiring,
+	canRefresh: (credential) => credential.refreshToken !== null,
 	refresh: (credential) =>
 		Do(async ($) => {
 			return $(await refreshGoogleTokens($(requireGoogleClient()), credential));

@@ -2,7 +2,7 @@ import {afterAll, describe, expect, mock, spyOn, test} from 'bun:test';
 import {Ok} from 'ts-results-es';
 import {z} from 'zod';
 
-mock.module('@proxy/db/connection', () => ({markCredentialRejected: mock(async () => Ok(true)), refreshConnectionCredential: mock()}));
+mock.module('@proxy/db/connection', () => ({markCredentialRejected: mock(async () => Ok(true)), claimCredentialRefresh: mock(), endCredentialRefresh: mock()}));
 mock.module('../../observability/log', () => ({log: {debug: mock(), info: mock(), warn: mock(), error: mock()}, serializeError: mock(() => ({}))}));
 mock.module('../../utils/env', () => ({env: {NODE_ENV: 'production'}}));
 

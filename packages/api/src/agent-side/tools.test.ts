@@ -41,7 +41,8 @@ const updateListedTools = mock(async () => Ok(undefined));
 mock.module('@proxy/db/connection', () => ({
 	markCredentialRejected,
 	listConnectionsWithCredential,
-	refreshConnectionCredential: mock(),
+	claimCredentialRefresh: mock(),
+	endCredentialRefresh: mock(),
 	updateConnectionTools,
 	updateListedTools,
 }));

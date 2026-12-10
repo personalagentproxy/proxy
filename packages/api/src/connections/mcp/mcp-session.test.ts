@@ -7,16 +7,16 @@ import {ApiErr, type ApiError} from '@proxy/utils';
 
 import type {McpServer} from './mcp-oauth';
 
-// The connection's row: its credential, given to a refresh and replaced by what it answers.
+// The connection's row: its credential, given to the refresh that claims it and replaced by what it saves.
 const row = {credential: null as string | null};
-const refreshConnectionCredential = mock(async (_connectionId: string, refresh: (credential: string | null) => Promise<Result<string, ApiError>>) => {
-	const refreshed = await refresh(row.credential);
-	row.credential = refreshed.unwrapOr(row.credential);
-	return refreshed;
+const claimCredentialRefresh = mock(async () => Ok({credential: row.credential}));
+const endCredentialRefresh = mock(async (_connectionId: string, refreshed: {credential: string} | null) => {
+	row.credential = refreshed?.credential ?? row.credential;
+	return Ok(undefined);
 });
 
 const markCredentialRejected = mock(async () => Ok(true));
-mock.module('@proxy/db/connection', () => ({markCredentialRejected, refreshConnectionCredential}));
+mock.module('@proxy/db/connection', () => ({markCredentialRejected, claimCredentialRefresh, endCredentialRefresh}));
 
 mock.module('../../observability/log', () => ({
 	log: {debug: mock(), info: mock(), warn: mock(), error: mock()},
@@ -156,6 +156,6 @@ describe('callMcpToolFor with an API key', () => {
 		expect(callMcpTool).toHaveBeenCalledTimes(4);
 		expect(markCredentialRejected).toHaveBeenCalledWith({connectionId: 'conn-2', credential: connection.credential});
 		expect(refreshMcpTokens).not.toHaveBeenCalled();
-		expect(refreshConnectionCredential).not.toHaveBeenCalled();
+		expect(claimCredentialRefresh).not.toHaveBeenCalled();
 	});
 });

@@ -50,6 +50,7 @@ export async function githubRequest<S extends z.ZodType>(accessToken: string, ur
 export const githubRefresher: TokenRefresher<GitHubCredential> = {
 	schema: githubCredentialSchema,
 	isExpiring,
+	canRefresh: (credential) => credential.refreshToken !== null,
 	refresh: (credential) =>
 		Do(async ($) => {
 			return $(await refreshGitHubTokens($(requireGitHubClient()), credential));

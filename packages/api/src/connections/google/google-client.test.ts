@@ -4,16 +4,16 @@ import {z} from 'zod';
 
 import type {ApiError, FetchError} from '@proxy/utils';
 
-// The connection's row: its credential, given to a refresh and replaced by what it answers.
+// The connection's row: its credential, given to the refresh that claims it and replaced by what it saves.
 const row = {credential: null as string | null};
-const refreshConnectionCredential = mock(async (_connectionId: string, refresh: (credential: string | null) => Promise<Result<string, ApiError>>) => {
-	const refreshed = await refresh(row.credential);
-	row.credential = refreshed.unwrapOr(row.credential);
-	return refreshed;
+const claimCredentialRefresh = mock(async () => Ok({credential: row.credential}));
+const endCredentialRefresh = mock(async (_connectionId: string, refreshed: {credential: string} | null) => {
+	row.credential = refreshed?.credential ?? row.credential;
+	return Ok(undefined);
 });
 
 const markCredentialRejected = mock(async () => Ok(true));
-mock.module('@proxy/db/connection', () => ({markCredentialRejected, refreshConnectionCredential}));
+mock.module('@proxy/db/connection', () => ({markCredentialRejected, claimCredentialRefresh, endCredentialRefresh}));
 
 mock.module('../../observability/log', () => ({
 	log: {debug: mock(), info: mock(), warn: mock(), error: mock()},

@@ -7,7 +7,7 @@ import type {JsonValue} from '@proxy/utils/harness';
 import type {FileUndo} from '@proxy/db/file-undo';
 
 const markCredentialRejected = mock(async () => Ok(true));
-mock.module('@proxy/db/connection', () => ({markCredentialRejected, refreshConnectionCredential: mock()}));
+mock.module('@proxy/db/connection', () => ({markCredentialRejected, claimCredentialRefresh: mock(), endCredentialRefresh: mock()}));
 
 // The history every change goes through (google-history.ts), kept in memory: each task has its
 // copy already, and the changes logged are kept to look at.

@@ -1,6 +1,6 @@
-import {Err, Ok, type Result} from 'ts-results-es';
+import {Ok, type Result} from 'ts-results-es';
 
-import {ApiErr, type ApiError, wrapDb} from '@proxy/utils';
+import {type ApiError, wrapDb} from '@proxy/utils';
 import {BUILT_IN_AGENT_PROVIDER} from '@proxy/utils/agent-providers';
 
 import {db} from '.';
@@ -31,7 +31,7 @@ export type ConnectionRow = {
 };
 
 // Never the credential: only `getConnectionWithCredential`, `listConnectionsWithCredential` and
-// `refreshConnectionCredential` read it.
+// `claimCredentialRefresh` read it.
 const connectionSelect = {
 	id: true,
 	orgId: true,
@@ -336,40 +336,50 @@ export async function renewConnection(data: {
 }
 
 /**
- * Refreshes a connection's encrypted credential one server at a time: with its row locked,
- * `refresh` is given the credential as it is now and answers with the one to use, saved, as not
- * turned down, before the lock is let go. Another server refreshing it meanwhile waits, and is then
- * given what this one saved. `refresh` must not use the database, whose connection the lock holds,
- * the local database having only one.
+ * Claims the refresh of a connection's credential for `claimMs`, unless another server's claim
+ * holds: the credential as it is now, to refresh, or null while another server holds the refresh,
+ * or the connection is gone. A claim holds no database connection, so a provider slow to answer
+ * holds none either; it lapses by itself where the server holding it is gone.
  */
-export async function refreshConnectionCredential(
+export async function claimCredentialRefresh(
 	connectionId: string,
-	refresh: (credential: string | null) => Promise<Result<string, ApiError>>,
-): Promise<Result<string, ApiError>> {
-	const refreshed = await wrapDb(() =>
-		db.$transaction(
-			async (tx): Promise<Result<string, ApiError>> => {
-				const locked = await tx.$queryRaw<Array<{credential: string | null}>>`
-					SELECT "credential" FROM "Connection" WHERE "id" = ${connectionId} FOR UPDATE`;
-				const row = locked[0];
-				if (!row) {
-					return Err(ApiErr.notFound('connection', connectionId));
-				}
-				const credential = await refresh(row.credential);
-				if (credential.isErr() || credential.value === row.credential) {
-					return credential;
-				}
-				await tx.connection.update({
-					where: {id: connectionId},
-					data: {credential: credential.value, credentialRejectedAt: null},
-				});
-				return credential;
-			},
-			// The provider is asked for new tokens in it, after waiting for another server's.
-			{timeout: 60_000},
-		),
+	claimMs: number,
+): Promise<Result<{credential: string | null} | null, ApiError>> {
+	const claimed = await wrapDb(
+		() => db.$queryRaw<Array<{credential: string | null}>>`
+			UPDATE "Connection" SET "credentialRefreshingUntil" = now() + ${claimMs}::int * interval '1 millisecond'
+			WHERE "id" = ${connectionId} AND ("credentialRefreshingUntil" IS NULL OR "credentialRefreshingUntil" < now())
+			RETURNING "credential"`,
 	);
-	return refreshed.andThen((credential) => credential);
+	return claimed.map((rows) => rows[0] ?? null);
+}
+
+/**
+ * Lets a claim on a connection's refresh go, saving the refreshed credential, as not turned down,
+ * where there is one: only over `previous`, the credential claimed, so a sign-in made meanwhile
+ * isn't undone.
+ */
+export async function endCredentialRefresh(
+	connectionId: string,
+	refreshed: {credential: string; previous: string | null} | null,
+): Promise<Result<void, ApiError>> {
+	const ended = await wrapDb(() =>
+		db.$transaction([
+			...(refreshed
+				? [
+						db.connection.updateMany({
+							where: {id: connectionId, credential: refreshed.previous},
+							data: {credential: refreshed.credential, credentialRejectedAt: null},
+						}),
+					]
+				: []),
+			db.connection.updateMany({
+				where: {id: connectionId},
+				data: {credentialRefreshingUntil: null},
+			}),
+		]),
+	);
+	return ended.map(() => undefined);
 }
 
 /**

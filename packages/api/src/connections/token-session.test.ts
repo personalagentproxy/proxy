@@ -6,22 +6,26 @@ import {ApiErr, type ApiError} from '@proxy/utils';
 
 import type {TokenRefresher} from './token-session';
 
-// The connection's row, refreshed one at a time as its lock has it: each refresh is given the
-// credential as the one before left it, and what it answers is saved.
-const row = {credential: null as string | null};
-let lock: Promise<unknown> = Promise.resolve();
-const refreshConnectionCredential = mock((_connectionId: string, refresh: (credential: string | null) => Promise<Result<string, ApiError>>) => {
-	const refreshed = lock.then(async () => {
-		const answer = await refresh(row.credential);
-		row.credential = answer.unwrapOr(row.credential);
-		return answer;
-	});
-	lock = refreshed;
-	return refreshed;
+// The connection's row: its credential, and whether a server holds the claim on its refresh,
+// which gives the credential to one server at a time and saves what it refreshed over it.
+const row = {credential: null as string | null, claimed: false};
+const claimCredentialRefresh = mock(async () => {
+	if (row.claimed) {
+		return Ok(null);
+	}
+	row.claimed = true;
+	return Ok({credential: row.credential});
+});
+const endCredentialRefresh = mock(async (_connectionId: string, refreshed: {credential: string; previous: string | null} | null) => {
+	if (refreshed && row.credential === refreshed.previous) {
+		row.credential = refreshed.credential;
+	}
+	row.claimed = false;
+	return Ok(undefined);
 });
 
 const markCredentialRejected = mock(async () => Ok(true));
-mock.module('@proxy/db/connection', () => ({markCredentialRejected, refreshConnectionCredential}));
+mock.module('@proxy/db/connection', () => ({markCredentialRejected, claimCredentialRefresh, endCredentialRefresh}));
 
 mock.module('../utils/secret-crypto', () => ({
 	encryptSecret: (plaintext: string): Result<string, ApiError> => Ok(`enc:${plaintext}`),
@@ -34,7 +38,7 @@ type Credential = z.infer<typeof credentialSchema>;
 
 const refresh = mock<(credential: Credential) => Promise<Result<Credential, ApiError>>>();
 
-const REFRESHER: TokenRefresher<Credential> = {schema: credentialSchema, isExpiring: (credential) => credential.expiring, refresh};
+const REFRESHER: TokenRefresher<Credential> = {schema: credentialSchema, isExpiring: (credential) => credential.expiring, canRefresh: (credential) => credential.refreshToken !== null, refresh};
 
 const call = mock<(credential: Credential) => Promise<Result<string, ApiError>>>();
 
@@ -57,6 +61,7 @@ function tokensCalledWith(): string[] {
 
 beforeEach(() => {
 	mock.clearAllMocks();
+	row.claimed = false;
 	refresh.mockResolvedValue(Ok(fresh));
 	call.mockResolvedValue(Ok('answer'));
 });
@@ -68,7 +73,7 @@ describe('callWithToken', () => {
 
 		expect(text).toBe('answer');
 		expect(tokensCalledWith()).toEqual(['access-1']);
-		expect(refreshConnectionCredential).not.toHaveBeenCalled();
+		expect(claimCredentialRefresh).not.toHaveBeenCalled();
 	});
 
 	test('refreshes a credential about to run out, and saves the new one', async () => {
@@ -85,7 +90,7 @@ describe('callWithToken', () => {
 		await Promise.all([callWithToken(REFRESHER, connection, call), callWithToken(REFRESHER, connection, call)]);
 
 		expect(refresh).toHaveBeenCalledTimes(1);
-		expect(refreshConnectionCredential).toHaveBeenCalledTimes(1);
+		expect(claimCredentialRefresh).toHaveBeenCalledTimes(1);
 		expect(tokensCalledWith()).toEqual(['access-2', 'access-2']);
 	});
 
@@ -103,6 +108,21 @@ describe('callWithToken', () => {
 		const {callWithToken} = await import('./token-session');
 		await callWithToken(REFRESHER, connectionWith(true, 'refresh-1', fresh), call);
 
+		expect(refresh).not.toHaveBeenCalled();
+		expect(tokensCalledWith()).toEqual(['access-2']);
+	});
+
+	test('waits while another server holds the refresh, and goes on with the tokens it saved', async () => {
+		const {callWithToken} = await import('./token-session');
+		const connection = connectionWith(true);
+		row.claimed = true;
+		const answer = callWithToken(REFRESHER, connection, call);
+		setTimeout(() => {
+			row.credential = stored(fresh);
+			row.claimed = false;
+		}, 100);
+
+		expect((await answer).unwrap()).toBe('answer');
 		expect(refresh).not.toHaveBeenCalled();
 		expect(tokensCalledWith()).toEqual(['access-2']);
 	});
@@ -166,8 +186,9 @@ describe('callWithToken', () => {
 
 		expect(result.unwrapErr().kind).toBe('credentials_rejected');
 		expect(call).not.toHaveBeenCalled();
-		// The credential is kept, only noted as turned down.
+		// The credential is kept, only noted as turned down, and the refresh let go for another to try.
 		expect(row.credential).toBe(connection.credential);
+		expect(row.claimed).toBe(false);
 		expect(markCredentialRejected).toHaveBeenCalledWith({connectionId: 'conn-1', credential: connection.credential});
 	});
 

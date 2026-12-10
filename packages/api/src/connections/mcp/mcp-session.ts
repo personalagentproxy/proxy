@@ -23,6 +23,7 @@ function mcpRefresher<C extends McpCredential>(serverOf: (signIn: C & OAuthCrede
 	return {
 		schema,
 		isExpiring: (credential) => isSignIn(credential) && isExpiring(credential),
+		canRefresh: (credential) => isSignIn(credential) && credential.refreshToken !== null,
 		refresh: async (credential) => {
 			if (!isSignIn(credential)) {
 				return Err(ApiErr.credentialsRejected());
