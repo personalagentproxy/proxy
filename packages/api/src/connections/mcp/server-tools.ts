@@ -71,8 +71,7 @@ function callTool(connection: StoredConnection, name: string, args: Record<strin
 	return withMcpToken(server, connection, (accessToken) => callMcpToolContent(server, accessToken, name, sent));
 }
 
-// A file's name where the server gave none, as for an image: the tool's, numbered after the first,
-// with its type's extension, "get_screenshot.png", "get_screenshot 2.png".
+// A file the server named none, as an image, is named for the tool: "get_screenshot.png", "get_screenshot 2.png".
 function fileName(file: McpFile, tool: string, index: number): string {
 	if (file.name !== null) {
 		return file.name;
@@ -81,12 +80,7 @@ function fileName(file: McpFile, tool: string, index: number): string {
 	return `${tool}${index === 0 ? '' : ` ${index + 1}`}${extension === null ? '' : `.${extension}`}`;
 }
 
-/**
- * Calls one of the connection's server's tools for the owner. Its files are made blobs of the
- * owner's, as `attachments_blob` and `files_blob` hand files over, so their bytes go through no
- * script, chat or log; what the tool gave none of is left out, so a tool that answers only text is
- * answered `{text}`.
- */
+/** Calls one of the connection's server's tools for the owner, its files made blobs of theirs. */
 export function callServerTool(connection: StoredConnection, owner: BlobOwner, name: string, args: Record<string, unknown>): Promise<Result<ServerToolResult, ApiError>> {
 	return Do(async ($) => {
 		const content = $(await callTool(connection, name, args));
@@ -99,6 +93,7 @@ export function callServerTool(connection: StoredConnection, owner: BlobOwner, n
 			text: content.text,
 			...(content.structuredContent === null ? {} : {structuredContent: content.structuredContent}),
 			...(blobs.length === 0 ? {} : {blobs}),
+			...(content.resources.length === 0 ? {} : {resources: content.resources}),
 			...(content.links.length === 0 ? {} : {links: content.links}),
 		};
 	});

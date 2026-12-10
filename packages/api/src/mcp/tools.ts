@@ -62,7 +62,7 @@ export function scriptToolDescription(via: 'mcp' | 'web' | 'harness'): string {
 		'pap.connections() → [{connection, integration, name?, account, shared, can, off?}]: off, what you can’t do with it yet',
 		'pap.tools(connection) → [{name, description, params} | {name, description, off}], params as JSON Schema; a tool with off is there but not allowed, off saying why. Ask the person to allow it rather than work around it.',
 		'pap.refreshTools(connection) → the tools, as pap.tools: asks the MCP server of a connection whose tools are the server’s own, as a custom server’s or Notion’s are, for them again, when they seem out of date.',
-		`pap.call(connection, tool, params?) → what the tool answers; an MCP server’s tool, {text, structuredContent?, blobs?, links?}: its JSON as an object, its images and files as [{blob, name, type, size}]${via === 'mcp' ? ', an image shown to you when the script returns its blob' : ''}, and its links as [{uri, name}].`,
+		`pap.call(connection, tool, params?) → what the tool answers; an MCP server’s tool, {text, structuredContent?, blobs?, resources?, links?}: its JSON as an object, its images and files as [{blob, name, type, size}]${via === 'mcp' ? ', an image shown to you when the script returns its blob' : ''}, its text resources as [{uri, text}], and its links as [{uri, name}].`,
 		...(withTasks ? ['pap.finishTask({outcome?}): ends the task, saying what was done.'] : []),
 		'pap.feedback({message, connection?, tool?}): tells the makers of Personal Agent Proxy what didn’t work as expected.',
 		...(via === 'harness'
@@ -268,10 +268,7 @@ export function agentInstructions(signedIn: SignedInAgent, flow: string, folder?
 /** A picture a tool's answer shows the model, its bytes as base64. */
 type McpImage = {type: 'image'; data: string; mimeType: string};
 
-/**
- * A tool's answer: what the script came to, or what went wrong, in words a model can act on; and,
- * over MCP, the pictures it returned (`shownImages`).
- */
+/** A tool's answer: what the script came to, or what went wrong, in words a model can act on, and over MCP the pictures it returned. */
 export type McpToolResult = {content: Array<{type: 'text'; text: string} | McpImage>; isError?: true};
 
 function failed(text: string): McpToolResult {
@@ -301,19 +298,16 @@ async function runScriptFor(signedIn: SignedInAgent, code: string, task: string 
 		return {answer: {text: 'The script could not be run; try again.', isError: true, task}, returned: []};
 	}
 	const {outcome} = run.value;
+	// A blob's id is a cuid, which no other part of the answer contains by chance.
 	const returned = outcome.type === 'returned' ? host.handed().filter((handed) => outcome.json.includes(handed.blob)) : [];
 	return {answer: {...describeRun(run.value, host.startedTask(), LIMITS), task: host.task()}, returned};
 }
 
-// How many pictures an answer shows, and how large each may be: what a model takes in at once.
+// What a model takes in at once.
 const MAX_SHOWN_IMAGES = 4;
 const MAX_SHOWN_IMAGE_BYTES = 3_000_000;
 
-/**
- * The pictures among the files servers' tools handed over that the script returned, shown to a
- * model over MCP with its answer, as it would see the tool's own answer. One that can't be read is
- * left out, the answer still naming its blob.
- */
+/** The pictures among the blobs the script returned, for a model over MCP to see; one that can't be read is left out. */
 async function shownImages(signedIn: SignedInAgent, returned: HandedBlob[]): Promise<McpImage[]> {
 	const pictures = new Map<string, string>();
 	for (const handed of returned) {

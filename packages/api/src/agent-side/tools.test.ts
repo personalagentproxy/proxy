@@ -872,7 +872,7 @@ describe('custom MCP servers', () => {
 		});
 	});
 
-	test('a tool’s images and files are handed over as blobs of the agent’s, named for the tool where the server named none, beside its JSON and links', async () => {
+	test('a tool’s images and files are handed over as blobs of the agent’s, named for the tool where the server named none, beside its JSON, text resources and links', async () => {
 		callCustomTool.mockResolvedValue(
 			Ok({
 				text: 'The frame as it looks now:\n\n',
@@ -881,6 +881,7 @@ describe('custom MCP servers', () => {
 					{bytes: new Uint8Array([1, 2, 3]), type: 'image/png', name: null},
 					{bytes: new Uint8Array([4, 5]), type: 'application/pdf', name: 'pricing-review.pdf'},
 				],
+				resources: [{uri: 'file:///notes/launch-plan.md', text: '# Plan'}],
 				links: [{uri: 'https://design.example.com/file/abc', name: 'Homepage'}],
 			}),
 		);
@@ -893,6 +894,7 @@ describe('custom MCP servers', () => {
 				{blob: 'blob-1', name: 'search_docs.png', type: 'image/png', size: 3},
 				{blob: 'blob-2', name: 'pricing-review.pdf', type: 'application/pdf', size: 2},
 			],
+			resources: [{uri: 'file:///notes/launch-plan.md', text: '# Plan'}],
 			links: [{uri: 'https://design.example.com/file/abc', name: 'Homepage'}],
 		});
 		expect(storeBlob.mock.calls.map(([owner]) => owner)).toEqual([

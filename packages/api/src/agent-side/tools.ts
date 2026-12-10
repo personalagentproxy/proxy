@@ -558,9 +558,8 @@ function gate<T>(
 }
 
 // A tool with params of its own shape: a server's, called as it is, its params going to the server
-// as given, which checks them against its own schema, its answer as `callServerTool` gives it; or
-// one of the integration's own, run by the api, its answer text. Logged by the tool's name, with
-// its params.
+// as given, which checks them against its own schema; or one of the integration's own,
+// run by the api, whose answer comes back as text. Logged by the tool's name, with its params.
 function runParamsTool(target: RunTarget, tool: ServerTool | ApiTool, params: unknown): Promise<Result<ToolResult, ApiError>> {
 	return Do(async ($) => {
 		const args = params ?? {};

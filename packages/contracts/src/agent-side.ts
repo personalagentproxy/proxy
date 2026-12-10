@@ -94,11 +94,7 @@ export const finishTaskBodySchema = z.object({task: z.string(), outcome: z.strin
 /** What a tool that opened, wrote or ran on a record answered: the record after, or null once it has left the collection. */
 export const recordToolResultSchema = z.object({record: dataRecordSchema.nullable()});
 
-/**
- * What one of an MCP server's tools answered: its text; and, where it gave them, its JSON
- * (`structuredContent`), its images and embedded resources as blobs of the agent's, as
- * `pap.download` names them, and its links to resources.
- */
+/** What one of an MCP server's tools answered, each field beside `text` there only where the tool gave one. */
 export const serverToolResultSchema = z.object({
 	text: z.string(),
 	structuredContent: z.record(z.string(), jsonValueSchema).optional(),
@@ -112,6 +108,7 @@ export const serverToolResultSchema = z.object({
 			}),
 		)
 		.optional(),
+	resources: z.array(z.object({uri: z.string(), text: z.string()})).optional(),
 	links: z.array(z.object({uri: z.string(), name: z.string()})).optional(),
 });
 

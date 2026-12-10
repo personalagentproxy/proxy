@@ -36,8 +36,7 @@ export function parseToolJson<T>(text: string, schema: z.ZodType<T>): Result<T, 
 
 const jsonRpcErrorSchema = z.object({message: z.string()});
 
-// A part's fields beside its text, as the spec has them, are read leniently: one a server writes
-// otherwise is left out rather than failing an answer its text alone would have made.
+// A field beside a part's text that a server writes against the spec is left out, rather than failing the answer.
 const lenient = <T>(schema: z.ZodType<T>) => schema.optional().catch(undefined);
 
 const toolResponseSchema = z.object({
@@ -61,31 +60,36 @@ const toolResponseSchema = z.object({
 	error: jsonRpcErrorSchema.optional(),
 });
 
-/** A file a tool answered with: an image, a sound, or an embedded resource. */
+/** A file a tool answered with: an image, a sound, or a resource embedded with its bytes. */
 export type McpFile = {bytes: Uint8Array; type: string | null; name: string | null};
 
-/** What a tool answered: its text parts joined by lines, its JSON, its files, and its links to resources. */
+/** What a tool answered: its text parts joined by lines, its JSON, its files, its resources embedded as text, and its links to resources. */
 export type McpToolContent = {
 	text: string;
 	structuredContent: Record<string, JsonValue> | null;
 	files: McpFile[];
+	resources: Array<{uri: string; text: string}>;
 	links: Array<{uri: string; name: string}>;
 };
 
 type Part = NonNullable<z.infer<typeof toolResponseSchema>['result']>['content'][number];
 
-// The file a part is, its bytes read leniently, as Node reads base64.
+// Base64 read leniently, as Node reads it.
 function fileOf(part: Part): McpFile[] {
 	if (part.data !== undefined) {
 		return [{bytes: Buffer.from(part.data, 'base64'), type: part.mimeType ?? null, name: null}];
 	}
 	const {resource} = part;
-	if (resource === undefined) {
+	if (resource?.blob === undefined) {
 		return [];
 	}
 	const name = URL.canParse(resource.uri) ? new URL(resource.uri).pathname.split('/').at(-1) || null : null;
-	const bytes = resource.blob === undefined ? Buffer.from(resource.text ?? '', 'utf8') : Buffer.from(resource.blob, 'base64');
-	return [{bytes, type: resource.mimeType ?? null, name}];
+	return [{bytes: Buffer.from(resource.blob, 'base64'), type: resource.mimeType ?? null, name}];
+}
+
+function resourceOf(part: Part): McpToolContent['resources'] {
+	const {resource} = part;
+	return resource?.blob === undefined && resource?.text !== undefined ? [{uri: resource.uri, text: resource.text}] : [];
 }
 
 function linkOf(part: Part): McpToolContent['links'] {
@@ -278,7 +282,7 @@ export function callMcpToolContent(server: McpEndpoint, accessToken: string | nu
 					Err(server.toolError?.(text) ?? ApiErr.providerUnreachable(new Error(`${server.name}'s ${name} failed: ${text}`), said ? `${server.name} answered with an error: ${said}` : undefined)),
 				);
 			}
-			return {text, structuredContent: result.structuredContent ?? null, files: result.content.flatMap(fileOf), links: result.content.flatMap(linkOf)};
+			return {text, structuredContent: result.structuredContent ?? null, files: result.content.flatMap(fileOf), resources: result.content.flatMap(resourceOf), links: result.content.flatMap(linkOf)};
 		}),
 	);
 }

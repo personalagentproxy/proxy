@@ -225,7 +225,7 @@ describe('callMcpToolContent', () => {
 		fetchSpy.mockImplementation((async (_input: string | URL | Request) => Response.json({jsonrpc: '2.0', id: 1, result})) as typeof fetch);
 	}
 
-	test('reads its files, its links and its JSON beside its text, which stays as it always was', async () => {
+	test('reads its files, text resources, links and JSON beside its text, which stays as it always was', async () => {
 		answering({
 			content: [
 				{type: 'text', text: 'The frame as it looks now:'},
@@ -243,8 +243,8 @@ describe('callMcpToolContent', () => {
 		expect(content.files.map((file) => [[...file.bytes], file.type, file.name])).toEqual([
 			[[1, 2, 3], 'image/png', null],
 			[[4, 5], 'application/pdf', 'pricing-review.pdf'],
-			[[...new TextEncoder().encode('# Plan')], 'text/markdown', 'launch-plan.md'],
 		]);
+		expect(content.resources).toEqual([{uri: 'file:///notes/launch-plan.md', text: '# Plan'}]);
 		expect(content.links).toEqual([{uri: 'https://design.example.com/file/abc', name: 'Homepage'}]);
 	});
 
@@ -257,6 +257,6 @@ describe('callMcpToolContent', () => {
 			structuredContent: ['not', 'an', 'object'],
 		});
 
-		expect((await callMcpToolContent(SERVER, 'access-1', 'enrich', {})).unwrap()).toEqual({text: 'Enriched.\n', structuredContent: null, files: [], links: []});
+		expect((await callMcpToolContent(SERVER, 'access-1', 'enrich', {})).unwrap()).toEqual({text: 'Enriched.\n', structuredContent: null, files: [], resources: [], links: []});
 	});
 });

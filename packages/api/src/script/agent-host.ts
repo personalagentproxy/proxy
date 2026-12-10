@@ -148,7 +148,7 @@ export function agentErrorMessage(error: ApiError, via: ScriptVia, tool?: string
 	return 'Something went wrong; try again.';
 }
 
-/** A file a server's tool handed over in the run, as a blob of the agent's. */
+/** A blob a server's tool handed over in the run. */
 export type HandedBlob = NonNullable<ServerToolResult['blobs']>[number];
 
 type HostState = {taskId: string | null; started: string | null; finished: boolean; handed: HandedBlob[]};
