@@ -31,11 +31,9 @@ const MAX_OUTCOME = 2000;
 // finished without it (@proxy/utils/tasks).
 const finishedAbove = (task: Pick<AgentTaskRow, 'id' | 'title'>) =>
 	`Task ${task.id} (${task.title}), or a task it is part of, is finished. Start a new task for what you are doing now, and give its id as task.`;
-const minutes = (ms: number) => Math.round(ms / 60_000);
-// Why a task left open more than 20 minutes ago can't be worked on (@proxy/utils/tasks): how long
-// it had nothing done for it, and how to keep the next one open.
+// Why a task left open more than 20 minutes ago can't be worked on (@proxy/utils/tasks).
 const leftOpenLongAgo = (task: Pick<AgentTaskRow, 'id' | 'title'>) =>
-	`Task ${task.id} (${task.title}) has ended: nothing was done for it for ${minutes(TASK_LEFT_OPEN_AFTER_MS)} minutes, so it was left open, and no call took it up again within ${minutes(TASK_REOPENABLE_FOR_MS)} minutes more. Start a new task for what you are doing now, and give its id as task. Any call made for a task keeps it open: while you work on something else for longer, make one for it at least every ${minutes(TASK_LEFT_OPEN_AFTER_MS)} minutes.`;
+	`Task ${task.id} (${task.title}) has ended: nothing was done for it for ${TASK_LEFT_OPEN_AFTER_MS / 60_000} minutes, so it was left open, and nothing took it up again within ${TASK_REOPENABLE_FOR_MS / 60_000} minutes more. Start a new task for what you are doing now, and give its id as task.`;
 
 function toResponse(task: AgentTaskRow): AgentTask {
 	return {

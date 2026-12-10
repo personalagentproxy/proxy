@@ -235,7 +235,6 @@ export async function finishAgentTask(
 	return wrapDb(() =>
 		db.$transaction(async (tx) => {
 			const finishedAt = new Date();
-			const leftOpenBefore = new Date(finishedAt.getTime() - TASK_LEFT_OPEN_AFTER_MS);
 			const open = await touchLine(tx, {orgId, agentId, taskId}, finishedAt);
 			if (open) {
 				// Selecting something, as every read of a task does: left to itself, Prisma returns every
@@ -246,18 +245,12 @@ export async function finishAgentTask(
 					data: {finishedAt, outcome},
 					select: {id: true},
 				});
+				const leftOpenBefore = new Date(finishedAt.getTime() - TASK_LEFT_OPEN_AFTER_MS);
 				await finishSubTasks(tx, {orgId, agentId, finishedAt, leftOpenBefore}, [taskId]);
 			}
-			// Not open, the task is finished or left open: touchLine locked it either way.
 			if (!open && outcome !== null) {
 				await tx.agentTask.updateMany({
-					where: {
-						id: taskId,
-						orgId,
-						agentId,
-						outcome: null,
-						OR: [{finishedAt: {not: null}}, {lastActiveAt: {lte: leftOpenBefore}}],
-					},
+					where: {id: taskId, orgId, agentId, outcome: null},
 					data: {outcome},
 				});
 			}

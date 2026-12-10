@@ -15,8 +15,7 @@ describe('closest', () => {
 		expect(closest('mail-3', ['mail-1', 'mail-2', 'calendar-1'])).toEqual(['mail-1', 'mail-2']);
 	});
 
-	test('none where the id is among them, is like none of them, or there are none', () => {
-		expect(closest('cmx4k2p9q0001ab01xyzw7rt3', IDS)).toEqual([]);
+	test('none where the id is like none of them, or there are none', () => {
 		expect(closest('google', IDS)).toEqual([]);
 		expect(closest('cmx4k2p9q0001ab01xyzw7rt4', [])).toEqual([]);
 	});

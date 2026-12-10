@@ -237,7 +237,7 @@ describe('requireOpenTask', () => {
 			kind: 'conflict',
 			statusCode: 409,
 			message:
-				'Task task-1 (Triage inbox) has ended: nothing was done for it for 20 minutes, so it was left open, and no call took it up again within 20 minutes more. Start a new task for what you are doing now, and give its id as task. Any call made for a task keeps it open: while you work on something else for longer, make one for it at least every 20 minutes.',
+				'Task task-1 (Triage inbox) has ended: nothing was done for it for 20 minutes, so it was left open, and nothing took it up again within 20 minutes more. Start a new task for what you are doing now, and give its id as task.',
 		});
 		expect(touchAgentTask).not.toHaveBeenCalled();
 	});

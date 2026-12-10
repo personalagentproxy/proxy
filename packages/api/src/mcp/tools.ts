@@ -5,7 +5,6 @@ import {type ApiError, Do} from '@proxy/utils';
 import type {SignedInAgent} from '@proxy/db/agent';
 import {BROWSER_INTEGRATION_ID, CHAT_INTEGRATION_ID, FILES_INTEGRATION_ID, INTEGRATIONS, isOffered, SANDBOX_INTEGRATION_ID, VAULT_ENTRY_TYPES, VAULT_INTEGRATION_ID} from '@proxy/integrations';
 import type {AgentConnection} from '@proxy/contracts/agent-side';
-import {TASK_LEFT_OPEN_AFTER_MS, TASK_REOPENABLE_FOR_MS} from '@proxy/utils/tasks';
 
 import {connectionSummary} from '../agent-side/summaries';
 import {listAgentConnections} from '../agent-side/tools';
@@ -211,12 +210,9 @@ function filesInstructions(connections: AgentConnection[], folder: string | unde
 	];
 }
 
-// How long a task with nothing done for it stays open, and what to do about it
-// (@proxy/utils/tasks): an agent working elsewhere for long otherwise comes back to a task ended.
-const TASK_EXPIRY = `A task with nothing done for it for ${TASK_LEFT_OPEN_AFTER_MS / 60_000} minutes is left open, and a call for it within ${TASK_REOPENABLE_FOR_MS / 60_000} minutes more takes it up again; after that, start a new task. While you work on something else for longer, keep the task open with a call for it at least every ${TASK_LEFT_OPEN_AFTER_MS / 60_000} minutes; pap.finishTask still keeps the outcome of one that ended.`;
-
 // How an MCP client is to go about it: tasks, and its tools' params.
-const MCP_FLOW = `Work in scripts. Start with pap.startTask, give its id as task to later scripts, call pap.finishTask when done, and start a new task for each request. ${TASK_EXPIRY} To hand work to a sub-agent, start a sub-task with your task as parent and give it the id; as a sub-agent given a task id, use it and start none. Check pap.tools before using a tool you haven’t used.`;
+const MCP_FLOW =
+	'Work in scripts. Start with pap.startTask, give its id as task to later scripts, call pap.finishTask when done, and start a new task for each request. To hand work to a sub-agent, start a sub-task with your task as parent and give it the id; as a sub-agent given a task id, use it and start none. Check pap.tools before using a tool you haven’t used.';
 
 /** The server's instructions for this agent, given when a client connects. */
 export function serverInstructions(signedIn: SignedInAgent): Promise<Result<string, ApiError>> {
@@ -224,7 +220,8 @@ export function serverInstructions(signedIn: SignedInAgent): Promise<Result<stri
 }
 
 // How an agent on the agent page is to go about it: the page keeps its task between scripts.
-const WEB_FLOW = `Work in scripts: write one in the Script field, send it, and read its answer. Start with pap.startTask; this page sends its task with your later scripts. Call pap.finishTask when done, and start a new task for each request. ${TASK_EXPIRY} Check pap.tools before using a tool you haven’t used.`;
+const WEB_FLOW =
+	'Work in scripts: write one in the Script field, send it, and read its answer. Start with pap.startTask; this page sends its task with your later scripts. Call pap.finishTask when done, and start a new task for each request. Check pap.tools before using a tool you haven’t used.';
 
 /** What the agent page tells the agent signed in on it: the same as an MCP client, then what a script can call. */
 export function pageInstructions(signedIn: SignedInAgent): Promise<Result<string, ApiError>> {
