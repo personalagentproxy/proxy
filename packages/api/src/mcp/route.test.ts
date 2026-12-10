@@ -441,12 +441,15 @@ describe('handleMcpRoute', () => {
 		expect(missing).toEqual({text: expect.stringContaining('emails_list on nope: No connection nope; see pap.connections().'), isError: true});
 	});
 
-	test('a not found or out-of-reach error says so in the words it came with, and one without any in the usual ones', async () => {
+	test('a not found or out-of-reach error says so in the words it came with, and one without any in words for how its request failed', async () => {
 		const texts = [];
 		for (const error of [
 			ApiErr.notFound('page', 'https://example.com/gone', 'Exa found no page at https://example.com/gone.'),
 			ApiErr.providerUnreachable(new Error('timed out'), 'Exa timed out reading https://example.com/slow.'),
 			ApiErr.providerUnreachable(new Error('timed out')),
+			ApiErr.providerUnreachable({kind: 'http', url: 'https://api.example.com/token', status: 429, body: null, retryAfterMs: 30_000}),
+			ApiErr.providerUnreachable({kind: 'http', url: 'https://api.example.com/token', status: 503, body: null}),
+			ApiErr.providerUnreachable({kind: 'timeout', url: 'https://api.example.com/token', timeoutMs: 30_000}),
 		]) {
 			runAgentTool.mockResolvedValue(Err(error));
 			const answer = await script(`try { await pap.call('web-1', 'pages_read', {url: 'https://example.com'}); } catch (error) { return error.message; }`, 'task-1');
@@ -457,6 +460,9 @@ describe('handleMcpRoute', () => {
 			'pages_read on web-1: Exa found no page at https://example.com/gone.',
 			'pages_read on web-1: Exa timed out reading https://example.com/slow.',
 			'pages_read on web-1: The provider could not be reached; try again.',
+			'pages_read on web-1: The provider is rate limiting requests. Wait 30 seconds before trying again, and make fewer calls to it at once.',
+			'pages_read on web-1: The provider answered with an error (HTTP 503). Try again in a moment.',
+			'pages_read on web-1: The provider didn’t answer within 30 seconds. Try again in a moment.',
 		]);
 	});
 

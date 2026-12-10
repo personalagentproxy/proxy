@@ -1,7 +1,7 @@
 import {Err, Ok, type Result} from 'ts-results-es';
 import {z} from 'zod';
 
-import {ApiErr, type ApiError, Do, type FetchError, httpRequest, requirePresent} from '@proxy/utils';
+import {ApiErr, type ApiError, Do, type FetchError, httpRequest, rateLimitedMessage, requirePresent} from '@proxy/utils';
 
 import {env} from '../../utils/env';
 import {readStoredJson} from '../../utils/stored-json';
@@ -62,11 +62,11 @@ const LOGIN_REQUIRED = ['ITEM_LOGIN_REQUIRED', 'ITEM_LOCKED', 'ACCESS_NOT_GRANTE
 /** What one of Plaid's errors means: a login to renew, a record not there, a refusal to pass on, or Plaid or the bank out of reach. */
 export function plaidError(error: FetchError): ApiError {
 	if (error.kind !== 'http') {
-		return ApiErr.providerUnreachable(error);
+		return ApiErr.providerFailed('Plaid', error);
 	}
 	const parsed = plaidErrorSchema.safeParse(error.body);
 	if (!parsed.success) {
-		return ApiErr.providerUnreachable(error);
+		return ApiErr.providerFailed('Plaid', error);
 	}
 
 	const {error_type: type, error_code: code, error_message: message = ''} = parsed.data;
@@ -87,8 +87,15 @@ export function plaidError(error: FetchError): ApiError {
 	if (code === 'INVALID_API_KEYS') {
 		return ApiErr.validationError('Plaid turned down this server’s PLAID_CLIENT_ID and PLAID_SECRET for its PLAID_ENV');
 	}
-	if (type === 'API_ERROR' || type === 'INSTITUTION_ERROR' || type === 'RATE_LIMIT_EXCEEDED' || error.status >= 500) {
-		return ApiErr.providerUnreachable(error);
+	if (type === 'RATE_LIMIT_EXCEEDED') {
+		return ApiErr.providerUnreachable(error, rateLimitedMessage('Plaid', error.retryAfterMs));
+	}
+	// The bank, behind Plaid, down or not answering it.
+	if (type === 'INSTITUTION_ERROR') {
+		return ApiErr.providerUnreachable(error, `The bank isn’t answering Plaid just now (${code}). Try again later.`);
+	}
+	if (type === 'API_ERROR' || error.status >= 500) {
+		return ApiErr.providerFailed('Plaid', error);
 	}
 	return ApiErr.validationError(`Plaid: ${message || code}`);
 }

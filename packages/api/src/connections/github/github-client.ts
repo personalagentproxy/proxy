@@ -1,7 +1,7 @@
 import type {Result} from 'ts-results-es';
-import type {z} from 'zod';
+import {z} from 'zod';
 
-import {ApiErr, type ApiError, Do, type FetchError, httpRequest} from '@proxy/utils';
+import {ApiErr, type ApiError, Do, type FetchError, httpRequest, rateLimitedMessage} from '@proxy/utils';
 
 import {callWithToken, freshCredential, type TokenRefresher} from '../token-session';
 import {githubHeaders, requireGitHubClient} from './github-app';
@@ -16,6 +16,12 @@ const TIMEOUT_MS = 30_000;
 
 type StoredConnection = {id: string; credential: string | null};
 
+// How GitHub says, in a 403's body, that it is rate limiting: "API rate limit exceeded for …", or
+// "You have exceeded a secondary rate limit …".
+const RATE_LIMITED = /rate limit/i;
+
+const githubMessageSchema = z.object({message: z.string()});
+
 /**
  * What one of GitHub's errors means: a token to refresh, nothing there (or nothing the token may
  * see, which GitHub answers the same way), or GitHub busy or out of reach, a 403 being how it
@@ -28,7 +34,10 @@ function githubError(error: FetchError): ApiError {
 	if (error.kind === 'http' && error.status === 404) {
 		return ApiErr.notFound('GitHub resource');
 	}
-	return ApiErr.providerUnreachable(error);
+	if (error.kind === 'http' && error.status === 403 && RATE_LIMITED.test(githubMessageSchema.safeParse(error.body).data?.message ?? '')) {
+		return ApiErr.providerUnreachable(error, rateLimitedMessage('GitHub', error.retryAfterMs));
+	}
+	return ApiErr.providerFailed('GitHub', error);
 }
 
 /** A GET to GitHub's API, its answer read with `schema`. */

@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {Err, Ok, Result} from 'ts-results-es';
 import {z} from 'zod';
 
-import {ApiErr, type ApiError, Do, type FetchError, httpRequest} from '@proxy/utils';
+import {ApiErr, type ApiError, Do, type FetchError, httpRequest, rateLimitedMessage} from '@proxy/utils';
 
 import {googleOAuthClient, type GoogleClient} from '../../utils/google-oauth-client';
 import {callWithToken, type TokenRefresher} from '../token-session';
@@ -54,7 +54,7 @@ const SCOPE_MISSING = ['insufficientPermissions', 'ACCESS_TOKEN_SCOPE_INSUFFICIE
 /** What one of Google's errors means: a token to refresh, a file not there, a refusal to pass on, or Google out of reach. */
 export function googleError(error: FetchError): ApiError {
 	if (error.kind !== 'http') {
-		return ApiErr.providerUnreachable(error);
+		return ApiErr.providerFailed('Google', error);
 	}
 	if (error.status === 401) {
 		return ApiErr.credentialsRejected();
@@ -63,7 +63,7 @@ export function googleError(error: FetchError): ApiError {
 		return ApiErr.notFound('file');
 	}
 	if (error.status === 429 || error.status >= 500) {
-		return ApiErr.providerUnreachable(error);
+		return ApiErr.providerFailed('Google', error);
 	}
 
 	const {reasons, message} = readGoogleError(error);
@@ -75,7 +75,7 @@ export function googleError(error: FetchError): ApiError {
 	}
 	// Drive says it is busy with a 403.
 	if (reasons.some((reason) => RATE_LIMITED.includes(reason))) {
-		return ApiErr.providerUnreachable(error);
+		return ApiErr.providerUnreachable(error, rateLimitedMessage('Google', error.retryAfterMs));
 	}
 	if (reasons.some((reason) => SCOPE_MISSING.includes(reason))) {
 		return ApiErr.validationError("Google didn't allow this at sign-in. Sign in to Google again to allow it.");
@@ -85,7 +85,7 @@ export function googleError(error: FetchError): ApiError {
 	if (message !== '') {
 		return ApiErr.validationError(`Google: ${message}`);
 	}
-	return ApiErr.providerUnreachable(error);
+	return ApiErr.providerFailed('Google', error);
 }
 
 function authHeaders(accessToken: string): Record<string, string> {

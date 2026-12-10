@@ -62,6 +62,23 @@ describe('googleError', () => {
 		expect(googleError({kind: 'timeout', url: 'https://www.googleapis.com/drive/v3/files', timeoutMs: 30_000}).kind).toBe('provider_unreachable');
 	});
 
+	test('Google busy says it is rate limiting, a 403 for it too; down, its status; slow, how long it was given', async () => {
+		const {googleError} = await import('./google-client');
+		const message = (error: Parameters<typeof googleError>[0]) => {
+			const mapped = googleError(error);
+			return 'message' in mapped ? mapped.message : undefined;
+		};
+
+		expect(message({kind: 'http', url: 'https://www.googleapis.com/drive/v3/files', status: 429, body: {error: {code: 429, message: 'Quota exceeded'}}, retryAfterMs: 10_000})).toBe(
+			'Google is rate limiting requests. Wait 10 seconds before trying again, and make fewer calls to it at once.',
+		);
+		expect(message(httpError(403, {code: 403, message: 'User rate limit exceeded.', errors: [{reason: 'userRateLimitExceeded'}]}))).toBe(
+			'Google is rate limiting requests. Wait a minute before trying again, and make fewer calls to it at once.',
+		);
+		expect(message(httpError(503, {code: 503, message: 'The service is currently unavailable.'}))).toBe('Google answered with an error (HTTP 503). Try again in a moment.');
+		expect(message({kind: 'timeout', url: 'https://www.googleapis.com/drive/v3/files', timeoutMs: 30_000})).toBe('Google didn’t answer within 30 seconds. Try again in a moment.');
+	});
+
 	test("a disabled API passes Google's own message on, naming the API and where to enable it", async () => {
 		const {googleError} = await import('./google-client');
 		const message =

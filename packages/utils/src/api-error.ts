@@ -1,5 +1,8 @@
 import {Err, Ok, Result} from 'ts-results-es';
 
+import type {FetchError} from './fetch';
+import {providerFailureMessage} from './provider-failure';
+
 export type ApiError =
 	// `message`, where there is one, says what to do next, as for a web page nothing was found at.
 	| {kind: 'not_found'; statusCode: 404; resource: string; id?: string; message?: string}
@@ -64,6 +67,14 @@ export const ApiErr = {
 		statusCode: 502,
 		cause,
 		message,
+	}),
+	// A request to `provider` that failed, the error its cause, and the message saying how: rate
+	// limited, failing, too slow or out of reach.
+	providerFailed: (provider: string, error: FetchError): ApiError => ({
+		kind: 'provider_unreachable',
+		statusCode: 502,
+		cause: error,
+		message: providerFailureMessage(provider, error),
 	}),
 	unavailable: (message: string): ApiError => ({kind: 'unavailable', statusCode: 503, message}),
 };

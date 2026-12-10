@@ -76,7 +76,53 @@ describe('callMcpTool', () => {
 		});
 
 		server.answer = () => Response.json({jsonrpc: '2.0', id: 1});
-		expect((await callMcpTool(SERVER, 'access-1', 'list_meetings', {})).unwrapErr()).toMatchObject({kind: 'provider_unreachable', message: undefined});
+		expect((await callMcpTool(SERVER, 'access-1', 'list_meetings', {})).unwrapErr()).toMatchObject({kind: 'provider_unreachable', message: 'Example answered list_meetings without a result.'});
+	});
+
+	test('a 429 says the server is rate limiting, and for how long, where it said', async () => {
+		server.answer = () => new Response('Too Many Requests', {status: 429, headers: {'retry-after': '60'}});
+		expect((await callMcpTool(SERVER, 'access-1', 'list_meetings', {})).unwrapErr()).toMatchObject({
+			kind: 'provider_unreachable',
+			cause: {kind: 'http', status: 429, retryAfterMs: 60_000},
+			message: 'Example is rate limiting requests. Wait 60 seconds before trying again, and make fewer calls to it at once.',
+		});
+		// Too long a wait to wait out: the call isn't sent again.
+		expect(server.requests).toHaveLength(1);
+
+		server.answer = () => new Response('Too Many Requests', {status: 429});
+		expect((await callMcpTool(SERVER, 'access-1', 'list_meetings', {})).unwrapErr()).toMatchObject({
+			message: 'Example is rate limiting requests. Wait a minute before trying again, and make fewer calls to it at once.',
+		});
+	});
+
+	test('a 429 with a short Retry-After is sent again once, after it', async () => {
+		const answers = [new Response(null, {status: 429, headers: {'retry-after': '0'}}), Response.json({jsonrpc: '2.0', id: 1, result: {content: [{type: 'text', text: 'hello'}]}})];
+		server.answer = () => answers.shift() ?? new Response(null, {status: 500});
+		expect((await callMcpTool(SERVER, 'access-1', 'list_meetings', {})).unwrap()).toBe('hello');
+		expect(server.requests).toHaveLength(2);
+
+		server.answer = () => new Response(null, {status: 429, headers: {'retry-after': '0'}});
+		server.requests = [];
+		expect((await callMcpTool(SERVER, 'access-1', 'list_meetings', {})).unwrapErr()).toMatchObject({
+			message: 'Example is rate limiting requests. Wait 1 second before trying again, and make fewer calls to it at once.',
+		});
+		expect(server.requests).toHaveLength(2);
+	});
+
+	test('a server error says its status; one out of reach says so; an answer that is not JSON-RPC says it couldn’t be read', async () => {
+		server.answer = () => new Response('Service Unavailable', {status: 503});
+		expect((await callMcpTool(SERVER, 'access-1', 'list_meetings', {})).unwrapErr()).toMatchObject({
+			kind: 'provider_unreachable',
+			message: 'Example answered with an error (HTTP 503). Try again in a moment.',
+		});
+
+		server.answer = () => {
+			throw new TypeError('fetch failed');
+		};
+		expect((await callMcpTool(SERVER, 'access-1', 'list_meetings', {})).unwrapErr()).toMatchObject({kind: 'provider_unreachable', message: 'Example could not be reached; try again.'});
+
+		server.answer = () => new Response('<html>Bad gateway</html>');
+		expect((await callMcpTool(SERVER, 'access-1', 'list_meetings', {})).unwrapErr()).toMatchObject({kind: 'provider_unreachable', message: 'Example answered with something that couldn’t be read.'});
 	});
 
 	test('a 403 asking for a scope the sign-in lacks says which, for the model; any other 403 is the token turned down', async () => {

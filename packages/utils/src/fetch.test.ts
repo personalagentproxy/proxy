@@ -1,7 +1,7 @@
 import {afterEach, describe, expect, it, mock, spyOn} from 'bun:test';
 import {z} from 'zod';
 
-import {httpRequest, type FetchError} from './fetch';
+import {httpRequest, parseRetryAfter, type FetchError} from './fetch';
 
 function jsonResponse(body: unknown, init?: ResponseInit): Response {
 	return new Response(JSON.stringify(body), {
@@ -151,6 +151,17 @@ describe('httpRequest', () => {
 			}
 		});
 
+		it('keeps how long a Retry-After asks to wait, and nothing where there is none', async () => {
+			stubFetch(async () => new Response('', {status: 429, headers: {'Retry-After': '30'}}));
+			expect(await httpRequest('https://api.test/x')).toMatchObject({
+				error: {kind: 'http', status: 429, retryAfterMs: 30_000},
+			});
+
+			stubFetch(async () => new Response('', {status: 503}));
+			const none = (await httpRequest('https://api.test/x')).unwrapErr();
+			expect('retryAfterMs' in none).toBe(false);
+		});
+
 		it('allowStatus widens the success predicate (e.g. 304 → Ok)', async () => {
 			const response = new Response(null, {status: 304});
 			stubFetch(async () => response);
@@ -245,5 +256,22 @@ describe('httpRequest', () => {
 			const err = result.unwrapErr() as Extract<FetchError, {kind: 'network'}>;
 			expect(err.url).toMatch(/from-(string|url|request)$/);
 		});
+	});
+});
+
+describe('parseRetryAfter', () => {
+	it('reads seconds, or a date from now, one past being no wait', () => {
+		const now = Date.parse('2026-10-21T07:28:00Z');
+		expect(parseRetryAfter('120', now)).toBe(120_000);
+		expect(parseRetryAfter(' 0 ', now)).toBe(0);
+		expect(parseRetryAfter('Wed, 21 Oct 2026 07:28:45 GMT', now)).toBe(45_000);
+		expect(parseRetryAfter('Wed, 21 Oct 2026 07:27:00 GMT', now)).toBe(0);
+	});
+
+	it('is null for no header or one that is neither', () => {
+		expect(parseRetryAfter(null)).toBeNull();
+		expect(parseRetryAfter('')).toBeNull();
+		expect(parseRetryAfter('soon')).toBeNull();
+		expect(parseRetryAfter('-5')).toBeNull();
 	});
 });

@@ -8,7 +8,9 @@ import {Do} from './do';
 export type FetchError =
 	| {kind: 'network'; url: string; cause: unknown}
 	| {kind: 'timeout'; url: string; timeoutMs: number}
-	| {kind: 'http'; url: string; status: number; body: unknown}
+	// `retryAfterMs`, where the answer had a `Retry-After` it could be read from, how long it asked
+	// to be left alone, as a 429 or a 503 may.
+	| {kind: 'http'; url: string; status: number; body: unknown; retryAfterMs?: number}
 	| {kind: 'parse'; url: string; cause: unknown}
 	| {kind: 'schema'; url: string; issues: z.core.$ZodIssue[]};
 
@@ -49,6 +51,24 @@ async function readErrorBody(response: Response): Promise<unknown> {
 	}
 	const parsed = Result.wrap<unknown, unknown>(() => JSON.parse(text.value) as unknown);
 	return parsed.isOk() ? parsed.value : text.value;
+}
+
+/**
+ * How long a `Retry-After` asks to wait, in milliseconds, from `now`: as seconds, `120`, or as a
+ * date, `Wed, 21 Oct 2026 07:28:00 GMT`, one already past being no wait; null for no header or one
+ * that is neither.
+ */
+export function parseRetryAfter(value: string | null, now: number = Date.now()): number | null {
+	const trimmed = value?.trim() ?? '';
+	if (/^\d+$/.test(trimmed)) {
+		return Number(trimmed) * 1000;
+	}
+	// An HTTP date is always in GMT; anything else is no date, however a lenient parse reads it.
+	const at = trimmed.endsWith(' GMT') ? Date.parse(trimmed) : Number.NaN;
+	if (Number.isNaN(at)) {
+		return null;
+	}
+	return Math.max(0, at - now);
 }
 
 async function decodeBody<T>(fn: () => Promise<T>, url: string): Promise<Result<T, FetchError>> {
@@ -162,7 +182,11 @@ export async function httpRequest(
 
 	if (!allowStatus(response.value.status)) {
 		const body = await readErrorBody(response.value);
-		return Err({kind: 'http', url, status: response.value.status, body});
+		const retryAfterMs = parseRetryAfter(response.value.headers.get('retry-after'));
+		if (retryAfterMs === null) {
+			return Err({kind: 'http', url, status: response.value.status, body});
+		}
+		return Err({kind: 'http', url, status: response.value.status, body, retryAfterMs});
 	}
 
 	if (opts?.schema) {
