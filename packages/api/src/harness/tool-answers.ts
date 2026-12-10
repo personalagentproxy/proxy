@@ -62,7 +62,7 @@ export function runGateTool(store: ToolAnswerStore, thread: ThreadRow, args: Rec
 		const signedIn = $(requirePresent($(await store.getThreadAgent(thread)), ApiErr.notFound('agent', thread.agentId)));
 		const taskId = $(await ensureThreadTask(store, thread));
 		const result = await callMcpTool(signedIn, {...args, task: taskId}, 'harness');
-		return {text: cutResult(result.content.map((part) => part.text).join('\n')), isError: result.isError === true};
+		return {text: cutResult(result.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n')), isError: result.isError === true};
 	});
 }
 

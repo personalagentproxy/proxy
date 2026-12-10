@@ -27,6 +27,7 @@ import {
 	TOOLS_COLLECTION_ID,
 } from '@proxy/integrations';
 
+import {ownerOf} from '../blobs/blobs';
 import {connectionPage} from '../connections/connection-page';
 import {refreshServerTools, unlessToolGone, withFreshTools, withToolListed} from '../connections/custom/refresh-tools';
 import {apiIntegration} from '../connections/integrations';
@@ -557,8 +558,9 @@ function gate<T>(
 }
 
 // A tool with params of its own shape: a server's, called as it is, its params going to the server
-// as given, which checks them against its own schema; or one of the integration's own,
-// run by the api. Its answer comes back as text. Logged by the tool's name, with its params.
+// as given, which checks them against its own schema, its answer as `callServerTool` gives it; or
+// one of the integration's own, run by the api, its answer text. Logged by the tool's name, with
+// its params.
 function runParamsTool(target: RunTarget, tool: ServerTool | ApiTool, params: unknown): Promise<Result<ToolResult, ApiError>> {
 	return Do(async ($) => {
 		const args = params ?? {};
@@ -567,12 +569,14 @@ function runParamsTool(target: RunTarget, tool: ServerTool | ApiTool, params: un
 		}
 		const {caller, connection, integration} = target;
 		const entry = {collection: TOOLS_COLLECTION_ID, action: tool.name, title: null, query: loggedParams(args)};
-		const text = $(
-			await gateRun(target, tool, args, entry, (entryId) =>
-				tool.kind === 'call' ? callServerTool(connection, tool.name, args) : runNativeTool(integration, tool, {caller, connection, params: args, entryId}),
-			),
+		return $(
+			await gateRun(target, tool, args, entry, async (entryId): Promise<Result<ToolResult, ApiError>> => {
+				if (tool.kind === 'call') {
+					return callServerTool(connection, ownerOf(caller.agent), tool.name, args);
+				}
+				return (await runNativeTool(integration, tool, {caller, connection, params: args, entryId})).map((text) => ({text}));
+			}),
 		);
-		return {text};
 	});
 }
 

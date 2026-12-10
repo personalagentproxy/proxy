@@ -31,6 +31,15 @@ mock.module('../observability/log', () => ({
 
 mock.module('../utils/env', () => ({env: {NODE_ENV: 'production', APP_URL: 'https://app.example.com'}}));
 
+// The agent's blobs and the store's bytes, for the pictures a script's answer shows.
+const requireBlob = mock();
+const readContent = mock();
+const blobs = await import('../blobs/blobs');
+const content = await import('../native/files/content');
+
+mock.module('../blobs/blobs', () => ({...blobs, requireBlob}));
+mock.module('../native/files/content', () => ({...content, readContent}));
+
 const signedIn = {agentId: 'agent-1', orgId: 'org-1', ownerUserId: 'user-1', providerId: 'claude', name: 'Claude', orgSlug: 'org-1', experiments: []};
 const mailbox = {id: 'mail-1', integrationId: 'email', account: 'alex@example.com', shared: false, actions: ['read', 'archive'], name: null};
 const task = {
@@ -319,6 +328,27 @@ describe('handleMcpRoute', () => {
 		expect(startAgentTask).toHaveBeenCalledWith({agent: signedIn, via: 'mcp'}, {title: 'Triage inbox', goal: 'Archive the newsletters'});
 		expect(runAgentTool).toHaveBeenCalledWith({agent: signedIn, via: 'mcp', taskId: 'task-2'}, 'mail-1', 'emails_list', {});
 		expect(answer).toEqual({text: '"task-2"\n\nTask: task-2', isError: false});
+	});
+
+	test('a picture a server’s tool handed over is shown with the answer where the script returns its blob, and only then', async () => {
+		const shot = {blob: 'blob-1', name: 'get_screenshot.png', type: 'image/png', size: 3};
+		const pdf = {blob: 'blob-2', name: 'pricing-review.pdf', type: 'application/pdf', size: 3};
+		runAgentTool.mockResolvedValue(Ok({text: 'The frame as it looks now:\n', blobs: [shot, pdf]}));
+		requireBlob.mockImplementation(async (_owner: unknown, id: string) => Ok({id, backendId: 'disk', key: id}));
+		readContent.mockResolvedValue(Ok(new Uint8Array([1, 2, 3])));
+		const run = async (returned: string) => {
+			const res = await post(rpc('tools/call', {name: 'script', arguments: {code: `const shot = await pap.call('design-1', 'get_screenshot', {}); return ${returned};`, task: 'task-1'}}));
+			return (res.body as {result: {content: Array<{type: string; data?: string; mimeType?: string}>}}).result.content;
+		};
+
+		const shown = await run('shot.blobs');
+		expect(shown.map((part) => [part.type, part.data, part.mimeType])).toEqual([
+			['text', undefined, undefined],
+			['image', 'AQID', 'image/png'],
+		]);
+		expect(requireBlob).toHaveBeenCalledWith({orgId: 'org-1', agentId: 'agent-1'}, 'blob-1');
+
+		expect((await run('shot.text')).map((part) => part.type)).toEqual(['text']);
 	});
 
 	test('a sub-task started for a sub-agent leaves the script’s task as it was', async () => {

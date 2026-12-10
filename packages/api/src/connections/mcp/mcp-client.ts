@@ -2,6 +2,7 @@ import {Err, Result} from 'ts-results-es';
 import {z} from 'zod';
 
 import {ApiErr, type ApiError, Do, type FetchError, parseSchema} from '@proxy/utils';
+import {jsonValueSchema, type JsonValue} from '@proxy/utils/harness';
 import {mcpToolSchema, type McpTool} from '@proxy/integrations';
 
 import {checkedRequest} from '../../utils/checked-request';
@@ -35,15 +36,61 @@ export function parseToolJson<T>(text: string, schema: z.ZodType<T>): Result<T, 
 
 const jsonRpcErrorSchema = z.object({message: z.string()});
 
+// A part's fields beside its text, as the spec has them, are read leniently: one a server writes
+// otherwise is left out rather than failing an answer its text alone would have made.
+const lenient = <T>(schema: z.ZodType<T>) => schema.optional().catch(undefined);
+
 const toolResponseSchema = z.object({
 	result: z
 		.object({
-			content: z.array(z.object({type: z.string(), text: z.string().optional()})),
+			content: z.array(
+				z.object({
+					type: z.string(),
+					text: z.string().optional(),
+					data: lenient(z.string()),
+					mimeType: lenient(z.string()),
+					uri: lenient(z.string()),
+					name: lenient(z.string()),
+					resource: lenient(z.object({uri: z.string(), mimeType: z.string().optional(), text: z.string().optional(), blob: z.string().optional()})),
+				}),
+			),
+			structuredContent: lenient(z.record(z.string(), jsonValueSchema)),
 			isError: z.boolean().optional(),
 		})
 		.optional(),
 	error: jsonRpcErrorSchema.optional(),
 });
+
+/** A file a tool answered with: an image, a sound, or an embedded resource. */
+export type McpFile = {bytes: Uint8Array; type: string | null; name: string | null};
+
+/** What a tool answered: its text parts joined by lines, its JSON, its files, and its links to resources. */
+export type McpToolContent = {
+	text: string;
+	structuredContent: Record<string, JsonValue> | null;
+	files: McpFile[];
+	links: Array<{uri: string; name: string}>;
+};
+
+type Part = NonNullable<z.infer<typeof toolResponseSchema>['result']>['content'][number];
+
+// The file a part is, its bytes read leniently, as Node reads base64.
+function fileOf(part: Part): McpFile[] {
+	if (part.data !== undefined) {
+		return [{bytes: Buffer.from(part.data, 'base64'), type: part.mimeType ?? null, name: null}];
+	}
+	const {resource} = part;
+	if (resource === undefined) {
+		return [];
+	}
+	const name = URL.canParse(resource.uri) ? new URL(resource.uri).pathname.split('/').at(-1) || null : null;
+	const bytes = resource.blob === undefined ? Buffer.from(resource.text ?? '', 'utf8') : Buffer.from(resource.blob, 'base64');
+	return [{bytes, type: resource.mimeType ?? null, name}];
+}
+
+function linkOf(part: Part): McpToolContent['links'] {
+	return part.type === 'resource_link' && part.uri !== undefined ? [{uri: part.uri, name: part.name ?? part.uri}] : [];
+}
 
 const initializeResponseSchema = z.object({
 	result: z.object({protocolVersion: z.string().optional()}).optional(),
@@ -213,13 +260,13 @@ function inSession<T>(server: McpEndpoint, accessToken: string | null, use: (ses
 }
 
 /**
- * Calls one of a server's tools, its answer's text. A token the server turns down is
+ * Calls one of a server's tools, all it answered. A token the server turns down is
  * `credentials_rejected`, so the caller can refresh it; a tool failing is what the server's
  * `toolError` makes of it, else the server out of reach, in the words the tool wrote for the model,
  * so an agent can tell a failure worth trying again from one that isn't. No token is sent for a
  * server that takes none (`null`).
  */
-export function callMcpTool(server: McpEndpoint, accessToken: string | null, name: string, args: Record<string, unknown>): Promise<Result<string, ApiError>> {
+export function callMcpToolContent(server: McpEndpoint, accessToken: string | null, name: string, args: Record<string, unknown>): Promise<Result<McpToolContent, ApiError>> {
 	return inSession(server, accessToken, (session) =>
 		Do(async ($) => {
 			const posted = $(await post(server, accessToken, server.handshake ? session : null, {id: 1, method: 'tools/call', params: {name, arguments: args}}));
@@ -231,9 +278,14 @@ export function callMcpTool(server: McpEndpoint, accessToken: string | null, nam
 					Err(server.toolError?.(text) ?? ApiErr.providerUnreachable(new Error(`${server.name}'s ${name} failed: ${text}`), said ? `${server.name} answered with an error: ${said}` : undefined)),
 				);
 			}
-			return text;
+			return {text, structuredContent: result.structuredContent ?? null, files: result.content.flatMap(fileOf), links: result.content.flatMap(linkOf)};
 		}),
 	);
+}
+
+/** Calls one of a server's tools, as `callMcpToolContent` does, its answer's text. */
+export async function callMcpTool(server: McpEndpoint, accessToken: string | null, name: string, args: Record<string, unknown>): Promise<Result<string, ApiError>> {
+	return (await callMcpToolContent(server, accessToken, name, args)).map((content) => content.text);
 }
 
 /** The tools a server lists, every page of them, as the server describes them. */

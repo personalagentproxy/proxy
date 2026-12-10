@@ -7,7 +7,7 @@ mock.module('../../utils/env', () => ({env: {NODE_ENV: 'production', ALLOW_PRIVA
 // The server is on the internet.
 mock.module('node:dns/promises', () => ({default: {lookup: async () => [{address: '93.184.216.34', family: 4}]}}));
 
-import {callMcpTool, listMcpTools} from './mcp-client';
+import {callMcpTool, callMcpToolContent, listMcpTools} from './mcp-client';
 import type {McpServer} from './mcp-oauth';
 
 const SERVER: McpServer = {
@@ -217,5 +217,46 @@ describe('a server with a handshake', () => {
 
 		expect((await listMcpTools(stateful, 'access-1')).unwrap()).toEqual([search, publish]);
 		expect(server.requests[2]?.headers.get('authorization')).toBe('Bearer access-1');
+	});
+});
+
+describe('callMcpToolContent', () => {
+	function answering(result: Record<string, unknown>): void {
+		fetchSpy.mockImplementation((async (_input: string | URL | Request) => Response.json({jsonrpc: '2.0', id: 1, result})) as typeof fetch);
+	}
+
+	test('reads its files, its links and its JSON beside its text, which stays as it always was', async () => {
+		answering({
+			content: [
+				{type: 'text', text: 'The frame as it looks now:'},
+				{type: 'image', data: 'AQID', mimeType: 'image/png'},
+				{type: 'resource', resource: {uri: 'file:///exports/pricing-review.pdf', mimeType: 'application/pdf', blob: 'BAU='}},
+				{type: 'resource', resource: {uri: 'file:///notes/launch-plan.md', mimeType: 'text/markdown', text: '# Plan'}},
+				{type: 'resource_link', uri: 'https://design.example.com/file/abc', name: 'Homepage'},
+			],
+			structuredContent: {company: 'Example Co', employees: 40},
+		});
+		const content = (await callMcpToolContent(SERVER, 'access-1', 'get_screenshot', {})).unwrap();
+
+		expect(content.text).toBe('The frame as it looks now:\n\n\n\n');
+		expect(content.structuredContent).toEqual({company: 'Example Co', employees: 40});
+		expect(content.files.map((file) => [[...file.bytes], file.type, file.name])).toEqual([
+			[[1, 2, 3], 'image/png', null],
+			[[4, 5], 'application/pdf', 'pricing-review.pdf'],
+			[[...new TextEncoder().encode('# Plan')], 'text/markdown', 'launch-plan.md'],
+		]);
+		expect(content.links).toEqual([{uri: 'https://design.example.com/file/abc', name: 'Homepage'}]);
+	});
+
+	test('a part or JSON a server writes otherwise than the spec says is left out, its text read as before', async () => {
+		answering({
+			content: [
+				{type: 'text', text: 'Enriched.'},
+				{type: 'image', data: 42},
+			],
+			structuredContent: ['not', 'an', 'object'],
+		});
+
+		expect((await callMcpToolContent(SERVER, 'access-1', 'enrich', {})).unwrap()).toEqual({text: 'Enriched.\n', structuredContent: null, files: [], links: []});
 	});
 });

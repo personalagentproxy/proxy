@@ -10,7 +10,10 @@ import {connectionSummary} from '../agent-side/summaries';
 import {listAgentConnections} from '../agent-side/tools';
 import {requireAppUrl} from '../oauth/oauth-config';
 import {log} from '../observability/log';
-import {agentScriptHost, type ScriptVia} from '../script/agent-host';
+import {ownerOf, requireBlob} from '../blobs/blobs';
+import {readContent} from '../native/files/content';
+import {isShownImage} from '../native/files/names';
+import {agentScriptHost, type HandedBlob, type ScriptVia} from '../script/agent-host';
 import {describeRun} from '../script/answer';
 import {DEFAULT_SCRIPT_LIMITS, runScript} from '../script/run-script';
 
@@ -59,7 +62,7 @@ export function scriptToolDescription(via: 'mcp' | 'web' | 'harness'): string {
 		'pap.connections() → [{connection, integration, name?, account, shared, can, off?}]: off, what you can’t do with it yet',
 		'pap.tools(connection) → [{name, description, params} | {name, description, off}], params as JSON Schema; a tool with off is there but not allowed, off saying why. Ask the person to allow it rather than work around it.',
 		'pap.refreshTools(connection) → the tools, as pap.tools: asks the MCP server of a connection whose tools are the server’s own, as a custom server’s or Notion’s are, for them again, when they seem out of date.',
-		'pap.call(connection, tool, params?) → what the tool answers',
+		`pap.call(connection, tool, params?) → what the tool answers; an MCP server’s tool, {text, structuredContent?, blobs?, links?}: its JSON as an object, its images and files as [{blob, name, type, size}]${via === 'mcp' ? ', an image shown to you when the script returns its blob' : ''}, and its links as [{uri, name}].`,
 		...(withTasks ? ['pap.finishTask({outcome?}): ends the task, saying what was done.'] : []),
 		'pap.feedback({message, connection?, tool?}): tells the makers of Personal Agent Proxy what didn’t work as expected.',
 		...(via === 'harness'
@@ -262,8 +265,14 @@ export function agentInstructions(signedIn: SignedInAgent, flow: string, folder?
 	});
 }
 
-/** A tool's answer: what the script came to, or what went wrong, in words a model can act on. */
-export type McpToolResult = {content: Array<{type: 'text'; text: string}>; isError?: true};
+/** A picture a tool's answer shows the model, its bytes as base64. */
+type McpImage = {type: 'image'; data: string; mimeType: string};
+
+/**
+ * A tool's answer: what the script came to, or what went wrong, in words a model can act on; and,
+ * over MCP, the pictures it returned (`shownImages`).
+ */
+export type McpToolResult = {content: Array<{type: 'text'; text: string} | McpImage>; isError?: true};
 
 function failed(text: string): McpToolResult {
 	return {content: [{type: 'text', text}], isError: true};
@@ -280,13 +289,47 @@ export type ScriptAnswer = {text: string; isError: boolean; task: string | null}
  * finishes none.
  */
 export async function runAgentScript(signedIn: SignedInAgent, code: string, task: string | null, via: Exclude<ScriptVia, 'cli'>): Promise<ScriptAnswer> {
+	return (await runScriptFor(signedIn, code, task, via)).answer;
+}
+
+// The script's answer, and the files servers' tools handed over in it that what it returned names.
+async function runScriptFor(signedIn: SignedInAgent, code: string, task: string | null, via: Exclude<ScriptVia, 'cli'>): Promise<{answer: ScriptAnswer; returned: HandedBlob[]}> {
 	const host = agentScriptHost(signedIn, {via, task, taskTools: via !== 'harness', sandboxes: true});
 	const run = await runScript(code, host.answer, LIMITS);
 	if (run.isErr()) {
 		log.error('A script could not be run', {kind: run.error.kind});
-		return {text: 'The script could not be run; try again.', isError: true, task};
+		return {answer: {text: 'The script could not be run; try again.', isError: true, task}, returned: []};
 	}
-	return {...describeRun(run.value, host.startedTask(), LIMITS), task: host.task()};
+	const {outcome} = run.value;
+	const returned = outcome.type === 'returned' ? host.handed().filter((handed) => outcome.json.includes(handed.blob)) : [];
+	return {answer: {...describeRun(run.value, host.startedTask(), LIMITS), task: host.task()}, returned};
+}
+
+// How many pictures an answer shows, and how large each may be: what a model takes in at once.
+const MAX_SHOWN_IMAGES = 4;
+const MAX_SHOWN_IMAGE_BYTES = 3_000_000;
+
+/**
+ * The pictures among the files servers' tools handed over that the script returned, shown to a
+ * model over MCP with its answer, as it would see the tool's own answer. One that can't be read is
+ * left out, the answer still naming its blob.
+ */
+async function shownImages(signedIn: SignedInAgent, returned: HandedBlob[]): Promise<McpImage[]> {
+	const pictures = new Map<string, string>();
+	for (const handed of returned) {
+		if (handed.type !== null && isShownImage(handed.type) && handed.size <= MAX_SHOWN_IMAGE_BYTES && pictures.size < MAX_SHOWN_IMAGES) {
+			pictures.set(handed.blob, handed.type);
+		}
+	}
+	const read = await Promise.all(
+		[...pictures].map(([blob, mimeType]) =>
+			Do(async ($): Promise<McpImage> => {
+				const bytes = $(await readContent($(await requireBlob(ownerOf(signedIn), blob))));
+				return {type: 'image', data: Buffer.from(bytes).toString('base64'), mimeType};
+			}),
+		),
+	);
+	return read.flatMap((image) => (image.isOk() ? [image.value] : []));
 }
 
 /** The `script` tool, over MCP or for the built-in agent's loop. */
@@ -295,6 +338,7 @@ export async function callMcpTool(signedIn: SignedInAgent, args: Record<string, 
 	if (!parsed.success || parsed.data.code.trim() === '') {
 		return failed('script takes code, and task where one was started.');
 	}
-	const {text, isError} = await runAgentScript(signedIn, parsed.data.code, parsed.data.task?.trim() || null, via);
-	return {content: [{type: 'text', text}], ...(isError ? {isError: true} : {})};
+	const {answer, returned} = await runScriptFor(signedIn, parsed.data.code, parsed.data.task?.trim() || null, via);
+	const images = via === 'mcp' ? await shownImages(signedIn, returned) : [];
+	return {content: [{type: 'text', text: answer.text}, ...images], ...(answer.isError ? {isError: true} : {})};
 }

@@ -76,6 +76,19 @@ Each tool the server lists is an action of its own, allowed or not. An agent tha
 calls it with the params the server describes, and gets back what the tool answered, as the server
 wrote it. Nothing is copied: every call goes to the server.
 
+A tool's text comes back as `text`. What it answers beside its text comes back too, each in a field
+of its own, left out where the tool gave none:
+
+| Field               | What it is                                                                                                                                                 |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `structuredContent` | The JSON the tool answered with, as an object the agent's script reads without parsing it.                                                                 |
+| `blobs`             | Its images, sounds and embedded files, each made a [blob](/connections/files#moving-files-between-connections) of the agent's, `{blob, name, type, size}`. |
+| `links`             | Its links to resources, `{uri, name}`.                                                                                                                     |
+
+A screenshot a design tool takes, for example, becomes a blob the agent can put in a drive or
+attach to an email. An agent connected over [MCP](/agents/mcp) is also shown the picture when its
+script returns the blob.
+
 A tool's risk comes from what the tool says about itself. One that says it only reads is low risk.
 One that changes something it says can be undone is medium, and one that says it can't be undone is
 marked high risk. A tool that says nothing about itself gets no risk label: it may do anything, so
