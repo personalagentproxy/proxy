@@ -465,7 +465,7 @@ export function widgetsAnswer(input: string, init?: RequestInit): Response | nul
 		return answered(madeEventSchema, {
 			title: 'Made',
 			link: 'https://calendar.google.com/event?eid=1',
-			meet: made.meet ? {status: 'made', link: 'https://meet.google.com/abc-defg-hij'} : null,
+			meeting: made.meet ? 'https://meet.google.com/abc-defg-hij' : null,
 		});
 	}
 	if (route === 'PUT /api/widgets/events') {
@@ -473,7 +473,7 @@ export function widgetsAnswer(input: string, init?: RequestInit): Response | nul
 		return answered(madeEventSchema, {
 			title: 'Changed',
 			link: 'https://calendar.google.com/event?eid=hugo-0',
-			meet: null,
+			meeting: null,
 		});
 	}
 	if (route === 'GET /api/widgets/emails') {

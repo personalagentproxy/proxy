@@ -1,7 +1,7 @@
 import {CalendarIcon, ClockIcon, MapPinIcon, VideoIcon} from 'lucide-react';
 import {Checkbox} from '@proxy/ui/components/checkbox';
 import type {Intent} from '@/client/intent-client';
-import {createEvent, type Agenda, type MadeMeet} from '@/client/widgets-client';
+import {createEvent, type Agenda} from '@/client/widgets-client';
 import {ConnectWidget} from '@/components/widgets/connect-widget';
 import {EnterButton} from '@/components/widgets/enter-button';
 import {DayGrid} from '@/components/widgets/day-grid';
@@ -33,24 +33,6 @@ type CalendarOption = {value: string; label: string; connectionId: string; calen
 
 function calendarValue(connectionId: string, calendarId: string): string {
 	return `${connectionId} ${calendarId}`;
-}
-
-// A Google Meet asked for in what is typed: "with a meet link", "on google meet", "a video call".
-const MEET_ASKED = /\b(google meet|meet link|video (call|link))\b/i;
-
-// What the widget says once the event is made, with the Google Meet asked for: added, still being
-// made, or not made, rather than claiming a link Google didn't give.
-function madeMessage(made: string, meet: MadeMeet | null): string {
-	if (!meet) {
-		return made;
-	}
-	if (meet.status === 'made') {
-		return `${made} with Google Meet`;
-	}
-	if (meet.status === 'pending') {
-		return `${made}; Google is still making its Meet link`;
-	}
-	return `${made} without Google Meet: Google didn’t add it, as when an admin turned Meet off`;
 }
 
 function calendarOptions(agenda: Agenda | null): CalendarOption[] {
@@ -98,7 +80,7 @@ export function EventWidget({
 	const [edited, setTitle] = useSuggested(
 		title ?? (firstNames.length > 0 ? `${firstNames.join(', ')} and me` : 'New meeting'),
 	);
-	const [meet, setMeet] = useSuggested(MEET_ASKED.test(typed));
+	const [meet, setMeet] = useState(false);
 	const [status, setStatus] = useWriteStatus(typed);
 
 	if (agenda.data?.sources.length === 0) {
@@ -139,12 +121,13 @@ export function EventWidget({
 				return;
 			}
 			useAgenda.clear();
+			const {link, meeting} = result.value;
 			const made = invited.length > 0 ? 'Invite sent' : 'Event created';
 			setStatus({
 				kind: 'done',
-				message: madeMessage(made, result.value.meet),
-				link: result.value.link,
-				...(result.value.meet?.link ? {call: result.value.meet.link} : {}),
+				message: meet && !meeting ? `${made}, but Google gave it no Meet link` : made,
+				link,
+				...(meeting ? {call: meeting} : {}),
 			});
 		});
 	};

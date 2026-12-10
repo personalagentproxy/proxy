@@ -1,8 +1,8 @@
 import type {FetchError} from '@proxy/utils';
 import {apiMessage} from '@/lib/api-message';
 
-// Where a widget's write is: not yet, on its way, done (with where to see it, and the video call
-// it made, as a new event's Google Meet), or refused.
+// Where a widget's write is: not yet, on its way, done (with where to see it, and a video call
+// it made), or refused.
 export type WriteStatus =
 	| {kind: 'idle'}
 	| {kind: 'saving'}

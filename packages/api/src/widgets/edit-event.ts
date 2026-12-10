@@ -40,6 +40,6 @@ export function handleEditEventRoute(request: AuthenticatedRequest): Promise<Res
 		const changed = $(await update(source, recordId, {...current, ...changes}, before));
 		const title = changed.values.title ?? '';
 		await afterWrite({viewer, source, action: 'update', title, parent: undefined});
-		return {title, link: changed.url ?? null, meet: null};
+		return {title, link: changed.url ?? null, meeting: changed.values.meeting || null};
 	});
 }

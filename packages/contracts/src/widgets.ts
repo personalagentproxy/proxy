@@ -133,7 +133,7 @@ export const newEventBodySchema = z.object({
 	end: z.iso.datetime({offset: true}),
 	location: z.string().trim().max(500).default(''),
 	guests: z.array(z.email()).max(100).default([]),
-	/** A new Google Meet call for it, which Google makes. */
+	/** A new Google Meet for it. */
 	meet: z.boolean().default(false),
 });
 
@@ -157,26 +157,11 @@ export const eventChangeBodySchema = z.object({
 
 export type EventChange = z.input<typeof eventChangeBodySchema>;
 
-/**
- * The Google Meet a new event asked for: its link once Google made it, which is mostly at once;
- * pending while Google is still making it; failed where Google didn't, as where a Workspace admin
- * turned Meet off.
- */
-export const madeMeetSchema = z.object({
-	status: z.enum(['made', 'pending', 'failed']),
-	link: z.string().nullable(),
-});
-
-export type MadeMeet = z.infer<typeof madeMeetSchema>;
-
-/**
- * The answer to `POST` and `PUT widgets/events`: the event as it was made or changed, and its
- * Google Meet where one was asked for.
- */
+/** The answer to `POST` and `PUT widgets/events`: the event as it was made or changed, and its video call's address. */
 export const madeEventSchema = z.object({
 	title: z.string(),
 	link: z.string().nullable(),
-	meet: madeMeetSchema.nullable(),
+	meeting: z.string().nullable(),
 });
 
 export type MadeEvent = z.infer<typeof madeEventSchema>;

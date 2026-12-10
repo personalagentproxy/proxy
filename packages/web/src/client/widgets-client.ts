@@ -38,7 +38,6 @@ export type {
 	Failure,
 	FileKind,
 	FoundEmail,
-	MadeMeet,
 	People,
 	Person,
 	SourceSummary as Source,

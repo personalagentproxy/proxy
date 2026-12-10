@@ -1649,16 +1649,13 @@ const google: Integration = {
 				// Everyone invited but the account itself and the rooms booked, by their addresses.
 				{key: 'guests', label: 'Guests', type: 'email', action: 'inviteGuests'},
 				{key: 'description', label: 'Description', type: 'longtext'},
-				// Yes asks Google for a new Google Meet call on an event that has no video call, which
-				// meeting then holds. Reads Yes where the event has one, or Google is still making it; a
-				// call is never taken off here.
 				{
 					key: 'meet',
 					label: 'Google Meet',
 					type: 'select',
 					options: ['Yes', 'No'],
 					description:
-						'Yes gives the event a new Google Meet video call, made by Google, where it has no video call yet; its link is then in meeting. Reads Yes where the event has one. A call is never taken off',
+						'Yes adds a new Google Meet to an event without a video call, its link then in meeting',
 				},
 				// Each guest's answer, one a line: "Sam Lee <sam@example.com>: Accepted".
 				{key: 'answers', label: 'Guests’ answers', type: 'longtext', system: true},
@@ -1674,8 +1671,7 @@ const google: Integration = {
 				{key: 'organizer', label: 'Organizer', type: 'text', system: true},
 				// "Every week", for an event that repeats; each time it comes round is changed on its own.
 				{key: 'repeats', label: 'Repeats', type: 'text', system: true},
-				// The video call's address, where the event has one; where a Google Meet was asked for and
-				// Google hasn't made it, that it is still being made, or that Google didn't make it.
+				// The video call's address, where the event has one.
 				{key: 'meeting', label: 'Video call', type: 'text', system: true},
 			],
 		},
