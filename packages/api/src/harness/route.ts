@@ -10,6 +10,7 @@ import {
 	type ChatMessage,
 	chatModelSchema,
 	type ChatPersona,
+	type ChatTab,
 	type ChatView,
 	markReadBodySchema,
 	MAX_ATTACHMENTS,
@@ -71,6 +72,9 @@ export type ChatStore = Pick<
 
 /** What the routes need of where a chat's files are kept: putting one there, taking one back out, naming those attached, and showing one; reading a picture for a model is the worker's. */
 export type RouteFiles = Pick<ChatFiles, 'upload' | 'discard' | 'resolve' | 'shown'>;
+
+/** The tabs of the viewer's browser profile the chat's agent browses in for the chat (native/browser/chat-tabs.ts). */
+export type ChatTabs = (viewer: OrgViewer, chatId: string) => Promise<Result<ChatTab[], ApiError>>;
 
 /** The harnesses this server has, read where a route needs them, so that nothing is made as the routes are mounted. */
 export type Harnesses = () => HarnessRegistry;
@@ -357,14 +361,19 @@ function chatShown(chat: ChatRow, files: RouteFiles): ChatMessage[] {
 	});
 }
 
-/** `GET /api/orgs/:org/chat/personas/:personaId`: the viewer's chat with the persona, begun where there was none: what runs it, what it is up to, what was said in it, the alerts that come to it, and what they typed in it and haven't sent, with the files in its input. */
-function handleGetChatRoute(store: ChatStore, harnesses: Harnesses, files: RouteFiles, request: AuthenticatedRequest): Promise<Result<ChatView, ApiError>> {
+/** `GET /api/orgs/:org/chat/personas/:personaId`: the viewer's chat with the persona, begun where there was none: what runs it, what it is up to, what was said in it, the alerts that come to it, what they typed in it and haven't sent, with the files in its input, and the tabs of their browser profile it browses in for them. */
+function handleGetChatRoute(store: ChatStore, harnesses: Harnesses, files: RouteFiles, tabs: ChatTabs, request: AuthenticatedRequest): Promise<Result<ChatView, ApiError>> {
 	return Do(async ($) => {
 		const viewer = $(await requireViewer(request));
 		const persona = $(await requirePersona(store, viewer, request));
 		const begun = $(await ensureChat(store, viewer, persona));
 		const now = new Date();
-		const [found, draft, waiting] = await Promise.all([store.getChat(begun.id, SHOWN_CALLS, now), store.getChatDraft(begun.id), store.listDraftAttachments(begun.id)]);
+		const [found, draft, waiting, browsing] = await Promise.all([
+			store.getChat(begun.id, SHOWN_CALLS, now),
+			store.getChatDraft(begun.id),
+			store.listDraftAttachments(begun.id),
+			tabs(viewer, begun.id),
+		]);
 		const chat = $(requirePresent($(found), ApiErr.notFound('chat', begun.id)));
 		const {state} = chat;
 		return {
@@ -378,6 +387,7 @@ function handleGetChatRoute(store: ChatStore, harnesses: Harnesses, files: Route
 			draft: $(draft),
 			// Put in the input from the person's drive, where a file is kept as long as it waits there.
 			draftAttachments: $(waiting).map((attachment) => files.shown({...attachment, gone: false})),
+			tabs: $(browsing),
 		};
 	});
 }
@@ -417,8 +427,8 @@ function handleSetModelRoute(store: ChatStore, harnesses: Harnesses, request: Au
 	});
 }
 
-/** The Chat page's routes, on the store, the harnesses the server has, and where a chat's files are kept. */
-export function chatRoutes(store: ChatStore, harnesses: Harnesses, files: RouteFiles) {
+/** The Chat page's routes, on the store, the harnesses the server has, where a chat's files are kept, and the browser tabs a chat browses in. */
+export function chatRoutes(store: ChatStore, harnesses: Harnesses, files: RouteFiles, tabs: ChatTabs) {
 	return {
 		handleListPersonasRoute: (request: AuthenticatedRequest) => handleListPersonasRoute(store, harnesses, request),
 		handleListAnswersRoute: (request: AuthenticatedRequest) => handleListAnswersRoute(store, request),
@@ -429,7 +439,7 @@ export function chatRoutes(store: ChatStore, harnesses: Harnesses, files: RouteF
 		handleRemoveAttachmentRoute: (request: AuthenticatedRequest) => handleRemoveAttachmentRoute(store, request),
 		handleMarkReadRoute: (request: AuthenticatedRequest) => handleMarkReadRoute(store, request),
 		handleSaveDraftRoute: (request: AuthenticatedRequest) => handleSaveDraftRoute(store, request),
-		handleGetChatRoute: (request: AuthenticatedRequest) => handleGetChatRoute(store, harnesses, files, request),
+		handleGetChatRoute: (request: AuthenticatedRequest) => handleGetChatRoute(store, harnesses, files, tabs, request),
 		handlePostMessageRoute: (request: AuthenticatedRequest) => handlePostMessageRoute(store, files, request),
 		handleSetModelRoute: (request: AuthenticatedRequest) => handleSetModelRoute(store, harnesses, request),
 	};

@@ -1318,6 +1318,44 @@ export function tellParentInline(
 }
 
 /**
+ * The thread of the agent's whose calls are made for the task now: the chat or sub-agent it is the
+ * task of, so something it waits on can wake it later, however its task is made anew meanwhile;
+ * `Ok(null)` for none, as a task of an agent with no threads, one over MCP.
+ */
+export async function getTaskThread(
+	agentId: string,
+	taskId: string,
+): Promise<Result<string | null, ApiError>> {
+	return (
+		await wrapDb(() => db.agentThread.findFirst({where: {agentId, taskId}, select: {id: true}}))
+	).map((thread) => thread?.id ?? null);
+}
+
+/**
+ * Lands an event from outside in the thread, a chat or a sub-agent, as the person giving back a
+ * browser tab it waits on, and wakes its agent as an alert does (wakeWith): one that stopped takes
+ * it up, going on with the work it was at, its task made anew as the same work where it ended long
+ * before; one at work reads it once its current call is answered; one asleep is woken now. What a
+ * sub-agent then says goes to its chat's agent, as ever. `Ok(false)` where the thread is gone.
+ */
+export async function wakeThread(
+	threadId: string,
+	text: string,
+	wakes: Wakes,
+): Promise<Result<boolean, ApiError>> {
+	return wrapDb(() =>
+		db.$transaction(async (tx) => {
+			const thread = await lockThread(tx, threadId);
+			if (!thread) {
+				return false;
+			}
+			await wakeWith(tx, thread, {kind: 'event', text}, wakes, {work: null});
+			return true;
+		}),
+	);
+}
+
+/**
  * Lands what the member says in their chat, with the files they attached, and wakes its agent as
  * wakeWith does, its task taken up again or, ended long before, made anew as `work`: the piece of
  * work the message is, as the api composes it from what they said. Sent `fromInput`, from the

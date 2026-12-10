@@ -898,6 +898,16 @@ model BrowserSession {
   // agent has are then of a page gone, which may name other elements of the new one, so its clicks,
   // typing and choices are refused until it reads the page.
   unread       Boolean           @default(false)
+  // The built-in agent's thread waiting on it while the person has it (AgentThread; as a column, as
+  // taskId is): the sub-agent whose call handed it over, or whose call on it was refused while they
+  // had it, woken as they give it back or close it. None for an agent with no thread here, as one
+  // over MCP, and none once told.
+  wakeThreadId String?
+  // The built-in agent's thread whose call opened it (AgentThread; as a column, as taskId is): a
+  // sub-agent of a member's chat, or the chat itself, so the chat shows it where it was opened,
+  // however its task is made anew. None for the person's own, or an agent's with no thread here,
+  // as one over MCP.
+  threadId     String?
 
   createdAt DateTime @default(now())
 
@@ -908,6 +918,7 @@ model BrowserSession {
   @@index([orgId])
   @@index([connectionId])
   @@index([agentId])
+  @@index([threadId])
   @@index([state, lastUsedAt])
 }
 

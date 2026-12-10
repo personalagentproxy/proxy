@@ -54,6 +54,8 @@ body:has([data-page])::before {
 	width: 14px;
 	height: 14px;
 	border-radius: 50%;
+	/* Circles, as the lights are, not the squircles other corners are (ui's styles.css). */
+	corner-shape: round;
 	background: var(--desktop-traffic-light);
 	box-shadow:
 		23px 0 var(--desktop-traffic-light),
@@ -242,6 +244,8 @@ body:has([data-slot='sidebar'][data-state])::before,
 	border-top: 1px solid var(--border);
 	border-left: 1px solid var(--sidebar-border);
 	border-top-left-radius: var(--title-bar-corner-radius);
+	/* Round, not squircle, to meet the fill's circular mask above. */
+	corner-shape: round;
 }
 
 /* Where the window is narrow, as a phone's or a desktop window zoomed in, the sidebars are sheets
@@ -303,4 +307,44 @@ body:has([data-slot='sidebar'][data-state])::before,
 :root[data-resizing] [data-slot='sidebar-wrapper']::before,
 :root[data-resizing] [data-slot='sidebar-wrapper']::after {
 	transition: none;
+}
+
+/* Pressing the stage of a tab that is only watched draws the eye to Take control
+   (components/browser-tab-dialog.tsx): a ring and a glow round the button flash twice, growing
+   outward, once per press. With reduced motion, the ring stands still while the hint shows. */
+@keyframes take-control-hint {
+	0% {
+		opacity: 0;
+		scale: 1;
+	}
+	20% {
+		opacity: 1;
+		scale: 1.02 1.06;
+	}
+	50% {
+		opacity: 0;
+		scale: 1.06 1.2;
+	}
+	70% {
+		opacity: 0.8;
+		scale: 1.02 1.06;
+	}
+	100% {
+		opacity: 0;
+		scale: 1.06 1.2;
+	}
+}
+
+[data-take-control-hint] {
+	box-shadow:
+		0 0 0 3px color-mix(in oklab, var(--primary) 22%, transparent),
+		0 0 14px 3px color-mix(in oklab, var(--primary) 18%, transparent);
+	animation: take-control-hint 2.4s ease-in-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	[data-take-control-hint] {
+		animation: none;
+		opacity: 0.7;
+	}
 }

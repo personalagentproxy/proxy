@@ -138,6 +138,20 @@ describe('contracts', () => {
 			alerts: 1,
 			draft: null,
 			draftAttachments: [],
+			tabs: [
+				{
+					id: 'tab-1',
+					connectionId: 'profile-1',
+					controller: 'person',
+					agentsTab: true,
+					task: 'Book a table',
+					reason: 'Sign in to the booking site.',
+					url: 'https://tables.example.com/',
+					title: 'Sign in',
+					asleep: false,
+					at: '2026-03-02T09:25:00.000Z',
+				},
+			],
 		};
 		expect(harness.chatViewSchema.parse(view)).toEqual(view);
 		expect(

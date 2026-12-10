@@ -1,3 +1,4 @@
+import {LIVE_TAB_PARAM} from '@proxy/contracts/live-view';
 import type {ShouldRevalidateFunctionArgs} from 'react-router';
 
 /** One part of a page: its id in the address, what its tab says, and a count beside that where it lists things. */
@@ -15,9 +16,14 @@ export function chosenTab<T extends string>(
 	return named?.id ?? tabs[0]?.id ?? null;
 }
 
+// What of a page's address only says which part of what it loaded is shown: the tab, and on a
+// browser profile's page the tab of its browser open over it (`LIVE_TAB_PARAM`).
+const SHOWN_PARAMS = ['tab', LIVE_TAB_PARAM];
+
 /**
- * For the route of a page with tabs: a change of the tab alone shows another part of what the
- * page has loaded already, so it doesn't load the page again.
+ * For the route of a page with tabs: a change of the tab alone, or of the browser's tab open over a
+ * profile's page, shows another part of what the page has loaded already, so it doesn't load the
+ * page again.
  */
 export function shouldRevalidateTabs({
 	currentUrl,
@@ -27,12 +33,14 @@ export function shouldRevalidateTabs({
 	if (currentUrl.pathname !== nextUrl.pathname || currentUrl.search === nextUrl.search) {
 		return defaultShouldRevalidate;
 	}
-	const withoutTab = (url: URL) => {
+	const withoutShown = (url: URL) => {
 		const params = new URLSearchParams(url.search);
-		params.delete('tab');
+		for (const shown of SHOWN_PARAMS) {
+			params.delete(shown);
+		}
 		return params.toString();
 	};
-	if (withoutTab(currentUrl) !== withoutTab(nextUrl)) {
+	if (withoutShown(currentUrl) !== withoutShown(nextUrl)) {
 		return defaultShouldRevalidate;
 	}
 	return false;

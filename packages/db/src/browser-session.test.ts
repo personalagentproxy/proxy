@@ -15,11 +15,14 @@ import {
 	isRunning,
 	listAgentsBrowsers,
 	listBrowsers,
+	listChatsBrowsers,
 	listBrowsersToSleep,
 	sleepBrowser,
 	setBrowserUnread,
 	swapProfileCredential,
+	takeBrowser,
 	touchBrowser,
+	waitOnBrowser,
 	wakeBrowser,
 	withBrowserLock,
 	type BrowserSessionRow,
@@ -93,6 +96,8 @@ describe.skipIf(!databaseUrl)('browser profiles’ browsers, against the databas
 	let made = 0;
 	const open = async (
 		agent: {agentId: string; taskId: string} | null,
+		threadId: string | null = null,
+		inProfile = connectionId,
 	): Promise<BrowserSessionRow> => {
 		made += 1;
 		const id = `${stamp}-${made}`;
@@ -100,9 +105,10 @@ describe.skipIf(!databaseUrl)('browser profiles’ browsers, against the databas
 			await createBrowser({
 				id,
 				orgId,
-				connectionId,
+				connectionId: inProfile,
 				agentId: agent?.agentId ?? null,
 				taskId: agent?.taskId ?? null,
+				threadId,
 				controller: agent === null ? 'person' : 'agent',
 				backendId: 'fake',
 				backendRef: `ref-${id}`,
@@ -136,36 +142,145 @@ describe.skipIf(!databaseUrl)('browser profiles’ browsers, against the databas
 			own.id,
 		]);
 		for (const browser of [first, second, own]) {
-			expect(await close(browser)).toBe(true);
+			expect(await close(browser)).not.toBeNull();
 		}
-		expect(await close(first)).toBe(false);
+		expect(await close(first)).toBeNull();
 	});
 
 	test('an agent’s tab is handed over by that agent alone, given back once, and deleted only as `only` says', async () => {
 		const browser = await open(await agents());
 
-		expect(unwrap(await handOverBrowser(browser.id, 'another-agent', 'Sign in.'))).toBe(false);
-		expect(unwrap(await deleteBrowser(browser.id, {controller: 'person'}))).toBe(false);
-		expect(unwrap(await handOverBrowser(browser.id, agentId, 'Sign in.'))).toBe(true);
-		expect(unwrap(await handOverBrowser(browser.id, agentId, 'Again.'))).toBe(false);
+		expect(unwrap(await handOverBrowser(browser.id, 'another-agent', 'Sign in.', null))).toBe(
+			false,
+		);
+		expect(unwrap(await deleteBrowser(browser.id, {controller: 'person'}))).toBeNull();
+		expect(unwrap(await handOverBrowser(browser.id, agentId, 'Sign in.', 'thread-1'))).toBe(true);
+		expect(unwrap(await handOverBrowser(browser.id, agentId, 'Again.', 'thread-2'))).toBe(false);
 		expect(unwrap(await getBrowser(connectionId, browser.id))).toMatchObject({
 			controller: 'person',
 			reason: 'Sign in.',
+			wakeThreadId: 'thread-1',
 			agentId,
 		});
-		expect(unwrap(await handBackBrowser(browser.id))).toBe(true);
-		expect(unwrap(await handBackBrowser(browser.id))).toBe(false);
+		expect(unwrap(await handBackBrowser(browser.id))).toEqual({
+			reason: 'Sign in.',
+			wakeThreadId: 'thread-1',
+		});
+		expect(unwrap(await handBackBrowser(browser.id))).toBeNull();
 		expect(unwrap(await getBrowser(connectionId, browser.id))).toMatchObject({
 			controller: 'agent',
 			reason: null,
+			wakeThreadId: null,
+			unread: true,
 		});
-		expect(unwrap(await deleteBrowser(browser.id, {controller: 'person'}))).toBe(false);
-		expect(unwrap(await deleteBrowser(browser.id, {state: 'asleep'}))).toBe(false);
+		expect(unwrap(await deleteBrowser(browser.id, {controller: 'person'}))).toBeNull();
+		expect(unwrap(await deleteBrowser(browser.id, {state: 'asleep'}))).toBeNull();
 
 		const own = await open(null);
-		expect(unwrap(await handBackBrowser(own.id))).toBe(false);
-		expect(unwrap(await deleteBrowser(own.id, {controller: 'person'}))).toBe(true);
+		expect(unwrap(await handBackBrowser(own.id))).toBeNull();
+		expect(unwrap(await deleteBrowser(own.id, {controller: 'person'}))).toEqual({
+			reason: null,
+			wakeThreadId: null,
+		});
 		await close(browser);
+	});
+
+	test('a tab handed over and closed says, in the delete itself, what it asked and the thread waiting on it, even one that began waiting since it was read', async () => {
+		const browser = await open(await agents());
+		unwrap(await handOverBrowser(browser.id, agentId, 'Sign in.', null));
+		const read = unwrap(await getBrowser(connectionId, browser.id));
+		expect(read?.wakeThreadId).toBeNull();
+
+		expect(unwrap(await waitOnBrowser(browser.id, 'thread-late'))).toBe(true);
+		expect(
+			unwrap(
+				await deleteBrowser(browser.id, {controller: 'person', backendRef: browser.backendRef!}),
+			),
+		).toEqual({reason: 'Sign in.', wakeThreadId: 'thread-late'});
+		expect(unwrap(await getBrowser(connectionId, browser.id))).toBeNull();
+	});
+
+	test('an agent’s tab is taken by the person once, asleep or not, with no reason, and given back unread, its clock restarted', async () => {
+		const browser = await open(await agents());
+		unwrap(await setBrowserUnread(browser.id, false));
+		await db.browserSession.update({where: {id: browser.id}, data: {lastUsedAt: at(-3)}});
+
+		expect(unwrap(await takeBrowser(browser.id))).toBe(true);
+		expect(unwrap(await takeBrowser(browser.id))).toBe(false);
+		const taken = unwrap(await getBrowser(connectionId, browser.id));
+		expect(taken).toMatchObject({controller: 'person', reason: null, agentId, unread: false});
+		expect(taken!.lastUsedAt > at(-1)).toBe(true);
+
+		await db.browserSession.update({where: {id: browser.id}, data: {lastUsedAt: at(-3)}});
+		expect(unwrap(await handBackBrowser(browser.id))).toEqual({reason: null, wakeThreadId: null});
+		const back = unwrap(await getBrowser(connectionId, browser.id));
+		expect(back).toMatchObject({controller: 'agent', reason: null, unread: true});
+		expect(back!.lastUsedAt > at(-1)).toBe(true);
+
+		unwrap(await sleepBrowser(browser.id, {backendRef: `ref-${browser.id}`}, {url: '', title: ''}));
+		expect(unwrap(await takeBrowser(browser.id))).toBe(true);
+		expect(unwrap(await getBrowser(connectionId, browser.id))).toMatchObject({
+			controller: 'person',
+			state: 'asleep',
+		});
+
+		const handed = await open(await agents());
+		unwrap(await handOverBrowser(handed.id, agentId, 'Sign in.', null));
+		expect(unwrap(await takeBrowser(handed.id))).toBe(false);
+		expect(unwrap(await getBrowser(connectionId, handed.id))).toMatchObject({reason: 'Sign in.'});
+
+		const own = await open(null);
+		expect(unwrap(await takeBrowser(own.id))).toBe(false);
+		expect(unwrap(await takeBrowser('no-such-tab'))).toBe(false);
+		for (const each of [browser, handed, own]) {
+			await close(each);
+		}
+	});
+
+	test('the thread a tab waits on: the first refused while the person has it, never one handed it over, kept asleep and given back once', async () => {
+		const browser = await open(await agents());
+		expect(unwrap(await waitOnBrowser(browser.id, 'thread-1'))).toBe(false);
+
+		unwrap(await takeBrowser(browser.id));
+		expect(unwrap(await waitOnBrowser(browser.id, 'thread-1'))).toBe(true);
+		expect(unwrap(await waitOnBrowser(browser.id, 'thread-1'))).toBe(true);
+		expect(unwrap(await waitOnBrowser(browser.id, 'thread-2'))).toBe(false);
+		unwrap(await sleepBrowser(browser.id, {backendRef: `ref-${browser.id}`}, {url: '', title: ''}));
+		expect(unwrap(await getBrowser(connectionId, browser.id))).toMatchObject({
+			state: 'asleep',
+			wakeThreadId: 'thread-1',
+		});
+		expect(unwrap(await handBackBrowser(browser.id))).toEqual({
+			reason: null,
+			wakeThreadId: 'thread-1',
+		});
+
+		// Taken again, it starts with none waiting.
+		await db.browserSession.update({where: {id: browser.id}, data: {wakeThreadId: 'stale'}});
+		unwrap(await takeBrowser(browser.id));
+		expect(unwrap(await getBrowser(connectionId, browser.id))).toMatchObject({wakeThreadId: null});
+
+		const handed = await open(await agents());
+		unwrap(await handOverBrowser(handed.id, agentId, 'Sign in.', 'thread-1'));
+		expect(unwrap(await waitOnBrowser(handed.id, 'thread-2'))).toBe(false);
+		expect(unwrap(await getBrowser(connectionId, handed.id))).toMatchObject({
+			wakeThreadId: 'thread-1',
+		});
+
+		const own = await open(null);
+		expect(unwrap(await waitOnBrowser(own.id, 'thread-1'))).toBe(false);
+		const [once, twice] = await Promise.all([
+			handBackBrowser(handed.id),
+			handBackBrowser(handed.id),
+		]);
+		expect([unwrap(once), unwrap(twice)]).toContainEqual({
+			reason: 'Sign in.',
+			wakeThreadId: 'thread-1',
+		});
+		expect([unwrap(once), unwrap(twice)]).toContainEqual(null);
+		for (const each of [browser, handed, own]) {
+			await close(each);
+		}
 	});
 
 	test('a tab sleeps once, in the browser it is in alone, at its page, its browser let go, and wakes once, unread and used just then', async () => {
@@ -203,8 +318,8 @@ describe.skipIf(!databaseUrl)('browser profiles’ browsers, against the databas
 		expect(unwrap(await getBrowser(connectionId, browser.id))).toMatchObject({unread: false});
 
 		// A close of the browser it was in before takes none it is in now.
-		expect(unwrap(await deleteBrowser(browser.id, {backendRef: browser.backendRef!}))).toBe(false);
-		expect(unwrap(await deleteBrowser(browser.id, {backendRef: 'ref-again'}))).toBe(true);
+		expect(unwrap(await deleteBrowser(browser.id, {backendRef: browser.backendRef!}))).toBeNull();
+		expect(unwrap(await deleteBrowser(browser.id, {backendRef: 'ref-again'}))).not.toBeNull();
 	});
 
 	test('the sweeper finds running tabs left unused, and puts one to sleep only while it is still left', async () => {
@@ -254,6 +369,54 @@ describe.skipIf(!databaseUrl)('browser profiles’ browsers, against the databas
 		for (const browser of [...opened, own]) {
 			await close(browser);
 		}
+	});
+
+	test('a chat’s tabs are those its own thread or its sub-agents opened in its member’s profiles, never another chat’s or member’s', async () => {
+		const other = await db.user.create({data: {email: `browser-test-other-${stamp}@example.test`}});
+		const theirs = await db.connection.create({
+			data: {orgId, integrationId: 'browser', account: 'Browser test', ownerUserId: other.id},
+		});
+		const persona = await db.persona.create({
+			data: {orgId, name: 'General', look: '{}', color: 'blue'},
+		});
+		const thread = (userId: string, subAgentOfId: string | null = null) =>
+			db.agentThread.create({data: {orgId, agentId, personaId: persona.id, userId, subAgentOfId}});
+		const chat = await thread(userId);
+		const [first, second] = [await thread(userId, chat.id), await thread(userId, chat.id)];
+		const anotherChat = await thread(userId);
+		const othersChat = await thread(other.id);
+		const othersSub = await thread(other.id, othersChat.id);
+
+		const byChat = await open(await agents(), chat.id);
+		const byFirst = await open(await agents(), first.id);
+		const bySecond = await open(await agents(), second.id);
+		const elsewhere = await open(await agents(), anotherChat.id);
+		const mcp = await open(await agents());
+		const own = await open(null);
+		// Another member's chat's tab, in their own profile.
+		const othersTab = await open(await agents(), othersSub.id, theirs.id);
+		// A tab of another member's profile noting this chat's sub-agent, as nothing should, is not shown.
+		const stray = await open(await agents(), first.id, theirs.id);
+
+		const listed = async (chatId: string, of: string) =>
+			unwrap(await listChatsBrowsers(chatId, of)).map((each) => each.id);
+		expect(await listed(chat.id, userId)).toEqual([byChat.id, byFirst.id, bySecond.id]);
+		expect(await listed(anotherChat.id, userId)).toEqual([elsewhere.id]);
+		expect(await listed(othersChat.id, other.id)).toEqual([othersTab.id]);
+		// Asked for by another member, or by a sub-agent's id as though it were a chat, none.
+		expect(await listed(chat.id, other.id)).toEqual([]);
+		expect(await listed(othersChat.id, userId)).toEqual([]);
+		expect(await listed(first.id, userId)).toEqual([]);
+		expect(await listed('no-such-chat', userId)).toEqual([]);
+
+		// Closed, it is gone from the chat.
+		await close(byFirst);
+		expect(await listed(chat.id, userId)).toEqual([byChat.id, bySecond.id]);
+
+		for (const browser of [byChat, bySecond, elsewhere, mcp, own, othersTab, stray]) {
+			await close(browser);
+		}
+		await db.user.delete({where: {id: other.id}});
 	});
 
 	test('tabs asleep and unused for long are deleted, the others left', async () => {

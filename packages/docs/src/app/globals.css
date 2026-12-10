@@ -31,6 +31,8 @@ pre code {
 	align-items: center;
 	justify-content: center;
 	border-radius: 9999px;
+	/* A circle, not the squircle other corners are (ui's styles.css). */
+	corner-shape: round;
 	border: 1px solid var(--border);
 	background: var(--background);
 	font-size: 0.8125rem;

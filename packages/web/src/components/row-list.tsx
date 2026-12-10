@@ -10,11 +10,20 @@ import {cn} from '@proxy/ui/lib/utils';
 // The compact list every page shares: one line per row, the whole row a link or a button.
 // Callers pass their own trailing cells, with widths and phone/desktop visibility set by class,
 // and the header above the rows carries the same classes, which keeps the columns lined up.
-export function RowList({header, children}: {header?: ReactNode; children: ReactNode}) {
+// `label` names the list for a screen reader, where the page has more than one.
+export function RowList({
+	header,
+	label,
+	children,
+}: {
+	header?: ReactNode;
+	label?: string;
+	children: ReactNode;
+}) {
 	return (
 		<div>
 			{header}
-			<ul>{children}</ul>
+			<ul aria-label={label}>{children}</ul>
 		</div>
 	);
 }

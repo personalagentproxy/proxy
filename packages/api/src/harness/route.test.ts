@@ -10,6 +10,7 @@ import type {ChatRow, EntryRow, ThreadRow} from '@proxy/db/harness';
 
 import type {HarnessRegistry} from '../backends/harness';
 import type {ChatFiles} from './attachments';
+import type {ChatTabs} from './route';
 import {type FakeStore, fakeStore} from './fake-store';
 
 const viewer = {orgId: 'org-1', userId: 'user-1', slug: 'acme', name: 'Acme', role: 'member' as 'member' | 'owner', onboarded: true, experiments: ['openrouter']};
@@ -96,6 +97,9 @@ const files = {
 	shown: mock<ChatFiles['shown']>(() => shownAttachment),
 };
 
+// The tabs of the viewer's browser profile the chat browses in: none, unless a test says otherwise.
+const tabs = mock<ChatTabs>(async () => Ok([]));
+
 // An entry of the log, as the store gives it.
 function logEntry(entry: Pick<EntryRow, 'id' | 'seq' | 'kind' | 'text'> & Partial<EntryRow>): EntryRow {
 	return {
@@ -125,7 +129,7 @@ beforeEach(async () => {
 	mock.clearAllMocks();
 	store = fakeStore();
 	registry = {proxy, claudeAgentSdk: sdk};
-	routes = (await import('./route')).chatRoutes(store, () => registry, files);
+	routes = (await import('./route')).chatRoutes(store, () => registry, files, tabs);
 	store.listAttachments.mockResolvedValue(Ok([]));
 	store.listDraftAttachments.mockResolvedValue(Ok([]));
 	store.addDraftAttachment.mockResolvedValue(Ok(true));
@@ -502,7 +506,32 @@ describe('the chat', () => {
 			alerts: 2,
 			draft: 'Move the review',
 			draftAttachments: [shownAttachment],
+			tabs: [],
 		});
+		expect(tabs).toHaveBeenCalledWith(viewer, 'chat-1');
+	});
+
+	test('is given with the tabs of the viewer’s browser profile it browses in, as they are read for the viewer and the chat', async () => {
+		const {handleGetChatRoute} = routes;
+		const tab = {
+			id: 'tab-1',
+			connectionId: 'profile-1',
+			controller: 'person' as const,
+			agentsTab: true,
+			task: 'Book a table',
+			reason: 'Sign in to the booking site.',
+			url: 'https://tables.example.com/',
+			title: 'Sign in',
+			asleep: false,
+			at: later(1).toISOString(),
+		};
+		tabs.mockResolvedValueOnce(Ok([tab]));
+
+		expect((await handleGetChatRoute(request({personaId: 'persona-1'}))).unwrap().tabs).toEqual([tab]);
+		expect(tabs).toHaveBeenCalledWith(viewer, 'chat-1');
+
+		tabs.mockResolvedValueOnce(Err(ApiErr.dbError(new Error('down'))));
+		expect((await handleGetChatRoute(request({personaId: 'persona-1'}))).isErr()).toBe(true);
 	});
 
 	test('is at work while its agent works or sleeps until it wakes, and not once it stopped; one gone, or a persona the viewer doesn’t see, is not found', async () => {

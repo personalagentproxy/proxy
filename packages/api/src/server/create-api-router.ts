@@ -30,7 +30,8 @@ import {handleGitHubApiRoute, handleGitHubGitRoute, handleGitHubIdentityRoute} f
 import {handleCliCallRoute} from '../cli/route';
 import {handleEditCustomMcpServerRoute, handleGetCustomMcpServerRoute, handleRefreshCustomMcpToolsRoute} from '../connections/custom/route';
 import {handleGitHubInstallationsRoute} from '../connections/github/route';
-import {handleCloseTabRoute, handleFinishTabRoute, handleGetBrowserRoute, handleOpenTabRoute} from '../native/browser/routes';
+import {chatTabs} from '../native/browser/chat-tabs';
+import {handleCloseTabRoute, handleFinishTabRoute, handleGetBrowserRoute, handleOpenTabRoute, handleSkipTabRoute, handleTakeTabRoute} from '../native/browser/routes';
 import type {ApiIntegration} from '../connections/integration';
 import {apiIntegrations} from '../connections/integrations';
 import {
@@ -207,7 +208,9 @@ export function createApiRouter(): express.Router {
 	const browser = '/connections/:connectionId/browser';
 	org.get(browser, withAuthResult('Get browser route', handleGetBrowserRoute));
 	org.post(`${browser}/tabs`, withAuthResult('Open browser tab route', handleOpenTabRoute));
+	org.post(`${browser}/tabs/:tabId/take`, withAuthResult('Take browser tab route', handleTakeTabRoute));
 	org.post(`${browser}/tabs/:tabId/done`, withAuthResult('Finish browser tab route', handleFinishTabRoute));
+	org.post(`${browser}/tabs/:tabId/skip`, withAuthResult('Skip browser tab route', handleSkipTabRoute));
 	org.delete(`${browser}/tabs/:tabId`, withAuthResult('Close browser tab route', handleCloseTabRoute));
 	org.get('/connections/:connectionId', withAuthResult('Get connection route', handleGetConnectionRoute));
 	org.delete('/connections/:connectionId', withAuthResult('Delete connection route', handleDeleteConnectionRoute));
@@ -297,7 +300,7 @@ export function createApiRouter(): express.Router {
 	// The Chat page: the organization's built-in agents and the member's chats with them, each one
 	// conversation. Nothing here runs the model: the worker in each api instance does
 	// (harness/worker.ts); a message queues its work.
-	const chat = chatRoutes(harnessStore, serverHarnesses, chatFiles);
+	const chat = chatRoutes(harnessStore, serverHarnesses, chatFiles, chatTabs);
 	org.get('/chat/personas', withAuthResult('List personas route', chat.handleListPersonasRoute));
 	org.get('/chat/answers', withAuthResult('List answers route', chat.handleListAnswersRoute));
 	org.post('/chat/personas', withAuthResult('Create persona route', chat.handleCreatePersonaRoute));

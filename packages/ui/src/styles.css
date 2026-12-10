@@ -75,6 +75,7 @@
 	--color-input: var(--input);
 	--color-border: var(--border);
 	--color-destructive: var(--destructive);
+	--color-attention: var(--attention);
 	--color-accent-foreground: var(--accent-foreground);
 	--color-accent: var(--accent);
 	--color-muted-foreground: var(--muted-foreground);
@@ -117,6 +118,9 @@
 	--accent: #e9e8e3;
 	--accent-foreground: #292720;
 	--destructive: oklch(0.577 0.245 27.325);
+	/* What needs the person, marked the same everywhere: a tab an agent handed them, waiting for
+	   them. An amber dark enough to read as text on the page and on a card. */
+	--attention: oklch(0.55 0.13 60);
 	--border: #dcdcd8;
 	--input: #d1d0cc;
 	--ring: #9d9c96;
@@ -162,6 +166,7 @@
 	--accent: #2e2b26;
 	--accent-foreground: #f1f0ee;
 	--destructive: oklch(0.704 0.191 22.216);
+	--attention: oklch(0.8 0.14 75);
 	--border: #35332d;
 	--input: #3f3d38;
 	--ring: #77746f;
@@ -192,6 +197,17 @@
 @layer base {
 	* {
 		@apply border-border outline-ring/50;
+	}
+	/* Corners ease into their edges, as continuous curves rather than circular arcs, where the browser
+	   draws them (Chromium); elsewhere they are round as before. Pills and circles stay round: a
+	   squircle would flatten a pill's ends and make a dot a rounded square. */
+	*,
+	::before,
+	::after {
+		corner-shape: squircle;
+	}
+	[class*='rounded-full'] {
+		corner-shape: round;
 	}
 	button:not(:disabled) {
 		@apply cursor-pointer;

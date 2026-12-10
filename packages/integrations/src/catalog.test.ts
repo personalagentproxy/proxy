@@ -81,6 +81,31 @@ describe('a browser profile', () => {
 		}
 	});
 
+	test('tells the agent the person may take over any of its tabs at any time, and to read one given back before acting in it', () => {
+		const tool = (name: string) =>
+			browser?.tools?.find((each) => each.name === name)?.description ?? '';
+		expect(tool('browser_open')).toContain('The person may take over any tab of yours at any time');
+		expect(tool('browser_open')).toContain('read it with browser_read before acting in it');
+		expect(tool('browser_read')).toContain('a tab you handed them or they took over');
+	});
+
+	test('tells the agent a new tab and one handed over come with the link that opens it for the person, to send them', () => {
+		const tool = (name: string) =>
+			browser?.tools?.find((each) => each.name === name)?.description ?? '';
+		expect(tool('browser_open')).toContain('the link where the person can watch it live');
+		expect(tool('browser_hand_over')).toContain(
+			'The answer has the link that opens the tab for them',
+		);
+	});
+
+	test('tells the agent handing a tab over how it learns the person is done: told, in a chat of Personal Agent Proxy, or from them', () => {
+		const handOver =
+			browser?.tools?.find((each) => each.name === 'browser_hand_over')?.description ?? '';
+		expect(handOver).toContain(
+			'an agent of a chat in Personal Agent Proxy is told as they give it back, skip the step or close the tab, even after its turn ends; any other waits for them to say so.',
+		);
+	});
+
 	test('says nothing of one site: its tools and actions are of any page, in the profile', () => {
 		const said = [
 			browser?.description ?? '',

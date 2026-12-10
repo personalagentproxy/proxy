@@ -1,14 +1,19 @@
 /// <reference types="bun" />
 
 import type {AgentLogin} from '@proxy/contracts/agents';
-import type {BrowserView, Connection, CustomMcpServer} from '@proxy/contracts/connections';
+import type {
+	BrowserTabView,
+	BrowserView,
+	Connection,
+	CustomMcpServer,
+} from '@proxy/contracts/connections';
 import type {Member} from '@proxy/contracts/orgs';
 import type {DataRecord} from '@proxy/contracts/records';
 import type {DriveHistoryLoaded} from '@/components/drive-history';
 import {DEFAULT_LOOK} from '@proxy/utils/harness';
 import type {GitHubReach} from '@/lib/github';
 import {afterEach, describe, expect, test, spyOn} from 'bun:test';
-import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {createMemoryRouter, RouterProvider} from 'react-router';
 import {ThemeProvider} from '@proxy/ui/components/theme-provider';
 import {TooltipProvider} from '@proxy/ui/components/tooltip';
@@ -83,7 +88,8 @@ function renderConnectionPage(
 	history: DriveHistoryLoaded | null = null,
 	vaultSecrets: DataRecord[] | null = vaultEntries === null ? null : [],
 	mcpServer: CustomMcpServer | null = null,
-	browser: BrowserView | null = null,
+	// A browser profile's tabs, or what gives them each time the page loads, as they change.
+	browser: BrowserView | (() => BrowserView) | null = null,
 ) {
 	const loads = {count: 0};
 	const router = createMemoryRouter(
@@ -111,7 +117,7 @@ function renderConnectionPage(
 								files,
 								history,
 								mcpServer,
-								browser,
+								browser: typeof browser === 'function' ? browser() : browser,
 							};
 						}),
 						shouldRevalidate: shouldRevalidateTabs,
@@ -798,10 +804,14 @@ describe('ConnectionPage', () => {
 		defaults: ['read', 'act'],
 	};
 
-	// The profile's page with its browser's tabs as given, at its Browser tab.
-	const renderProfile = (browser: BrowserView) =>
+	// The profile's page at `entry`, its Browser tab unless the address names another, with its
+	// browser's tabs as given, or as `browser` gives them each time the page loads.
+	const renderProfile = (
+		browser: BrowserView | (() => BrowserView),
+		entry = '/acme/connections/conn-1',
+	) =>
 		renderConnectionPage(
-			'/acme/connections/conn-1',
+			entry,
 			profile,
 			[claude],
 			null,
@@ -814,32 +824,54 @@ describe('ConnectionPage', () => {
 			browser,
 		);
 
-	const ownTab = {
+	// The page with one tab's popup open, as an agent's link opens it.
+	const linkTo = (tabId: string) => `/acme/connections/conn-1?tab=browser&live=${tabId}`;
+
+	const ownTab: BrowserTabView = {
 		id: 'tab-1',
-		controller: 'person' as const,
+		controller: 'person',
+		agentsTab: false,
 		task: null,
 		reason: null,
 		url: 'https://accounts.example.org/sign-in',
 		title: 'Sign in',
 		asleep: false,
 	};
-	const handedTab = {
+	const handedTab: BrowserTabView = {
 		id: 'tab-2',
-		controller: 'person' as const,
+		controller: 'person',
+		agentsTab: true,
 		task: 'Order the blue socks',
 		reason: 'The cart holds 2 items, $34.10 in all: place the order.',
 		url: 'https://shop.example.com/checkout',
 		title: 'Checkout',
 		asleep: false,
 	};
-	const agentsTab = {
+	const agentsTab: BrowserTabView = {
 		id: 'tab-3',
-		controller: 'agent' as const,
+		controller: 'agent',
+		agentsTab: true,
 		task: 'Check the account',
 		reason: null,
 		url: 'https://bank.example.org/',
 		title: '',
 		asleep: false,
+	};
+	const asleepTab: BrowserTabView = {
+		...agentsTab,
+		id: 'tab-5',
+		task: 'Find the order',
+		url: 'https://shop.example.com/orders',
+		title: 'Orders',
+		asleep: true,
+	};
+	const takenTab: BrowserTabView = {
+		...agentsTab,
+		id: 'tab-6',
+		controller: 'person',
+		task: 'Download the statements',
+		url: 'https://bank.example.org/statements',
+		title: 'Statements',
 	};
 
 	// What the page asked the api for, by address and method, the api answering `answer`.
@@ -856,12 +888,30 @@ describe('ConnectionPage', () => {
 		}
 	}
 
+	// The list of the profile's tabs, and its rows, each as its name, its status and its site.
+	const list = () => within(screen.getByRole('list', {name: 'Tabs'}));
+	const rows = () =>
+		list()
+			.getAllByRole('listitem')
+			.map((row) => row.textContent);
+	const popup = () => within(screen.getByRole('dialog'));
+	// Waits for the popup to close, looking again every 25ms for a second at most. Testing Library's
+	// waitFor never returns while base-ui's dialog closes under happy-dom, its own looking again
+	// starved, though the dialog closes as in a browser.
+	async function popupClosed() {
+		for (let tries = 0; tries < 40 && screen.queryByRole('dialog') !== null; tries += 1) {
+			await act(() => new Promise((resolve) => setTimeout(resolve, 25)));
+		}
+		expect(screen.queryByRole('dialog')).toBeNull();
+	}
+
 	test('a browser profile opens on its browser, for its owner, offering to open a tab, its permissions read and act on pages, and never shared', async () => {
 		renderProfile({tabs: []});
 
 		expect(await screen.findByRole('button', {name: 'Open a tab'})).toBeDefined();
-		expect(screen.getByText(/each tab in a\s+browser of its own/)).toBeDefined();
-		expect(screen.queryByRole('img', {name: 'The profile’s browser'})).toBeNull();
+		expect(screen.getByText(/each tab in a browser of its own/)).toBeDefined();
+		expect(screen.queryByRole('list', {name: 'Tabs'})).toBeNull();
+		expect(screen.queryByRole('dialog')).toBeNull();
 		expect(screen.queryByRole('button', {name: /Sign in/})).toBeNull();
 		expect(screen.queryByText(/Disconnect it and connect it again/)).toBeNull();
 		expect(tabs()).toEqual([
@@ -869,101 +919,216 @@ describe('ConnectionPage', () => {
 			['Permissions', null],
 			['Recent activity', null],
 		]);
-		expect(
-			await requests(() => fireEvent.click(screen.getByRole('button', {name: 'Open a tab'})), {
-				id: 'tab-1',
-			}),
-		).toContainEqual(['/api/orgs/acme/connections/conn-1/browser/tabs', 'POST']);
 		fireEvent.click(tab('Permissions'));
 		expect(await screen.findByText('Read pages')).toBeDefined();
 	});
 
-	test('a tab the person opened shows its live view, and is finished with Done, saving it', async () => {
-		renderProfile({tabs: [ownTab]});
-		expect(await screen.findByRole('img', {name: 'The profile’s browser'})).toBeDefined();
-		expect(screen.getByText(/your sign-ins are saved as the tab closes/)).toBeDefined();
-		expect(screen.queryByRole('group', {name: 'Your tabs'})).toBeNull();
-		expect(screen.queryByText(/handed you this tab/)).toBeNull();
-		expect(screen.getByRole('button', {name: 'Open a tab'})).toBeDefined();
+	test('Open a tab opens a new tab of the person’s, and its popup once it is listed', async () => {
+		let current: BrowserTabView[] = [];
+		renderProfile(() => ({tabs: current}));
+		const open = await screen.findByRole('button', {name: 'Open a tab'});
 
-		expect(
-			await requests(() => fireEvent.click(screen.getByRole('button', {name: 'Done'}))),
-		).toContainEqual(['/api/orgs/acme/connections/conn-1/browser/tabs/tab-1/done', 'POST']);
-	});
-
-	test('a tab an agent handed over is shown first, saying which task and why, offering giving it back or closing it', async () => {
-		renderProfile({tabs: [ownTab, handedTab]});
-		expect(
-			await screen.findByText(/The task “Order the blue socks” handed you this tab:/),
-		).toBeDefined();
-		expect(
-			screen.getByText('The cart holds 2 items, $34.10 in all: place the order.'),
-		).toBeDefined();
-		expect(screen.getByRole('img', {name: 'The profile’s browser'})).toBeDefined();
-		expect(screen.getByRole('button', {name: 'Give it back'})).toBeDefined();
-		expect(screen.queryByRole('button', {name: 'Done'})).toBeNull();
-		expect(tabs()[0]).toEqual(['Browser', 'page']);
-
-		expect(
-			await requests(() => fireEvent.click(screen.getByRole('button', {name: 'Close it'}))),
-		).toContainEqual(['/api/orgs/acme/connections/conn-1/browser/tabs/tab-2', 'DELETE']);
-	});
-
-	test('several tabs of the person’s are listed, one shown at a time, the one chosen', async () => {
-		renderProfile({tabs: [ownTab, handedTab, agentsTab]});
-		const yours = within(await screen.findByRole('group', {name: 'Your tabs'}));
-		expect(yours.getAllByRole('button').map((button) => button.textContent)).toEqual([
-			'Sign in',
-			'Checkout (handed to you)',
+		current = [ownTab];
+		expect(await requests(() => fireEvent.click(open), {id: 'tab-1'})).toEqual([
+			['/api/orgs/acme/connections/conn-1/browser/tabs', 'POST'],
 		]);
-		expect(
-			yours.getByRole('button', {name: 'Checkout (handed to you)'}).getAttribute('aria-pressed'),
-		).toBe('true');
-
-		fireEvent.click(yours.getByRole('button', {name: 'Sign in'}));
-		expect(await screen.findByRole('button', {name: 'Done'})).toBeDefined();
-		expect(screen.queryByText(/handed you this tab/)).toBeNull();
-		expect(screen.getAllByRole('img', {name: 'The profile’s browser'})).toHaveLength(1);
+		expect(await screen.findByRole('dialog')).toBeDefined();
+		expect(popup().getByText('Sign in')).toBeDefined();
+		expect(popup().getByText('Your tab')).toBeDefined();
+		expect(popup().getByRole('img', {name: 'The tab'})).toBeDefined();
+		expect(popup().getByRole('button', {name: 'Done'})).toBeDefined();
 	});
 
-	test('an asleep tab of the person’s own is listed, not shown until chosen, as showing it opens it again', async () => {
-		renderProfile({tabs: [{...ownTab, asleep: true}]});
-		const yours = within(await screen.findByRole('group', {name: 'Your tabs'}));
-		expect(yours.getAllByRole('button').map((button) => button.textContent)).toEqual([
-			'Sign in (asleep)',
+	test('lists every tab, what needs the person first, then theirs, then agents’ at work, then asleep, newest first among each', async () => {
+		renderProfile({tabs: [ownTab, handedTab, agentsTab, asleepTab, takenTab]});
+		await screen.findByRole('list', {name: 'Tabs'});
+
+		expect(rows()).toEqual([
+			'CheckoutWaiting for you · The cart holds 2 items, $34.10 in all: place the order.shop.example.com',
+			'StatementsTaken over · Download the statementsbank.example.org',
+			'Sign inYour tabaccounts.example.org',
+			'bank.example.orgAgent working · Check the account',
+			'OrdersAsleep · Find the ordershop.example.com',
 		]);
-		expect(screen.queryByRole('img', {name: 'The profile’s browser'})).toBeNull();
-
-		fireEvent.click(yours.getByRole('button', {name: 'Sign in (asleep)'}));
-		expect(await screen.findByRole('img', {name: 'The profile’s browser'})).toBeDefined();
-		expect(screen.getByRole('button', {name: 'Done'})).toBeDefined();
-	});
-
-	test('a tab handed over is shown first even asleep, and an awake one of the person’s before an asleep one', async () => {
-		renderProfile({tabs: [ownTab, {...handedTab, asleep: true}]});
-		expect(await screen.findByRole('button', {name: 'Give it back'})).toBeDefined();
-		cleanup();
-
-		renderProfile({tabs: [ownTab, {...ownTab, id: 'tab-4', title: 'Bank', asleep: true}]});
-		const yours = within(await screen.findByRole('group', {name: 'Your tabs'}));
-		expect(yours.getByRole('button', {name: 'Sign in'}).getAttribute('aria-pressed')).toBe('true');
-		expect(yours.getByRole('button', {name: 'Bank (asleep)'}).getAttribute('aria-pressed')).toBe(
-			'false',
-		);
-	});
-
-	test('tabs agents browse in are listed as in use, asleep ones said to be, with no live view, and can be looked at again', async () => {
-		renderProfile({tabs: [agentsTab, {...agentsTab, id: 'tab-5', title: 'Orders', asleep: true}]});
-		expect(
-			await screen.findByText(/In use by agents, each tab in a browser of its own/),
-		).toBeDefined();
-		expect(screen.getByText(/Orders · asleep/)).toBeDefined();
-		expect(screen.getAllByText('The task “Check the account”')).toHaveLength(2);
-		expect(screen.getByText(/bank\.example\.org/)).toBeDefined();
-		expect(screen.queryByText(/bank\.example\.org · asleep/)).toBeNull();
 		expect(screen.getByRole('button', {name: 'Refresh'})).toBeDefined();
 		expect(screen.getByRole('button', {name: 'Open a tab'})).toBeDefined();
-		expect(screen.queryByRole('img', {name: 'The profile’s browser'})).toBeNull();
+		expect(screen.queryByRole('dialog')).toBeNull();
+	});
+
+	test('a tab waiting for the person is marked with the attention color, and none other', async () => {
+		renderProfile({tabs: [ownTab, handedTab, agentsTab, {...ownTab, id: 'tab-4', asleep: true}]});
+		await screen.findByRole('list', {name: 'Tabs'});
+		const [waiting, ...others] = list().getAllByRole('listitem');
+
+		expect(within(waiting!).getByText('Waiting for you').className).toContain('text-attention');
+		expect(waiting!.querySelector('.bg-attention')).not.toBeNull();
+		for (const other of others) {
+			expect(other.querySelector('.bg-attention, .text-attention')).toBeNull();
+		}
+		expect(screen.getByText('Your tab, asleep')).toBeDefined();
+	});
+
+	test('a row opens its tab’s popup, at an address of its own, without loading the page again; Minimize closes it, changing nothing', async () => {
+		const loads = renderProfile({tabs: [agentsTab]});
+		fireEvent.click(await screen.findByRole('button', {name: /bank\.example\.org/}));
+
+		expect(await screen.findByRole('dialog')).toBeDefined();
+		expect(popup().getByText('bank.example.org · Agent working · Check the account')).toBeDefined();
+		expect(popup().getByRole('img', {name: 'The agent’s tab'})).toBeDefined();
+		expect(popup().getByText('Watching')).toBeDefined();
+		expect(popup().getByRole('button', {name: 'Take control'})).toBeDefined();
+		expect(popup().queryByRole('button', {name: 'Close tab'})).toBeNull();
+		expect(loads.count).toBe(1);
+
+		const fetch = spyOn(globalThis, 'fetch');
+		try {
+			fireEvent.click(popup().getByRole('button', {name: 'Minimize'}));
+			await popupClosed();
+			expect(fetch).not.toHaveBeenCalled();
+		} finally {
+			fetch.mockRestore();
+		}
+	});
+
+	test('an agent’s link opens the page with the tab’s popup open', async () => {
+		renderProfile({tabs: [ownTab, agentsTab]}, linkTo('tab-3'));
+		expect(await screen.findByRole('dialog')).toBeDefined();
+		expect(popup().getByText('Watching')).toBeDefined();
+		expect(popup().getByText('bank.example.org · Agent working · Check the account')).toBeDefined();
+
+		fireEvent.click(popup().getByRole('button', {name: 'Minimize'}));
+		await popupClosed();
+		expect(tabs()[0]).toEqual(['Browser', 'page']);
+		expect(rows()).toHaveLength(2);
+	});
+
+	test('a link to a tab no longer open says so in place of the popup', async () => {
+		renderProfile({tabs: [ownTab]}, linkTo('tab-9'));
+		expect(await screen.findByText('This tab isn’t open any more')).toBeDefined();
+		expect(screen.queryByRole('img')).toBeNull();
+		expect(screen.queryByRole('button', {name: 'Take control'})).toBeNull();
+	});
+
+	test('pressing an agent’s tab only watched points to Take control, flashing it anew for each press', async () => {
+		renderProfile({tabs: [agentsTab]}, linkTo('tab-3'));
+		const view = await screen.findByRole('img', {name: 'The agent’s tab'});
+		expect(document.querySelector('[data-take-control-hint]')).toBeNull();
+
+		fireEvent.pointerDown(view, {button: 0, buttons: 1, pointerId: 1});
+		expect(await popup().findByText('Take control to click and type')).toBeDefined();
+		expect(popup().queryByText('Watching')).toBeNull();
+		const first = document.querySelector('[data-take-control-hint]');
+		expect(first).not.toBeNull();
+
+		fireEvent.pointerDown(view, {button: 0, buttons: 1, pointerId: 1});
+		await waitFor(() => expect(document.querySelector('[data-take-control-hint]')).not.toBe(first));
+		expect(document.querySelectorAll('[data-take-control-hint]')).toHaveLength(1);
+	});
+
+	test('Take control takes the agent’s tab at once, asking nothing first, and the view becomes the person’s', async () => {
+		let current = [agentsTab];
+		renderProfile(() => ({tabs: current}), linkTo('tab-3'));
+		const take = await screen.findByRole('button', {name: 'Take control'});
+
+		current = [{...agentsTab, controller: 'person'}];
+		expect(await requests(() => fireEvent.click(take))).toEqual([
+			['/api/orgs/acme/connections/conn-1/browser/tabs/tab-3/take', 'POST'],
+		]);
+		expect(await popup().findByText('You’re in control')).toBeDefined();
+		expect(popup().getByRole('img', {name: 'The tab'})).toBeDefined();
+		expect(popup().queryByRole('img', {name: 'The agent’s tab'})).toBeNull();
+		expect(popup().getByRole('button', {name: 'Give it back'})).toBeDefined();
+		expect(popup().getByRole('button', {name: 'Close tab'})).toBeDefined();
+		expect(screen.getAllByRole('dialog')).toHaveLength(1);
+	});
+
+	test('an agent’s tab asleep says where it is asleep, and is still taken with Take control', async () => {
+		renderProfile({tabs: [asleepTab]}, linkTo('tab-5'));
+		expect(await screen.findByText('Asleep at Orders')).toBeDefined();
+		expect(popup().queryByRole('img')).toBeNull();
+		expect(
+			await requests(() => fireEvent.click(popup().getByRole('button', {name: 'Take control'}))),
+		).toEqual([['/api/orgs/acme/connections/conn-1/browser/tabs/tab-5/take', 'POST']]);
+	});
+
+	test('a tab the person took is given back, its popup going on watching it', async () => {
+		let current = [takenTab];
+		renderProfile(() => ({tabs: current}), linkTo('tab-6'));
+		expect(await screen.findByText(/The agent waits until you give it back/)).toBeDefined();
+		expect(popup().queryByRole('button', {name: 'Done'})).toBeNull();
+
+		current = [{...takenTab, controller: 'agent'}];
+		expect(
+			await requests(() => fireEvent.click(popup().getByRole('button', {name: 'Give it back'}))),
+		).toEqual([['/api/orgs/acme/connections/conn-1/browser/tabs/tab-6/done', 'POST']]);
+		expect(await popup().findByText('Watching')).toBeDefined();
+		expect(popup().getByRole('img', {name: 'The agent’s tab'})).toBeDefined();
+	});
+
+	test('a tab the person took is closed with Close tab, closing its popup', async () => {
+		let current = [takenTab];
+		renderProfile(() => ({tabs: current}), linkTo('tab-6'));
+		const close = await screen.findByRole('button', {name: 'Close tab'});
+
+		current = [];
+		expect(await requests(() => fireEvent.click(close))).toEqual([
+			['/api/orgs/acme/connections/conn-1/browser/tabs/tab-6', 'DELETE'],
+		]);
+		await popupClosed();
+		expect(screen.getByText('Closed the tab, saving your sign-ins')).toBeDefined();
+	});
+
+	test('a tab handed over says what the agent asks, and Done gives it back, closing its popup', async () => {
+		let current = [handedTab];
+		renderProfile(() => ({tabs: current}), linkTo('tab-2'));
+		expect(await screen.findByText('“Order the blue socks” asks you:')).toBeDefined();
+		expect(
+			popup().getByText('The cart holds 2 items, $34.10 in all: place the order.'),
+		).toBeDefined();
+		expect(popup().getByRole('button', {name: 'Close tab'})).toBeDefined();
+
+		current = [{...handedTab, controller: 'agent', reason: null}];
+		expect(
+			await requests(() => fireEvent.click(popup().getByRole('button', {name: 'Done'}))),
+		).toEqual([['/api/orgs/acme/connections/conn-1/browser/tabs/tab-2/done', 'POST']]);
+		await popupClosed();
+		expect(screen.getByText('Gave the tab back to the agent, saving your sign-ins')).toBeDefined();
+	});
+
+	test('a tab handed over can be skipped instead, given back without doing it, closing its popup', async () => {
+		let current = [handedTab];
+		renderProfile(() => ({tabs: current}), linkTo('tab-2'));
+		expect(await screen.findByText('“Order the blue socks” asks you:')).toBeDefined();
+
+		current = [{...handedTab, controller: 'agent', reason: null}];
+		expect(
+			await requests(() => fireEvent.click(popup().getByRole('button', {name: 'Skip'}))),
+		).toEqual([['/api/orgs/acme/connections/conn-1/browser/tabs/tab-2/skip', 'POST']]);
+		await popupClosed();
+		expect(
+			screen.getByText('Gave the tab back without doing it: the agent is told it wasn’t done'),
+		).toBeDefined();
+	});
+
+	test('only a tab handed over has Skip', async () => {
+		renderProfile(() => ({tabs: [takenTab]}), linkTo('tab-6'));
+		expect(await screen.findByRole('button', {name: 'Give it back'})).toBeDefined();
+		expect(popup().queryByRole('button', {name: 'Skip'})).toBeNull();
+	});
+
+	test('the person’s own tab is finished with Done, saving their sign-ins and closing it', async () => {
+		let current = [ownTab];
+		renderProfile(() => ({tabs: current}), linkTo('tab-1'));
+		expect(await screen.findByText(/then press Done to save your sign-ins/)).toBeDefined();
+		expect(popup().getByText('Your tab')).toBeDefined();
+		expect(popup().queryByRole('button', {name: 'Close tab'})).toBeNull();
+		expect(popup().queryByRole('button', {name: 'Take control'})).toBeNull();
+
+		current = [];
+		expect(
+			await requests(() => fireEvent.click(popup().getByRole('button', {name: 'Done'}))),
+		).toEqual([['/api/orgs/acme/connections/conn-1/browser/tabs/tab-1/done', 'POST']]);
+		await popupClosed();
 	});
 });
 

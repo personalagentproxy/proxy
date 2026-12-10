@@ -6,7 +6,9 @@ import {Err, Ok, type Result} from 'ts-results-es';
 import WebSocket from 'ws';
 
 import {ApiErr, type ApiError} from '@proxy/utils';
-import type {BrowserSessionRow, TabAt} from '@proxy/db/browser-session';
+import type {BrowserSessionRow} from '@proxy/db/browser-session';
+
+import type {LiveViewTarget, Shown} from './live-view';
 
 /**
  * The live view's socket on a server of its own: whose upgrade is taken, and what one taken is
@@ -50,20 +52,15 @@ mock.module('./profiles', () => ({browserOffered: async () => offered}));
 
 const browser = {id: 'tab-1', targetId: 'T1', controller: 'person'} as BrowserSessionRow;
 let reached: Result<{browser: BrowserSessionRow; cdpUrl: string}, ApiError> = Ok({browser, cdpUrl: 'wss://browsers.test/b1'});
-const reachPersonsTab = mock(async (_connectionId: string, _browserId: string) => reached);
-// Why the browser is no longer the person's, asked by the view as it runs; null while it is.
-let noLonger: string | null = null;
-const noLongerPersons = mock(async (_connectionId: string, _browserId: string) => Ok(noLonger));
-mock.module('./sessions', () => ({reachPersonsTab, noLongerPersons}));
+const reachShownTab = mock(async (_connectionId: string, _browserId: string) => reached);
+// Who drives the tab, or why its view ends, asked by the view as it runs.
+let shownNow: Shown = {kind: 'driven', by: 'person'};
+const shownTab = mock(async (_connectionId: string, _browserId: string) => Ok(shownNow));
+mock.module('./sessions', () => ({reachShownTab, shownTab}));
 
-const runLiveView = mock(
-	async (
-		socket: WebSocket,
-		_target: {cdpUrl: string; targetId: string; ended: () => Promise<Result<string | null, ApiError>>; used: (at: TabAt | null) => Promise<Result<void, ApiError>>; describe: Record<string, string>},
-	) => {
-		socket.send(JSON.stringify({type: 'page', url: 'https://shop.example.com/'}));
-	},
-);
+const runLiveView = mock(async (socket: WebSocket, _target: LiveViewTarget) => {
+	socket.send(JSON.stringify({type: 'page', url: 'https://shop.example.com/'}));
+});
 mock.module('./live-view', () => ({runLiveView}));
 
 const {handleLiveViewUpgrade, closeLiveViews} = await import('./live-route');
@@ -87,9 +84,9 @@ beforeEach(() => {
 	reached = Ok({browser, cdpUrl: 'wss://browsers.test/b1'});
 	offered = true;
 	runLiveView.mockClear();
-	reachPersonsTab.mockClear();
+	reachShownTab.mockClear();
 	touchBrowser.mockClear();
-	noLonger = null;
+	shownNow = {kind: 'driven', by: 'person'};
 });
 
 type Opened = {kind: 'refused'; status: number} | {kind: 'message'; message: string};
@@ -117,10 +114,10 @@ const LIVE = '/api/orgs/acme/connections/profile-1/browser/tabs/tab-1/live';
 describe('the live view’s socket', () => {
 	test('shows the browser asked for of the person’s own profile, as it is reached, their input noted as a use of it', async () => {
 		expect(await openView(LIVE)).toEqual({kind: 'message', message: JSON.stringify({type: 'page', url: 'https://shop.example.com/'})});
-		expect(reachPersonsTab).toHaveBeenCalledWith(expect.objectContaining({id: 'profile-1'}), 'tab-1');
+		expect(reachShownTab).toHaveBeenCalledWith(expect.objectContaining({id: 'profile-1'}), 'tab-1');
 		expect(runLiveView).toHaveBeenCalledTimes(1);
 		const target = runLiveView.mock.calls[0]?.[1];
-		expect(target).toMatchObject({cdpUrl: 'wss://browsers.test/b1', targetId: 'T1', describe: {connectionId: 'profile-1', browserId: 'tab-1'}});
+		expect(target).toMatchObject({cdpUrl: 'wss://browsers.test/b1', targetId: 'T1', by: 'person', describe: {connectionId: 'profile-1', browserId: 'tab-1'}});
 		expect(touchBrowser).not.toHaveBeenCalled();
 		await target?.used({url: 'https://shop.example.com/cart', title: 'Your cart'});
 		expect(touchBrowser).toHaveBeenCalledWith('tab-1', {url: 'https://shop.example.com/cart', title: 'Your cart'});
@@ -128,19 +125,29 @@ describe('the live view’s socket', () => {
 		expect(touchBrowser).toHaveBeenLastCalledWith('tab-1', undefined);
 	});
 
-	test('ends once the tab is no longer the person’s, closed as it is with the profile once its member leaves, saying why', async () => {
-		await openView(LIVE);
-		const target = runLiveView.mock.calls[0]?.[1];
-		expect((await target!.ended()).unwrap()).toBeNull();
-
-		noLonger = 'The tab was closed.';
-		expect((await target!.ended()).unwrap()).toBe('The tab was closed.');
-		expect(noLongerPersons).toHaveBeenCalledWith('profile-1', 'tab-1');
+	test('shows a tab an agent drives, of the person’s own profile, to watch', async () => {
+		reached = Ok({browser: {...browser, controller: 'agent'}, cdpUrl: 'wss://browsers.test/b1'});
+		expect(await openView(LIVE)).toEqual({kind: 'message', message: JSON.stringify({type: 'page', url: 'https://shop.example.com/'})});
+		expect(runLiveView.mock.calls[0]?.[1]).toMatchObject({targetId: 'T1', by: 'agent'});
 	});
 
-	test('says why where the tab isn’t the person’s to see', async () => {
-		reached = Err(ApiErr.conflict('The agent has the tab again.'));
-		expect(await openView(LIVE)).toEqual({kind: 'message', message: JSON.stringify({type: 'ended', message: 'The agent has the tab again.'})});
+	test('asks who drives the tab as the view runs, and ends once it is closed, as it is with the profile once its member leaves, saying why', async () => {
+		await openView(LIVE);
+		const target = runLiveView.mock.calls[0]?.[1];
+		expect((await target!.shown()).unwrap()).toEqual({kind: 'driven', by: 'person'});
+
+		shownNow = {kind: 'driven', by: 'agent'};
+		expect((await target!.shown()).unwrap()).toEqual({kind: 'driven', by: 'agent'});
+
+		shownNow = {kind: 'ended', message: 'The tab was closed.'};
+		expect((await target!.shown()).unwrap()).toEqual({kind: 'ended', message: 'The tab was closed.'});
+		expect(shownTab).toHaveBeenCalledWith('profile-1', 'tab-1');
+	});
+
+	test('says why where the tab can’t be shown, as an agent’s asleep', async () => {
+		const asleep = 'The agent’s tab is asleep at “Your orders”, its browser closed. It opens again as the agent goes on in it.';
+		reached = Err(ApiErr.conflict(asleep));
+		expect(await openView(LIVE)).toEqual({kind: 'message', message: JSON.stringify({type: 'ended', message: asleep})});
 		expect(runLiveView).not.toHaveBeenCalled();
 	});
 
@@ -167,5 +174,11 @@ describe('the live view’s socket', () => {
 		expect(await openView('/api/orgs/acme/connections/profile-1/browser')).toEqual({kind: 'refused', status: 404});
 		expect(await openView('/api/orgs/acme/connections/profile-1/browser/live')).toEqual({kind: 'refused', status: 404});
 		expect(await openView('/api/orgs/acme/connections/profile-1/browser/tabs/tab-1/live/more')).toEqual({kind: 'refused', status: 404});
+	});
+
+	test('refuses an address that won’t decode, without anyone signed in, rather than failing the server', async () => {
+		expect(await openView('/api/orgs/%ZZ/connections/profile-1/browser/tabs/tab-1/live', {})).toEqual({kind: 'refused', status: 404});
+		expect(await openView('/api/orgs/acme/connections/profile-1/browser/tabs/%E0%A4%A/live', {})).toEqual({kind: 'refused', status: 404});
+		expect(await openView(LIVE)).toMatchObject({kind: 'message'});
 	});
 });

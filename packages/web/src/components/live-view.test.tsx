@@ -3,7 +3,7 @@
 import {afterEach, beforeEach, describe, expect, mock, test} from 'bun:test';
 import {act, cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {TooltipProvider} from '@proxy/ui/components/tooltip';
-import type {LiveViewEvent, LiveViewInput} from '@proxy/contracts/live-view';
+import type {LiveViewController, LiveViewEvent, LiveViewInput} from '@proxy/contracts/live-view';
 import {LiveView} from '@/components/live-view';
 
 // A socket standing in for the api's: what the view sent, and the api's side to answer it from.
@@ -58,7 +58,15 @@ afterEach(() => {
 	Object.assign(globalThis, {WebSocket: realWebSocket});
 });
 
-function renderView(onEnded = () => {}) {
+// The view, open, the api having said who drives the tab: the person, unless a test says otherwise.
+function renderView(
+	onEnded = () => {},
+	by: LiveViewController | null = 'person',
+	{
+		onControl,
+		onWatchedPress,
+	}: {onControl?: (by: LiveViewController) => void; onWatchedPress?: () => void} = {},
+) {
 	render(
 		<TooltipProvider>
 			<LiveView
@@ -67,6 +75,8 @@ function renderView(onEnded = () => {}) {
 				tabId="tab-1"
 				title="A browser open on shop.example.com"
 				onEnded={onEnded}
+				onControl={onControl}
+				onWatchedPress={onWatchedPress}
 			/>
 		</TooltipProvider>,
 	);
@@ -75,7 +85,20 @@ function renderView(onEnded = () => {}) {
 		throw new Error('The view opened no socket');
 	}
 	act(() => socket.open());
+	if (by !== null) {
+		act(() => socket.say({type: 'control', by}));
+	}
 	return socket;
+}
+
+// A click on the view, at its middle, however large it is drawn.
+function click() {
+	const view = screen.getByRole('img', {name: 'A browser open on shop.example.com'});
+	view.getBoundingClientRect = () => new DOMRect(0, 0, 640, 360);
+	view.setPointerCapture = () => {};
+	fireEvent.pointerDown(view, {button: 0, buttons: 1, clientX: 320, clientY: 180, pointerId: 1});
+	fireEvent.pointerUp(view, {button: 0, buttons: 0, clientX: 320, clientY: 180, pointerId: 1});
+	fireEvent.wheel(view, {deltaY: 120, clientX: 320, clientY: 180});
 }
 
 describe('a browser profile’s live view', () => {
@@ -169,5 +192,62 @@ describe('a browser profile’s live view', () => {
 		expect(onEnded).toHaveBeenCalledTimes(1);
 		act(() => socket.onclose?.());
 		expect(FakeSocket.opened).toHaveLength(1);
+	});
+
+	test('of a tab an agent drives is only watched: it sends nothing the person does, and tells a press', () => {
+		const onControl = mock((_by: LiveViewController) => {});
+		const onWatchedPress = mock(() => {});
+		const socket = renderView(() => {}, 'agent', {onControl, onWatchedPress});
+		expect(onControl.mock.calls).toEqual([['agent']]);
+		act(() => socket.say({type: 'page', url: 'https://shop.example.com/cart'}));
+		const address = screen.getByLabelText('Address') as HTMLInputElement;
+		expect(address.value).toBe('https://shop.example.com/cart');
+		expect(address.disabled).toBe(true);
+		expect((screen.getByRole('button', {name: 'Back'}) as HTMLButtonElement).disabled).toBe(true);
+		expect(screen.queryByLabelText('Type into the browser')).toBeNull();
+
+		click();
+		fireEvent.submit(address);
+		expect(socket.sent).toEqual([]);
+		expect(onWatchedPress).toHaveBeenCalledTimes(1);
+	});
+
+	test('is watched until the api says the tab is the person’s, and again once it is an agent’s', () => {
+		const onControl = mock((_by: LiveViewController) => {});
+		const socket = renderView(() => {}, null, {onControl});
+		click();
+		expect(socket.sent).toEqual([]);
+		expect(screen.queryByLabelText('Type into the browser')).toBeNull();
+
+		act(() => socket.say({type: 'control', by: 'person'}));
+		click();
+		expect(socket.sent.map((input) => input.type)).toEqual(['mouse', 'mouse']);
+		expect(screen.getByLabelText('Type into the browser')).toBeDefined();
+
+		act(() => socket.say({type: 'control', by: 'agent'}));
+		click();
+		expect(socket.sent).toHaveLength(2);
+		expect(screen.queryByLabelText('Type into the browser')).toBeNull();
+		expect(onControl.mock.calls).toEqual([['person'], ['agent']]);
+	});
+
+	test('says it is connecting, and reconnecting once a socket that opened is lost', () => {
+		render(
+			<TooltipProvider>
+				<LiveView
+					org="acme"
+					connectionId="conn-1"
+					tabId="tab-1"
+					title="A browser open on shop.example.com"
+					onEnded={() => {}}
+				/>
+			</TooltipProvider>,
+		);
+		expect(screen.getByText('Connecting to the browser…')).toBeDefined();
+		const socket = FakeSocket.opened[0];
+		act(() => socket?.open());
+		expect(screen.queryByText('Connecting to the browser…')).toBeNull();
+		act(() => socket?.onclose?.());
+		expect(screen.getByText('Reconnecting to the browser…')).toBeDefined();
 	});
 });

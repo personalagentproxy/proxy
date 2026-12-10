@@ -1,7 +1,7 @@
 import type {IncomingMessage} from 'node:http';
 import type {Duplex} from 'node:stream';
 
-import {Err, type Result} from 'ts-results-es';
+import {Err, Result} from 'ts-results-es';
 import {WebSocketServer, type WebSocket} from 'ws';
 
 import {ApiErr, type ApiError, Do} from '@proxy/utils';
@@ -16,15 +16,16 @@ import {runLiveView} from './live-view';
 import type {StoredConnectionRow} from '../../connections/managed';
 import {browserOffered} from './profiles';
 import {NOT_OFFERED, requireProfile} from './routes';
-import {noLongerPersons, reachPersonsTab} from './sessions';
+import {reachShownTab, shownTab} from './sessions';
 
 /**
  * The live view's socket (`@proxy/contracts/live-view`): an upgrade of
  * `GET /api/orgs/:org/connections/:connectionId/browser/tabs/:tabId/live`, taken on the server
  * itself, since express sees no upgrades, behind the browser routes' guards: the web app's own
  * origin (a page elsewhere can open a socket with the person's cookie), signed in, and their own
- * profile. A refused upgrade is answered with the error's status; once open, what keeps the view
- * from starting is said in an `ended` event. The person may watch a tab in several windows at once.
+ * profile, whose every tab they may see, an agent's included. A refused upgrade is answered with the
+ * error's status; once open, what keeps the view from starting is said in an `ended` event. The
+ * person may watch a tab in several windows at once.
  */
 
 const PATH = /^\/api\/orgs\/([^/]+)\/connections\/([^/]+)\/browser\/tabs\/([^/]+)\/live$/;
@@ -36,13 +37,24 @@ const allowedOrigin = getAllowedOrigin();
 
 type Asked = {org: string; connectionId: string; tabId: string};
 
-// The organization, connection and tab the upgrade is for, where it is the live view's address.
+// The organization, connection and tab the upgrade is for, where it is the live view's address:
+// none where a part of it won't decode, as `%ZZ`, which would otherwise throw where nothing catches
+// it, before anyone is asked who they are.
 function readPath(url: string | undefined): Asked | null {
 	const match = PATH.exec(URL.canParse(url ?? '', 'http://api') ? new URL(url ?? '', 'http://api').pathname : '');
 	if (match === null) {
 		return null;
 	}
-	return {org: decodeURIComponent(match[1] ?? ''), connectionId: decodeURIComponent(match[2] ?? ''), tabId: decodeURIComponent(match[3] ?? '')};
+	const parts = Result.all([decoded(match[1]), decoded(match[2]), decoded(match[3])]);
+	if (parts.isErr()) {
+		return null;
+	}
+	const [org, connectionId, tabId] = parts.value;
+	return {org, connectionId, tabId};
+}
+
+function decoded(part: string | undefined): Result<string, Error> {
+	return Result.wrap<string, Error>(() => decodeURIComponent(part ?? ''));
 }
 
 // The profile the member watches, their own, by the request's origin, session cookie and address.
@@ -64,12 +76,13 @@ function refuse(socket: Duplex, status: number): void {
 	socket.end(`HTTP/1.1 ${status} ${status === 401 ? 'Unauthorized' : 'Refused'}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
 }
 
-// The view of the tab on the socket, opened again at its page where it is asleep, or why there is
-// none; what the person does in it a use of the tab, noting where it is, so the sweeper puts it to
-// sleep once they leave it. It ends once the tab is no longer the person's, closed, as it is with
-// the profile once its member leaves, or given back; or once it is put to sleep.
+// The view of the tab on the socket, or why there is none. One the person drives is opened again at
+// its page where it is asleep, and what they do in it is a use of it, noting where it is, so the
+// sweeper puts it to sleep once they leave it; one an agent drives is only watched, never opened
+// again nor kept awake by it, and is not shown asleep. It ends once the tab is closed, as it is with
+// the profile once its member leaves, or put to sleep; who drives it may change meanwhile.
 async function open(socket: WebSocket, connection: StoredConnectionRow, browserId: string): Promise<void> {
-	const reached = await reachPersonsTab(connection, browserId);
+	const reached = await reachShownTab(connection, browserId);
 	if (reached.isErr()) {
 		const ended: LiveViewEvent = {type: 'ended', message: 'message' in reached.error && reached.error.message ? reached.error.message : 'The tab could not be shown.'};
 		socket.send(JSON.stringify(ended));
@@ -80,7 +93,8 @@ async function open(socket: WebSocket, connection: StoredConnectionRow, browserI
 	await runLiveView(socket, {
 		cdpUrl,
 		targetId: browser.targetId,
-		ended: () => noLongerPersons(connection.id, browser.id),
+		by: browser.controller,
+		shown: () => shownTab(connection.id, browser.id),
 		used: (at) => touchBrowser(browser.id, at ?? undefined),
 		describe: {connectionId: connection.id, browserId: browser.id},
 	});
