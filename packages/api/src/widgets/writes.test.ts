@@ -46,9 +46,9 @@ describe('handleCreateEventRoute', () => {
 		const {handleCreateEventRoute} = await import('./new-event');
 
 		const made = await handleCreateEventRoute(request({...event, guests: ['jacky@example.com', 'sam@example.com']}));
-		expect(made.unwrap()).toEqual({title: 'Lunch', link: 'https://calendar.google.com/e1'});
+		expect(made.unwrap()).toEqual({title: 'Lunch', link: 'https://calendar.google.com/e1', meet: null});
 		expect(requireWritable).toHaveBeenCalledWith(expect.objectContaining({orgId: 'org-1', userId: 'user-1'}), 'work', 'events', 'create', ['title', 'start', 'end', 'location', 'guests']);
-		expect(create).toHaveBeenCalledWith(source, {title: 'Lunch', start: event.start, end: event.end, location: 'Nopa', guests: 'jacky@example.com, sam@example.com'}, 'team');
+		expect(create).toHaveBeenCalledWith(source, {title: 'Lunch', start: event.start, end: event.end, location: 'Nopa', guests: 'jacky@example.com, sam@example.com', meet: ''}, 'team');
 		expect(afterWrite).toHaveBeenCalledWith({viewer: expect.objectContaining({orgId: 'org-1', userId: 'user-1'}), source, action: 'create', title: 'Lunch', parent: 'team'});
 	});
 
@@ -57,6 +57,24 @@ describe('handleCreateEventRoute', () => {
 
 		await handleCreateEventRoute(request(event));
 		expect(requireWritable).toHaveBeenCalledWith(expect.objectContaining({orgId: 'org-1', userId: 'user-1'}), 'work', 'events', 'create', ['title', 'start', 'end', 'location']);
+	});
+
+	test('asks for a Google Meet with the event, and answers its link, or that Google is still making it or didn’t', async () => {
+		const {handleCreateEventRoute} = await import('./new-event');
+		const made = (values: Record<string, string>) => create.mockResolvedValueOnce(Ok({id: 'team:e1', values: {title: 'Lunch', ...values}, updatedAt: '', url: 'https://calendar.google.com/e1'}));
+
+		made({meet: 'Yes', meeting: 'https://meet.google.com/abc-defg-hij'});
+		expect((await handleCreateEventRoute(request({...event, meet: true}))).unwrap().meet).toEqual({status: 'made', link: 'https://meet.google.com/abc-defg-hij'});
+		expect(requireWritable).toHaveBeenCalledWith(expect.objectContaining({orgId: 'org-1'}), 'work', 'events', 'create', ['title', 'start', 'end', 'location', 'meet']);
+		expect(create).toHaveBeenCalledWith(source, expect.objectContaining({meet: 'Yes'}), 'team');
+
+		made({meet: 'Yes', meeting: 'Pending: Google is still making the Google Meet call'});
+		expect((await handleCreateEventRoute(request({...event, meet: true}))).unwrap().meet).toEqual({status: 'pending', link: null});
+
+		made({meet: '', meeting: 'None: Google didn’t make the Google Meet call asked for'});
+		expect((await handleCreateEventRoute(request({...event, meet: true}))).unwrap().meet).toEqual({status: 'failed', link: null});
+		// Logged as any event made.
+		expect(afterWrite).toHaveBeenLastCalledWith({viewer: expect.objectContaining({orgId: 'org-1'}), source, action: 'create', title: 'Lunch', parent: 'team'});
 	});
 
 	test('writes nothing and logs nothing when refused', async () => {
@@ -167,9 +185,9 @@ describe('handleEditEventRoute', () => {
 		const {handleEditEventRoute} = await import('./edit-event');
 
 		const changed = await handleEditEventRoute(request(moved));
-		expect(changed.unwrap()).toEqual({title: 'Lunch', link: 'https://calendar.google.com/e1'});
+		expect(changed.unwrap()).toEqual({title: 'Lunch', link: 'https://calendar.google.com/e1', meet: null});
 		expect(get).toHaveBeenCalledWith(source, 'team:e1');
-		expect(update).toHaveBeenCalledWith(source, 'team:e1', {title: 'Lunch', start: moved.start, end: moved.end, location: 'Nopa', guests: 'jacky@example.com', description: 'Agenda'}, lunch);
+		expect(update).toHaveBeenCalledWith(source, 'team:e1', {title: 'Lunch', start: moved.start, end: moved.end, location: 'Nopa', guests: 'jacky@example.com', description: 'Agenda', meet: ''}, lunch);
 		// Its guests are told, which needs Invite guests too.
 		expect(requireWritable).toHaveBeenCalledWith(expect.objectContaining({orgId: 'org-1', userId: 'user-1'}), 'work', 'events', 'update', ['start', 'end']);
 		expect(requireWritable).toHaveBeenCalledWith(expect.objectContaining({orgId: 'org-1', userId: 'user-1'}), 'work', 'events', 'update', ['guests']);

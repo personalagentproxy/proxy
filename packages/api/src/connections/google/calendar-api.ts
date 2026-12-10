@@ -29,6 +29,8 @@ const calendarSchema = z.object({
 	selected: z.boolean().optional(),
 	accessRole: z.string().optional(),
 	backgroundColor: z.string().optional(),
+	// The video calls an event in it can have, `hangoutsMeet` among them where Google Meet is on.
+	conferenceProperties: z.object({allowedConferenceSolutionTypes: z.array(z.string()).optional()}).optional(),
 });
 
 export type GoogleCalendar = z.infer<typeof calendarSchema>;
@@ -65,7 +67,16 @@ const eventSchema = z.object({
 	// Set on each time a repeating event comes round.
 	recurringEventId: z.string().optional(),
 	hangoutLink: z.string().optional(),
-	conferenceData: z.object({entryPoints: z.array(z.object({entryPointType: z.string().optional(), uri: z.string().optional()})).optional()}).optional(),
+	conferenceData: z
+		.object({
+			entryPoints: z.array(z.object({entryPointType: z.string().optional(), uri: z.string().optional()})).optional(),
+			// Which call it is, `hangoutsMeet` for Google Meet.
+			conferenceSolution: z.object({key: z.object({type: z.string().optional()}).optional()}).optional(),
+			// A call asked for with the event: `pending` while Google makes it, `success` once it has,
+			// `failure` where it didn't, as where a Workspace admin turned Google Meet off.
+			createRequest: z.object({status: z.object({statusCode: z.string().optional()}).optional()}).optional(),
+		})
+		.optional(),
 	updated: z.string().optional(),
 });
 
@@ -84,7 +95,17 @@ export type EventWrite = {
 	start?: EventTime;
 	end?: EventTime;
 	attendees?: Attendee[];
+	// A new call for Google to make, as a Google Meet: `requestId` new for each.
+	conferenceData?: {createRequest: {requestId: string; conferenceSolutionKey: {type: 'hangoutsMeet'}}};
 };
+
+// A write's call is only taken where it says it knows of calls, as version 1.
+function withConference(url: URL, event: EventWrite): URL {
+	if (event.conferenceData) {
+		url.searchParams.set('conferenceDataVersion', '1');
+	}
+	return url;
+}
 
 function calendarUrl(calendarId: string, rest = ''): URL {
 	return new URL(`${CALENDAR}/calendars/${encodeURIComponent(calendarId)}${rest}`);
@@ -154,16 +175,16 @@ export function getEvent(accessToken: string, calendarId: string, eventId: strin
 	return googleRequest(accessToken, eventUrl(calendarId, eventId), eventSchema);
 }
 
-/** Makes an event; Google emails its guests the invitation when `sendUpdates` is `all`. */
+/** Makes an event, with the call it asks for; Google emails its guests the invitation when `sendUpdates` is `all`. */
 export function insertEvent(accessToken: string, calendarId: string, event: EventWrite, sendUpdates: 'all' | 'none'): Promise<Result<GoogleEvent, ApiError>> {
 	const url = calendarUrl(calendarId, '/events');
 	url.searchParams.set('sendUpdates', sendUpdates);
-	return googleWrite(accessToken, 'POST', url, event, eventSchema);
+	return googleWrite(accessToken, 'POST', withConference(url, event), event, eventSchema);
 }
 
 /** Changes what is given of an event, the rest as it is; a list given, such as the guests, replaces the event's. */
 export function patchEvent(accessToken: string, calendarId: string, eventId: string, event: EventWrite, sendUpdates: 'all' | 'none'): Promise<Result<GoogleEvent, ApiError>> {
-	return googleWrite(accessToken, 'PATCH', eventUrl(calendarId, eventId, sendUpdates), event, eventSchema);
+	return googleWrite(accessToken, 'PATCH', withConference(eventUrl(calendarId, eventId, sendUpdates), event), event, eventSchema);
 }
 
 const freeBusySchema = z.object({

@@ -194,7 +194,11 @@ with their offset, `2026-10-15T14:00:00+02:00`, and an all-day event as its firs
   Read events. A time is written as `2026-10-15T14:00`, on the calendar's clock, or with an offset;
   a day alone makes an all-day event. Without an end an event lasts an hour, or the day, and a
   start moved without a new end keeps the event as long as it was. An event made or changed without
-  guests tells no one.
+  guests tells no one. With Google Meet set to Yes, an event made, or one without a video call, gets
+  a new Google Meet call, which Google makes and the event then reads as its video call; it needs
+  no other permission. Where Google is still making the call, or didn't make it, as where a Google
+  Workspace admin turned Meet off, the video call says so instead of giving a link. A call is never
+  taken off.
 - **Invite guests** adds guests to events and lets an agent change an event that has guests, and
   requires Create and edit events. Google emails the guests the invitation and every change, as
   Google Calendar does, so an agent with Create and edit events alone can't touch an event someone

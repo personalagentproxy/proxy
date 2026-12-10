@@ -1,3 +1,5 @@
+import {randomUUID} from 'node:crypto';
+
 import {Err, Ok, type Result} from 'ts-results-es';
 import {z} from 'zod';
 
@@ -52,6 +54,10 @@ import {readPageToken, writePageToken} from './page-token';
  * An event's guests are told by Google of everything done to it: an event made or changed while it
  * has guests sends them Google's invitation or update, and one without them tells no one. Answering
  * an invitation tells its organizer. Events are never deleted here.
+ *
+ * An event made, or one without a video call, gets a new Google Meet where `meet` is Yes: Google
+ * makes it, mostly at once, its link then read as `meeting`. Where Google is still making it, or
+ * didn't, as where a Workspace admin turned Meet off, `meeting` says so in place of a link.
  *
  * What is new for a watch on the account is every event made, changed or cancelled since the last
  * look, in the calendars Google Calendar shows, by the time Google says it was changed.
@@ -166,9 +172,36 @@ function responseOf(event: GoogleEvent): string {
 	return answerOf(self);
 }
 
-function meetingOf(event: GoogleEvent): string {
+// What `meeting` says of a Google Meet asked for that has no link: Google is making it, or didn't.
+const MEET_PENDING = 'Pending: Google is still making the Google Meet call; open the event again for its link';
+const MEET_FAILED = 'None: Google didn’t make the Google Meet call asked for, as where a Google Workspace admin turned Meet off';
+
+function videoLink(event: GoogleEvent): string {
 	const video = event.conferenceData?.entryPoints?.find((entry) => entry.entryPointType === 'video');
 	return event.hangoutLink ?? video?.uri ?? '';
+}
+
+function meetRequest(event: GoogleEvent): string {
+	return event.conferenceData?.createRequest?.status?.statusCode ?? '';
+}
+
+function meetingOf(event: GoogleEvent): string {
+	const link = videoLink(event);
+	if (link !== '') {
+		return link;
+	}
+	if (meetRequest(event) === 'pending') {
+		return MEET_PENDING;
+	}
+	if (meetRequest(event) === 'failure') {
+		return MEET_FAILED;
+	}
+	return '';
+}
+
+// A Google Meet the event has, or one Google is still making for it.
+function hasMeet(event: GoogleEvent): boolean {
+	return event.hangoutLink !== undefined || event.conferenceData?.conferenceSolution?.key?.type === 'hangoutsMeet' || meetRequest(event) === 'pending';
 }
 
 // An all-day event's end is the day after its last; it reads as its last.
@@ -196,6 +229,7 @@ function eventValues(event: GoogleEvent): RecordValues {
 		response: responseOf(event),
 		organizer: event.organizer?.self ? '' : named(event.organizer ?? {}),
 		repeats: event.recurringEventId ? 'Yes' : '',
+		meet: hasMeet(event) ? 'Yes' : '',
 		meeting: meetingOf(event),
 	};
 }
@@ -423,19 +457,34 @@ function optional(text: string | undefined): string | undefined {
 	return text?.trim() ? text : undefined;
 }
 
-/** An event in the calendar given, or the primary one; Google invites its guests where it has any. */
+// A new Google Meet for Google to make with an event in `calendar`: refused where the calendar says
+// it has no Meet, as where a Workspace admin turned it off, rather than making the event without.
+function newMeet(calendar: GoogleCalendar): Result<NonNullable<EventWrite['conferenceData']>, ApiError> {
+	const allowed = calendar.conferenceProperties?.allowedConferenceSolutionTypes;
+	if (allowed && !allowed.includes('hangoutsMeet')) {
+		return Err(ApiErr.validationError('Google Meet is off for this calendar, as where a Google Workspace admin turned it off, so the event can’t have a Meet call'));
+	}
+	return Ok({createRequest: {requestId: randomUUID(), conferenceSolutionKey: {type: 'hangoutsMeet'}}});
+}
+
+/**
+ * An event in the calendar given, or the primary one, with a new Google Meet where `meet` is Yes;
+ * Google invites its guests where it has any.
+ */
 function createEvent(target: RecordTarget, values: RecordValues, parent: string | null): Promise<Result<DataRecord, ApiError>> {
 	return callGoogle(target.connection, (token) =>
 		Do(async ($) => {
 			const calendar = $(await requireCalendar(token, parent === null ? 'primary' : $(requireCalendarId(parent))));
 			const times = $(startAndEnd(values, null, calendar));
 			const guests = $(parseGuests(values.guests ?? ''));
+			const meet = values.meet === 'Yes' ? $(newMeet(calendar)) : undefined;
 			const event: EventWrite = {
 				summary: values.title?.trim() ?? '',
 				description: optional(values.description),
 				location: optional(values.location),
 				...times,
 				...(guests.length > 0 ? {attendees: withGuests(null, guests)} : {}),
+				...(meet ? {conferenceData: meet} : {}),
 			};
 			const made = $(await insertEvent(token, calendar.id, event, guests.length > 0 ? 'all' : 'none'));
 			return eventRecord(calendar.id, made);
@@ -445,8 +494,9 @@ function createEvent(target: RecordTarget, values: RecordValues, parent: string 
 
 /**
  * Changes what was written differently: the title, description and location, the times, an end
- * kept moving with its start, and the guests. Google tells the guests of an event that has any,
- * before the change or after it.
+ * kept moving with its start, and the guests; and a new Google Meet, where `meet` is Yes, for an
+ * event without a video call. A call is never taken off. Google tells the guests of an event that
+ * has any, before the change or after it.
  */
 function updateEvent(target: RecordTarget, recordId: string, values: RecordValues): Promise<Result<DataRecord, ApiError>> {
 	return callGoogle(target.connection, (token) =>
@@ -472,6 +522,15 @@ function updateEvent(target: RecordTarget, recordId: string, values: RecordValue
 			const guests = $(parseGuests(values.guests ?? ''));
 			if (!sameGuests(had, guests)) {
 				changes.attendees = withGuests(event, guests);
+			}
+			if (values.meet === 'No' && hasMeet(event)) {
+				return $(Err(ApiErr.validationError('An event’s Google Meet isn’t taken off here: take it off in Google Calendar')));
+			}
+			if (values.meet === 'Yes' && !hasMeet(event)) {
+				if (videoLink(event) !== '') {
+					return $(Err(ApiErr.validationError(`The event has a video call already: ${videoLink(event)}`)));
+				}
+				changes.conferenceData = $(newMeet($(await requireCalendar(token, ref.calendarId))));
 			}
 			if (Object.keys(changes).length === 0) {
 				return eventRecord(ref.calendarId, event);

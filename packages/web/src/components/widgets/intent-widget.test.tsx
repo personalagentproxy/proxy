@@ -120,11 +120,46 @@ describe('IntentWidget', () => {
 			end: new Date(2026, 9, 15, 15, 30).toISOString(),
 			location: 'Nopa',
 			guests: ['hugo.brandt@example.com'],
+			meet: false,
 		});
 		expect(within(widget).getByRole('button', {name: 'Send invite'})).toHaveProperty(
 			'disabled',
 			true,
 		);
+	});
+
+	test('New event: a Google Meet asked for is ticked, made with the event, and its link shown', async () => {
+		show(
+			intentWith('new_event', {attendees: ['hugo']}),
+			'book hugo tomorrow at 3pm with a google meet link',
+		);
+
+		const widget = widgetNamed('New event');
+		expect(await within(widget).findByText(/hugo\.brandt@example\.com/)).toBeTruthy();
+		const meet = within(widget).getByRole('checkbox', {name: 'Add Google Meet'});
+		expect(meet.getAttribute('aria-checked')).toBe('true');
+
+		fireEvent.click(within(widget).getByRole('button', {name: 'Send invite'}));
+		expect(await within(widget).findByText(/Invite sent with Google Meet/)).toBeTruthy();
+		expect(
+			within(widget).getByRole('link', {name: 'meet.google.com/abc-defg-hij'}).getAttribute('href'),
+		).toBe('https://meet.google.com/abc-defg-hij');
+		expect(sentTo('/api/orgs/org-1/widgets/events')).toMatchObject({meet: true});
+	});
+
+	test('New event: Google Meet is unticked unless asked for, and ticking it asks for one', async () => {
+		show(intentWith('new_event', {attendees: ['hugo']}), 'book hugo tomorrow at 3pm');
+
+		const widget = widgetNamed('New event');
+		expect(await within(widget).findByText(/hugo\.brandt@example\.com/)).toBeTruthy();
+		const meet = within(widget).getByRole('checkbox', {name: 'Add Google Meet'});
+		expect(meet.getAttribute('aria-checked')).toBe('false');
+		fireEvent.click(within(widget).getByText('Add Google Meet'));
+		expect(meet.getAttribute('aria-checked')).toBe('true');
+
+		fireEvent.click(within(widget).getByRole('button', {name: 'Send invite'}));
+		expect(await within(widget).findByText(/Invite sent with Google Meet/)).toBeTruthy();
+		expect(sentTo('/api/orgs/org-1/widgets/events')).toMatchObject({meet: true});
 	});
 
 	test('New event: a name several contacts have is a choice, the closest first', async () => {
