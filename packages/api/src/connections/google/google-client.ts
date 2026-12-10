@@ -229,9 +229,9 @@ export function requireGoogleClient(): Result<GoogleClient, ApiError> {
 
 /** How a Google connection's tokens are refreshed: with the app's own client. */
 export const googleRefresher: TokenRefresher<GoogleCredential> = {
-	name: 'Google',
 	schema: googleCredentialSchema,
 	isExpiring,
+	canRefresh: (credential) => credential.refreshToken !== null,
 	refresh: (credential) =>
 		Do(async ($) => {
 			return $(await refreshGoogleTokens($(requireGoogleClient()), credential));

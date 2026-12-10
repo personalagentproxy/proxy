@@ -6,38 +6,53 @@ import {ApiErr, type ApiError} from '@proxy/utils';
 
 import type {TokenRefresher} from './token-session';
 
-const updateConnectionCredential = mock();
-const getConnectionCredential = mock();
+// The connection's row: its credential, and whether a server holds the claim on its refresh,
+// which gives the credential to one server at a time and saves what it refreshed over it.
+const row = {credential: null as string | null, claimed: false};
+const claimCredentialRefresh = mock(async () => {
+	if (row.claimed) {
+		return Ok(null);
+	}
+	row.claimed = true;
+	return Ok({credential: row.credential, until: new Date()});
+});
+const endCredentialRefresh = mock(async (_connectionId: string, _until: Date, refreshed: {credential: string; previous: string | null} | null) => {
+	if (refreshed && row.credential === refreshed.previous) {
+		row.credential = refreshed.credential;
+	}
+	row.claimed = false;
+	return Ok(undefined);
+});
 
 const markCredentialRejected = mock(async () => Ok(true));
-mock.module('@proxy/db/connection', () => ({markCredentialRejected, getConnectionCredential, updateConnectionCredential}));
-
-const warn = mock();
-
-mock.module('../observability/log', () => ({
-	log: {debug: mock(), info: mock(), warn, error: mock()},
-	serializeError: mock(() => ({})),
-}));
+mock.module('@proxy/db/connection', () => ({markCredentialRejected, claimCredentialRefresh, endCredentialRefresh}));
 
 mock.module('../utils/secret-crypto', () => ({
 	encryptSecret: (plaintext: string): Result<string, ApiError> => Ok(`enc:${plaintext}`),
 	decryptSecret: (stored: string): Result<string, ApiError> => Ok(stored.replace(/^enc:/, '')),
 }));
 
-const credentialSchema = z.object({accessToken: z.string(), expiring: z.boolean()});
+const credentialSchema = z.object({accessToken: z.string(), refreshToken: z.string().nullable(), expiring: z.boolean()});
 
 type Credential = z.infer<typeof credentialSchema>;
 
 const refresh = mock<(credential: Credential) => Promise<Result<Credential, ApiError>>>();
 
-const REFRESHER: TokenRefresher<Credential> = {name: 'Example', schema: credentialSchema, isExpiring: (credential) => credential.expiring, refresh};
+const REFRESHER: TokenRefresher<Credential> = {schema: credentialSchema, isExpiring: (credential) => credential.expiring, canRefresh: (credential) => credential.refreshToken !== null, refresh};
 
 const call = mock<(credential: Credential) => Promise<Result<string, ApiError>>>();
 
-const fresh: Credential = {accessToken: 'access-2', expiring: false};
+const fresh: Credential = {accessToken: 'access-2', refreshToken: 'refresh-2', expiring: false};
 
-function connectionWith(expiring: boolean) {
-	return {id: 'conn-1', credential: `enc:${JSON.stringify({accessToken: 'access-1', expiring})}`};
+function stored(credential: Credential): string {
+	return `enc:${JSON.stringify(credential)}`;
+}
+
+// A connection as a request read it, saved as it is unless `saved` says another server saved its own since.
+function connectionWith(expiring: boolean, refreshToken: string | null = 'refresh-1', saved?: Credential) {
+	const credential = stored({accessToken: 'access-1', refreshToken, expiring});
+	row.credential = saved ? stored(saved) : credential;
+	return {id: 'conn-1', credential};
 }
 
 function tokensCalledWith(): string[] {
@@ -46,9 +61,8 @@ function tokensCalledWith(): string[] {
 
 beforeEach(() => {
 	mock.clearAllMocks();
+	row.claimed = false;
 	refresh.mockResolvedValue(Ok(fresh));
-	updateConnectionCredential.mockResolvedValue(Ok(true));
-	getConnectionCredential.mockResolvedValue(Ok(null));
 	call.mockResolvedValue(Ok('answer'));
 });
 
@@ -59,26 +73,15 @@ describe('callWithToken', () => {
 
 		expect(text).toBe('answer');
 		expect(tokensCalledWith()).toEqual(['access-1']);
-		expect(refresh).not.toHaveBeenCalled();
-		expect(updateConnectionCredential).not.toHaveBeenCalled();
+		expect(claimCredentialRefresh).not.toHaveBeenCalled();
 	});
 
-	test('refreshes a credential about to run out, and saves the new one only over the old', async () => {
+	test('refreshes a credential about to run out, and saves the new one', async () => {
 		const {callWithToken} = await import('./token-session');
-		const connection = connectionWith(true);
-		await callWithToken(REFRESHER, connection, call);
+		await callWithToken(REFRESHER, connectionWith(true), call);
 
 		expect(tokensCalledWith()).toEqual(['access-2']);
-		expect(updateConnectionCredential).toHaveBeenCalledWith({connectionId: 'conn-1', credential: `enc:${JSON.stringify(fresh)}`, previous: connection.credential});
-	});
-
-	test('goes on with the new credential when another server saved its own first', async () => {
-		updateConnectionCredential.mockResolvedValue(Ok(false));
-		const {callWithToken} = await import('./token-session');
-		expect((await callWithToken(REFRESHER, connectionWith(true), call)).unwrap()).toBe('answer');
-
-		expect(tokensCalledWith()).toEqual(['access-2']);
-		expect(warn).toHaveBeenCalledWith('Example tokens were refreshed twice at once', {connectionId: 'conn-1'});
+		expect(row.credential).toBe(stored(fresh));
 	});
 
 	test('calls at once on a running-out credential share one refresh', async () => {
@@ -87,17 +90,11 @@ describe('callWithToken', () => {
 		await Promise.all([callWithToken(REFRESHER, connection, call), callWithToken(REFRESHER, connection, call)]);
 
 		expect(refresh).toHaveBeenCalledTimes(1);
-		expect(updateConnectionCredential).toHaveBeenCalledTimes(1);
+		expect(claimCredentialRefresh).toHaveBeenCalledTimes(1);
 		expect(tokensCalledWith()).toEqual(['access-2', 'access-2']);
 	});
 
 	test('a second call in the same request uses the tokens the first one saved, without refreshing again', async () => {
-		let saved: string | null = null;
-		getConnectionCredential.mockImplementation(async () => Ok(saved));
-		updateConnectionCredential.mockImplementation(async ({credential}: {credential: string}) => {
-			saved = credential;
-			return Ok(true);
-		});
 		const {callWithToken} = await import('./token-session');
 		const connection = connectionWith(true);
 		await callWithToken(REFRESHER, connection, call);
@@ -107,33 +104,35 @@ describe('callWithToken', () => {
 		expect(tokensCalledWith()).toEqual(['access-2', 'access-2']);
 	});
 
-	test('uses the tokens another server saved since, without refreshing', async () => {
-		getConnectionCredential.mockResolvedValue(Ok(`enc:${JSON.stringify(fresh)}`));
+	test('uses the tokens another server saved since, without refreshing with the refresh token they replaced', async () => {
 		const {callWithToken} = await import('./token-session');
-		await callWithToken(REFRESHER, connectionWith(true), call);
+		await callWithToken(REFRESHER, connectionWith(true, 'refresh-1', fresh), call);
 
 		expect(refresh).not.toHaveBeenCalled();
-		expect(updateConnectionCredential).not.toHaveBeenCalled();
 		expect(tokensCalledWith()).toEqual(['access-2']);
 	});
 
-	test('refreshes the tokens saved since when they are running out too, saving over them', async () => {
-		const saved = `enc:${JSON.stringify({accessToken: 'access-3', expiring: true})}`;
-		getConnectionCredential.mockResolvedValue(Ok(saved));
+	test('waits while another server holds the refresh, and goes on with the tokens it saved', async () => {
 		const {callWithToken} = await import('./token-session');
-		await callWithToken(REFRESHER, connectionWith(true), call);
+		const connection = connectionWith(true);
+		row.claimed = true;
+		const answer = callWithToken(REFRESHER, connection, call);
+		setTimeout(() => {
+			row.credential = stored(fresh);
+			row.claimed = false;
+		}, 100);
+
+		expect((await answer).unwrap()).toBe('answer');
+		expect(refresh).not.toHaveBeenCalled();
+		expect(tokensCalledWith()).toEqual(['access-2']);
+	});
+
+	test('refreshes the tokens saved since when they are running out too', async () => {
+		const {callWithToken} = await import('./token-session');
+		await callWithToken(REFRESHER, connectionWith(true, 'refresh-1', {accessToken: 'access-3', refreshToken: 'refresh-3', expiring: true}), call);
 
 		expect(refresh.mock.calls.map(([credential]) => credential.accessToken)).toEqual(['access-3']);
-		expect(updateConnectionCredential).toHaveBeenCalledWith({connectionId: 'conn-1', credential: `enc:${JSON.stringify(fresh)}`, previous: saved});
-	});
-
-	test('a refresh turned down goes on with the tokens another server saved meanwhile', async () => {
-		getConnectionCredential.mockResolvedValueOnce(Ok(null)).mockResolvedValueOnce(Ok(`enc:${JSON.stringify(fresh)}`));
-		refresh.mockResolvedValue(Err(ApiErr.credentialsRejected()));
-		const {callWithToken} = await import('./token-session');
-		expect((await callWithToken(REFRESHER, connectionWith(true), call)).unwrap()).toBe('answer');
-
-		expect(tokensCalledWith()).toEqual(['access-2']);
+		expect(row.credential).toBe(stored(fresh));
 	});
 
 	test('refreshes once when the provider turns the credential down, then gives up', async () => {
@@ -150,7 +149,7 @@ describe('callWithToken', () => {
 		expect(tokensCalledWith()).toEqual(['access-1', 'access-2']);
 		expect(refresh).toHaveBeenCalledTimes(1);
 		// Noted with the refreshed credential, the one turned down, so a sign-in since isn't marked.
-		expect(markCredentialRejected).toHaveBeenCalledWith({connectionId: 'conn-1', credential: `enc:${JSON.stringify(fresh)}`});
+		expect(markCredentialRejected).toHaveBeenCalledWith({connectionId: 'conn-1', credential: stored(fresh)});
 	});
 
 	test('does not refresh again when a just-refreshed credential is turned down', async () => {
@@ -160,19 +159,37 @@ describe('callWithToken', () => {
 
 		expect(refresh).toHaveBeenCalledTimes(1);
 		expect(tokensCalledWith()).toEqual(['access-2']);
-		expect(markCredentialRejected).toHaveBeenCalledWith({connectionId: 'conn-1', credential: `enc:${JSON.stringify(fresh)}`});
+		expect(markCredentialRejected).toHaveBeenCalledWith({connectionId: 'conn-1', credential: stored(fresh)});
+	});
+
+	test('a credential without a refresh token the provider turns down is sent once more as it is, and noted only when turned down again', async () => {
+		call.mockResolvedValueOnce(Err(ApiErr.credentialsRejected()));
+		const {callWithToken} = await import('./token-session');
+		expect((await callWithToken(REFRESHER, connectionWith(false, null), call)).unwrap()).toBe('answer');
+		expect(tokensCalledWith()).toEqual(['access-1', 'access-1']);
+		expect(markCredentialRejected).not.toHaveBeenCalled();
+
+		mock.clearAllMocks();
+		call.mockResolvedValue(Err(ApiErr.credentialsRejected()));
+		const connection = connectionWith(false, null);
+		expect((await callWithToken(REFRESHER, connection, call)).unwrapErr().kind).toBe('credentials_rejected');
+		expect(tokensCalledWith()).toEqual(['access-1', 'access-1']);
+		expect(refresh).not.toHaveBeenCalled();
+		expect(markCredentialRejected).toHaveBeenCalledWith({connectionId: 'conn-1', credential: connection.credential});
 	});
 
 	test('a refresh that fails is the answer, without a call', async () => {
 		refresh.mockResolvedValue(Err(ApiErr.credentialsRejected()));
 		const {callWithToken} = await import('./token-session');
-		const result = await callWithToken(REFRESHER, connectionWith(true), call);
+		const connection = connectionWith(true);
+		const result = await callWithToken(REFRESHER, connection, call);
 
 		expect(result.unwrapErr().kind).toBe('credentials_rejected');
 		expect(call).not.toHaveBeenCalled();
-		expect(updateConnectionCredential).not.toHaveBeenCalled();
-		// The credential is kept, only noted as turned down.
-		expect(markCredentialRejected).toHaveBeenCalledWith({connectionId: 'conn-1', credential: connectionWith(true).credential});
+		// The credential is kept, only noted as turned down, and the refresh let go for another to try.
+		expect(row.credential).toBe(connection.credential);
+		expect(row.claimed).toBe(false);
+		expect(markCredentialRejected).toHaveBeenCalledWith({connectionId: 'conn-1', credential: connection.credential});
 	});
 
 	test('a connection without a credential has to be signed in to', async () => {

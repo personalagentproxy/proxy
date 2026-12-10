@@ -1,6 +1,6 @@
-import {Ok, type Result} from 'ts-results-es';
+import {Err, Ok, type Result} from 'ts-results-es';
 
-import {type ApiError, wrapDb} from '@proxy/utils';
+import {ApiErr, type ApiError, Do, wrapDb} from '@proxy/utils';
 import {BUILT_IN_AGENT_PROVIDER} from '@proxy/utils/agent-providers';
 
 import {db} from '.';
@@ -31,7 +31,7 @@ export type ConnectionRow = {
 };
 
 // Never the credential: only `getConnectionWithCredential`, `listConnectionsWithCredential` and
-// `getConnectionCredential` read it.
+// `claimCredentialRefresh` read it.
 const connectionSelect = {
 	id: true,
 	orgId: true,
@@ -250,16 +250,6 @@ export async function moveConnection(data: {
 	);
 }
 
-/** A connection's encrypted credential as it is now, `null` once the connection is gone. */
-export async function getConnectionCredential(
-	connectionId: string,
-): Promise<Result<string | null, ApiError>> {
-	const row = await wrapDb(() =>
-		db.connection.findUnique({where: {id: connectionId}, select: {credential: true}}),
-	);
-	return row.map((found) => found?.credential ?? null);
-}
-
 /**
  * `credential` is already encrypted; this package never sees it in the clear, and a vault has none.
  * `defaults` are the actions agents get from the start, none when left out; `tools` a custom MCP
@@ -345,24 +335,67 @@ export async function renewConnection(data: {
 	return updated.map(() => undefined);
 }
 
+/** A server's claim on the refresh of a connection's credential: the credential then, and until when it holds. */
+export type CredentialClaim = {credential: string | null; until: Date};
+
 /**
- * Replaces a connection's encrypted credential, as when Granola hands out new tokens, a new one
- * not turned down. With `previous`, only while the credential is still that one, so two servers
- * refreshing at once don't overwrite each other: `Ok(false)` when it had already changed.
+ * Claims the refresh of a connection's credential for `claimMs`, unless another server's claim
+ * holds: the claim, or null while another server's holds; not found once the connection is gone.
+ * A claim holds no database connection, so a provider slow to answer holds none either; it lapses
+ * by itself where the server holding it is gone.
  */
-export async function updateConnectionCredential(data: {
-	connectionId: string;
-	credential: string;
-	previous?: string;
-}): Promise<Result<boolean, ApiError>> {
-	const {connectionId, credential, previous} = data;
-	const where =
-		previous === undefined ? {id: connectionId} : {id: connectionId, credential: previous};
-	return (
-		await wrapDb(() =>
-			db.connection.updateMany({where, data: {credential, credentialRejectedAt: null}}),
-		)
-	).map(({count}) => count > 0);
+export async function claimCredentialRefresh(
+	connectionId: string,
+	claimMs: number,
+): Promise<Result<CredentialClaim | null, ApiError>> {
+	return Do(async ($) => {
+		const claimed = $(
+			await wrapDb(
+				() => db.$queryRaw<CredentialClaim[]>`
+					UPDATE "Connection" SET "credentialRefreshingUntil" = now() + ${claimMs}::int * interval '1 millisecond'
+					WHERE "id" = ${connectionId} AND ("credentialRefreshingUntil" IS NULL OR "credentialRefreshingUntil" < now())
+					RETURNING "credential", "credentialRefreshingUntil" AS "until"`,
+			),
+		);
+		if (claimed[0]) {
+			return claimed[0];
+		}
+		const exists = $(await wrapDb(() => db.connection.count({where: {id: connectionId}})));
+		if (exists === 0) {
+			return $(Err(ApiErr.notFound('connection', connectionId)));
+		}
+		return null;
+	});
+}
+
+/**
+ * Lets a claim on a connection's refresh go, while it is still this one (`until`) rather than
+ * another server's made once it lapsed, saving the refreshed credential, as not turned down, where
+ * there is one: only over `previous`, the credential claimed, so a sign-in made meanwhile isn't
+ * undone.
+ */
+export async function endCredentialRefresh(
+	connectionId: string,
+	until: Date,
+	refreshed: {credential: string; previous: string | null} | null,
+): Promise<Result<void, ApiError>> {
+	const ended = await wrapDb(() =>
+		db.$transaction([
+			...(refreshed
+				? [
+						db.connection.updateMany({
+							where: {id: connectionId, credential: refreshed.previous},
+							data: {credential: refreshed.credential, credentialRejectedAt: null},
+						}),
+					]
+				: []),
+			db.connection.updateMany({
+				where: {id: connectionId, credentialRefreshingUntil: until},
+				data: {credentialRefreshingUntil: null},
+			}),
+		]),
+	);
+	return ended.map(() => undefined);
 }
 
 /**

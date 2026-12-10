@@ -139,6 +139,7 @@ export function movedAccount(
 				: await callWithRefresh(
 						{
 							isExpiring,
+							canRefresh: (signIn) => signIn.refreshToken !== null,
 							refresh: (signIn) =>
 								Do<OAuthCredential, ApiError>(async ($$) => {
 									const refreshed = $$(await refreshMcpTokens(builtIn.server, signIn));

@@ -217,6 +217,10 @@ model Connection {
   // kept, as it holds what signing in again may need: a server's address, a mailbox's settings.
   // Cleared with every new credential.
   credentialRejectedAt DateTime?
+  // Until when a server holds the refresh of the credential's tokens (the api's
+  // `token-session.ts`), so the others wait for what it saves rather than spend the same refresh
+  // token; null, or past where the server holding it is gone, while none does.
+  credentialRefreshingUntil DateTime?
   // A custom MCP server's tools as the server last listed them (`@proxy/integrations`' McpTool),
   // as JSON: what agents can be allowed with it; or, for an integration that passes its server's
   // tools on to agents, those the server last listed. Null for every other integration.
