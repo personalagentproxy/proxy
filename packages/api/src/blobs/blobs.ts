@@ -51,13 +51,14 @@ export function ownerOf(agent: Pick<SignedInAgent, 'orgId' | 'agentId'>): BlobOw
 /**
  * Stores what `body` gives as a new blob of the owner's; refused where it is larger than a file
  * may be. What its source called it is not trusted, an email's sender least: the name is kept as a
- * file's name alone, never a path (`blobName`), and the type only as a media type.
+ * file's name alone, never a path (`blobName`), and the type as what the file holds, by the name's
+ * extension, else as the source called it where that is a media type, else bytes (`mediaType`).
  */
 export function storeBlob(owner: BlobOwner, file: BlobFile, body: ReadableStream<Uint8Array>): Promise<Result<AgentBlob, ApiError>> {
 	return Do(async ($) => {
 		const backend = await blobBackend();
 		const name = blobName(file.name);
-		const type = file.type === null ? null : mediaType('', file.type, 'bytes');
+		const type = mediaType(name ?? '', file.type ?? undefined, 'bytes');
 		const blob = $(await createFileBlob({orgId: owner.orgId, backendId: backend.id, key: newBlobKey(owner.orgId), agentId: owner.agentId, name, type}));
 		const stored = $(await fillBlob(blob, body, maxFileBytes()));
 		return {...blob, size: stored.size, sha256: stored.sha256};
