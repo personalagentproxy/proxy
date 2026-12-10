@@ -6,7 +6,7 @@ import {listMemberNames} from '@proxy/db/organization';
 import type {Connection} from '@proxy/contracts/connections';
 
 import {integrationOf, isBuiltIn} from '../utils/connection-actions';
-import {needsSignIn, unavailableActions} from './unavailable';
+import {connectionGrant, needsSignIn} from './unavailable';
 
 type StoredConnectionRow = ConnectionRow & {credential: string | null};
 
@@ -35,7 +35,7 @@ function toConnection(row: StoredConnectionRow, names: Names): Connection {
 		defaults: actions.map((action) => action.id).filter((id) => row.defaults.some((stored) => stored.actionId === id)),
 		tools: integration?.mcpTools ?? null,
 		name: row.name,
-		unavailable: unavailableActions(row),
+		...connectionGrant(row),
 		signInNeeded: needsSignIn(row),
 	};
 }

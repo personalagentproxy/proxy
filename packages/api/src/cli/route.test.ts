@@ -58,8 +58,8 @@ mock.module('../observability/log', () => ({
 }));
 
 const signedIn = {agentId: 'agent-1', orgId: 'org-1', ownerUserId: 'user-1', providerId: 'claude', name: 'Claude', orgSlug: 'org-1', experiments: []};
-const mailbox = {id: 'mail-1', integrationId: 'email', account: 'alex@example.com', shared: false, actions: ['read'], tools: null, name: null};
-const sandboxes = {id: 'sandboxes-1', integrationId: 'sandbox', account: 'Alex’s Workspace', shared: false, actions: ['read', 'run'], tools: [], name: null};
+const mailbox = {id: 'mail-1', integrationId: 'email', account: 'alex@example.com', shared: false, actions: ['read'], tools: null, name: null, notGranted: {}};
+const sandboxes = {id: 'sandboxes-1', integrationId: 'sandbox', account: 'Alex’s Workspace', shared: false, actions: ['read', 'run'], tools: [], name: null, notGranted: {}};
 const sandbox = {
 	id: 'sandbox-1',
 	orgId: 'org-1',

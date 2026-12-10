@@ -1,18 +1,16 @@
 import {Err, Ok, type Result} from 'ts-results-es';
+import {z} from 'zod';
 
 import {ApiErr, type ApiError} from '@proxy/utils';
 import {findIntegration, type Integration} from '@proxy/integrations';
+import type {PartsReached} from '@proxy/contracts/connections';
 
+import {log, serializeError} from '../observability/log';
+import {readStoredJson} from '../utils/stored-json';
 import type {StoredConnection} from './integration';
 import {apiIntegration} from './integrations';
 
-/**
- * The actions a connection's sign-in didn't cover, which no default or agent setting turns on: its
- * module's `unavailableActions`, as Google's consent screen lets a person untick some of what is
- * asked for, so its connections keep what Google granted. Every other integration's sign-in covers
- * all its actions. A connection without a credential, as one moved over from a custom MCP server
- * that had none of the integration's (`take-over-custom.ts`), covers none until it is signed in to.
- */
+/** What a connection's sign-in didn't grant, from the scopes its credential keeps and its integration's `actionScopes`. */
 
 /**
  * Whether the connection needs signing in to: it has no sign-in at all, as one moved over from a
@@ -26,12 +24,58 @@ export function needsSignIn(connection: StoredConnection): boolean {
 	return connection.credential === null || connection.credentialRejectedAt !== null;
 }
 
+// An API key (`auth: 'token'`) keeps no scopes: it allows whatever it was made with.
+const grantSchema = z.object({auth: z.string().optional(), scopes: z.array(z.string()).optional()});
+
+/** What a connection's sign-in didn't grant, read once from its credential. */
+export type ConnectionGrant = {
+	// The actions it covers nothing of, in the catalog's order.
+	unavailable: string[];
+	// What the other actions reach, where only in part: `{"write": {"only": ["DNS"]}}`; null where
+	// what a sign-in granted wasn't kept, so it may need signing in again.
+	notGranted: Record<string, PartsReached> | null;
+};
+
+/** What the connection's sign-in didn't grant; nothing is covered by a credential that can't be read, as after a change of `ENCRYPTION_KEY`. */
+export function connectionGrant(connection: StoredConnection): ConnectionGrant {
+	const actionIds = findIntegration(connection.integrationId)?.actions.map((action) => action.id) ?? [];
+	if (needsSignIn(connection)) {
+		return {unavailable: actionIds, notGranted: {}};
+	}
+	const actionScopes = apiIntegration(connection.integrationId)?.actionScopes;
+	if (!actionScopes || connection.credential === null) {
+		return {unavailable: [], notGranted: {}};
+	}
+	const grant = readStoredJson(connection.credential, grantSchema);
+	if (grant.isErr()) {
+		log.warn('A credential could not be read', {connectionId: connection.id, ...('cause' in grant.error ? serializeError(grant.error.cause) : {})});
+		return {unavailable: actionIds, notGranted: {}};
+	}
+	const {auth, scopes} = grant.value;
+	if (scopes === undefined) {
+		return {unavailable: [], notGranted: auth === 'token' ? {} : null};
+	}
+	const allows = (ways: string[][]) => ways.some((way) => way.every((scope) => scopes.includes(scope)));
+	const unavailable: string[] = [];
+	const notGranted: Record<string, PartsReached> = {};
+	for (const actionId of actionIds) {
+		const parts = actionScopes[actionId] ?? {};
+		const missing = Object.keys(parts).filter((part) => !allows(parts[part] ?? []));
+		const reached = Object.keys(parts).filter((part) => !missing.includes(part));
+		if (missing.length === Object.keys(parts).length) {
+			unavailable.push(actionId);
+			continue;
+		}
+		if (missing.length > 0) {
+			notGranted[actionId] = reached.length < missing.length ? {only: reached} : {not: missing};
+		}
+	}
+	return {unavailable, notGranted};
+}
+
 /** The connection's actions its sign-in didn't cover, in the catalog's order. */
 export function unavailableActions(connection: StoredConnection): string[] {
-	if (needsSignIn(connection)) {
-		return findIntegration(connection.integrationId)?.actions.map((action) => action.id) ?? [];
-	}
-	return apiIntegration(connection.integrationId)?.unavailableActions?.(connection) ?? [];
+	return connectionGrant(connection).unavailable;
 }
 
 /**

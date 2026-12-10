@@ -34,7 +34,7 @@ import {apiIntegration} from '../connections/integrations';
 import {callServerTool, guardedActions, listsServerTools} from '../connections/mcp/server-tools';
 import {toolMetrics} from '../observability/metrics';
 import {noteRejectedSignIn} from '../connections/rejected-sign-in';
-import {needsSignIn, signInNeededError, unavailableActions, unavailableError} from '../connections/unavailable';
+import {connectionGrant, type ConnectionGrant, needsSignIn, signInNeededError, unavailableActions, unavailableError} from '../connections/unavailable';
 import {isRecordStore, type Connector, type DataRecord, type RecordStore, type RecordTarget, type RecordValues} from '../records/connector';
 import {connectorFor} from '../records/connectors';
 import {parseRecordValues} from '../records/record-values';
@@ -47,6 +47,7 @@ import {ensureBrowserProfile} from '../native/browser/profiles';
 import {offeredHere} from '../connections/offered';
 import type {NativeToolRun} from '../native/tool';
 import {requireOpenTask} from './tasks';
+import {notGrantedText} from './summaries';
 import {isPlainObject, parseToolParams} from './tool-params';
 
 /**
@@ -116,7 +117,8 @@ export function listAgentConnections(signedIn: SignedInAgent): Promise<Result<z.
 			if (!integration || !offered(integration)) {
 				return [];
 			}
-			const actions = actionsOf(agent, connection, integration, unavailableActions(connection));
+			const {unavailable, notGranted} = connectionGrant(connection);
+			const actions = actionsOf(agent, connection, integration, unavailable);
 			const signInNeeded = needsSignIn(connection);
 			// What its settings give the agent, as they would once it is signed in to again.
 			const usableOnceSignedIn = signInNeeded && actionsOf(agent, connection, integration, []).length > 0;
@@ -131,6 +133,7 @@ export function listAgentConnections(signedIn: SignedInAgent): Promise<Result<z.
 					shared: connection.sharedWithEveryone || connection.shares.length > 0,
 					actions,
 					name: connection.name,
+					notGranted,
 					signInNeeded,
 				},
 			];
@@ -163,12 +166,21 @@ export function listAgentTools(signedIn: SignedInAgent, connectionId: string): P
 	});
 }
 
+// A tool's description, with what of its action the connection's sign-in didn't grant.
+function describedForConnection(tool: Tool, integration: Integration, notGranted: ConnectionGrant['notGranted']): Tool {
+	const said = notGrantedText(integration, notGranted, [tool.action]);
+	if (said === '') {
+		return tool;
+	}
+	return {...tool, description: `${tool.description} For this connection, ${said}.`};
+}
+
 function agentTools(agent: AgentRow, connection: ConnectionRow & {credential: string | null}, integration: Integration): AgentTool[] {
-	const unavailable = unavailableActions(connection);
+	const {unavailable, notGranted} = connectionGrant(connection);
 	const actions = actionsOf(agent, connection, integration, unavailable);
 	return integrationTools(integration).map((tool) => {
 		const missing = missingAction(tool, actions);
-		return {tool, off: missing === undefined ? null : offReason(integration, agent, connection, unavailable, missing)};
+		return {tool: describedForConnection(tool, integration, notGranted), off: missing === undefined ? null : offReason(integration, agent, connection, unavailable, missing)};
 	});
 }
 

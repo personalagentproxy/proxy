@@ -31,7 +31,14 @@ import {SandboxList} from '@/components/sandbox-list';
 import {SuccessLine} from '@/components/success-line';
 import {VaultEntries} from '@/components/vault-entries';
 import {VaultSecrets} from '@/components/vault-secrets';
-import {connectionTitle, defaultActions, integrationOf, ownSettings, reaches} from '@/lib/access';
+import {
+	connectionTitle,
+	defaultActions,
+	grantedInPart,
+	integrationOf,
+	ownSettings,
+	reaches,
+} from '@/lib/access';
 import {useHuman} from '@/hooks/use-human';
 import {reachedRepositories} from '@/lib/github';
 import {useLoaded} from '@/hooks/use-loaded';
@@ -158,15 +165,16 @@ function ConnectionDetail() {
 				verb: 'Disconnect',
 				description: `Agents lose access to ${connection.account} at once, and the access you gave them here is forgotten. You can connect it again later.`,
 			};
-	// Why the connection can be signed in to again from here: its sign-in left actions out, it has
-	// none, or its integration says nothing of who signed in, so only this page renews it.
+	// Why the connection can be signed in to again from here, if it can.
 	const renewReason = connection.signInNeeded
 		? 'needed'
-		: connection.unavailable.length > 0
+		: connection.unavailable.length > 0 || grantedInPart(connection)
 			? 'unavailable'
-			: integration.anonymous
-				? 'renew'
-				: null;
+			: connection.notGranted === null
+				? 'unknown'
+				: integration.anonymous
+					? 'renew'
+					: null;
 	const renew =
 		renewReason === null || !mayChange
 			? null
@@ -318,6 +326,7 @@ function ConnectionDetail() {
 							agents={columns}
 							unavailable={connection.unavailable}
 							signInNeeded={connection.signInNeeded}
+							notGranted={connection.notGranted}
 							mayChangeDefaults={mayChange}
 							all
 							onChangeDefaults={async (actions) => {
@@ -331,7 +340,7 @@ function ConnectionDetail() {
 								await reload();
 							}}
 						/>
-						{renew && (renewReason === 'renew' || renewReason === 'unavailable') && (
+						{renew && renewReason !== null && renewReason !== 'needed' && (
 							<SignInAgain
 								href={renew}
 								reason={renewReason}

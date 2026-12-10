@@ -6,6 +6,8 @@ import {ApiErr, type ApiError, Do} from '@proxy/utils';
 import {callMcpTool, parseToolJson} from '../mcp/mcp-client';
 import type {ProviderAccount} from '../mcp/built-in';
 import type {McpServer} from '../mcp/mcp-oauth';
+import {cloudflareToolError} from './errors';
+import {CLOUDFLARE_SCOPES} from './scopes';
 
 /**
  * Cloudflare's MCP server, which reaches all of Cloudflare's API with two tools that run code:
@@ -22,61 +24,6 @@ import type {McpServer} from '../mcp/mcp-oauth';
 
 const BASE = 'https://mcp.cloudflare.com';
 
-// What a sign-in asks for, which Cloudflare's sign-in page starts from and the person can narrow or
-// widen there: who signed in and their accounts, refresh tokens, and reading and writing zones,
-// DNS, analytics, caching, certificates and the developer platform. A request beyond them is
-// turned down, naming the permission it needs, until the person signs in again granting it.
-const SCOPES = [
-	'user:read',
-	'account:read',
-	'offline_access',
-	'zone.read',
-	'zone.write',
-	'zone-settings.read',
-	'zone-settings.write',
-	'dns.read',
-	'dns.write',
-	'analytics.read',
-	'account-analytics.read',
-	'cache.purge',
-	'cache-settings.read',
-	'cache-settings.write',
-	'ssl-and-certificates.read',
-	'ssl-and-certificates.write',
-	'page-rules.read',
-	'page-rules.write',
-	'zone-waf.read',
-	'zone-waf.write',
-	'workers-scripts.read',
-	'workers-scripts.write',
-	'workers-routes.read',
-	'workers-routes.write',
-	'workers-tail.read',
-	'workers-observability.read',
-	'workers-kv-storage.read',
-	'workers-kv-storage.write',
-	'workers-r2.read',
-	'workers-r2.write',
-	'd1.read',
-	'd1.write',
-	'page.read',
-	'page.write',
-	'queues.read',
-	'queues.write',
-	'query-cache.read',
-	'query-cache.write',
-	'vectorize.read',
-	'vectorize.write',
-	'ai.read',
-	'ai.write',
-	'workers-ci.read',
-	'workers-ci.write',
-	'containers.read',
-	'containers.write',
-];
-
-const ERROR_PREFIX = /^Error:\s*/;
-
 export const CLOUDFLARE: McpServer = {
 	name: 'Cloudflare',
 	url: `${BASE}/mcp?truncateToolResult=false`,
@@ -85,10 +32,11 @@ export const CLOUDFLARE: McpServer = {
 	registerUrl: `${BASE}/register`,
 	authorizeUrl: `${BASE}/authorize`,
 	tokenUrl: `${BASE}/token`,
-	scope: SCOPES.join(' '),
+	// What a sign-in asks for, which the person can narrow on Cloudflare's page (`scopes.ts`).
+	scope: CLOUDFLARE_SCOPES.join(' '),
 	// Everything a request fails with, Cloudflare's errors and what permission it needed, is for the
 	// model to act on; a token Cloudflare turns down fails at the door instead.
-	toolError: (text) => ApiErr.validationError(`Cloudflare turned it down: ${text.trim().replace(ERROR_PREFIX, '') || 'it didn’t say why'}`),
+	toolError: cloudflareToolError,
 };
 
 // Who a credential is: a user, by their email, for a sign-in or a user's token; an account, by its
@@ -117,18 +65,15 @@ export type CloudflareRequest = {method: string; path: string; body?: Json};
 
 /**
  * The function `execute` runs for one request: it sends the request as it is, `{account_id}` in
- * its path the account the call is for, and returns Cloudflare's answer. A path with
- * `{account_id}`, where the sign-in or token has several accounts and none was named, fails asking
- * for one. Everything the request says is written in as JSON, so nothing of it runs as code.
+ * its path the account the call is for, and returns Cloudflare's answer. `accountId` throws where
+ * none was named and there are several, so it is read only for a path with `{account_id}`.
+ * Everything the request says is written in as JSON, so nothing of it runs as code.
  */
 export function requestCode(request: CloudflareRequest): string {
 	return [
 		'async () => {',
 		`\tconst request = ${JSON.stringify(request)};`,
-		"\tif (request.path.includes('{account_id}') && !accountId) {",
-		"\t\tthrow new Error('The connection has several accounts: give the Account ID of the one {account_id} is for');",
-		'\t}',
-		"\tconst path = request.path.replaceAll('{account_id}', accountId);",
+		"\tconst path = request.path.includes('{account_id}') ? request.path.replaceAll('{account_id}', accountId) : request.path;",
 		'\treturn cloudflare.request({...request, path});',
 		'}',
 	].join('\n');

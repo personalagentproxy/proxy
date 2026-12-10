@@ -2,7 +2,7 @@ import {describe, expect, test} from 'bun:test';
 
 import {maskSecrets, pickSecret, secretEnv} from './secret-values';
 
-const own = {id: 'vault-1', integrationId: 'vault', account: 'Acme', shared: false, actions: ['useSecrets'], name: null, signInNeeded: false};
+const own = {id: 'vault-1', integrationId: 'vault', account: 'Acme', shared: false, actions: ['useSecrets'], name: null, notGranted: {}, signInNeeded: false};
 const work = {...own, id: 'vault-2', name: 'Work', shared: true};
 
 describe('pickSecret', () => {

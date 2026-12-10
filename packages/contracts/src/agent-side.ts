@@ -2,6 +2,7 @@ import {z} from 'zod';
 
 import {jsonValueSchema} from '@proxy/utils/harness';
 
+import {partsReachedSchema} from './connections';
 import {dataRecordSchema, type RecordPage} from './records';
 
 /**
@@ -21,6 +22,8 @@ export const agentConnectionSchema = z.object({
 	actions: z.array(z.string()),
 	/** What the person called the connection, where they named it. */
 	name: z.string().nullable(),
+	/** As `connectionSchema`'s. */
+	notGranted: z.record(z.string(), partsReachedSchema).nullable(),
 	/**
 	 * The connection has no sign-in, as when its service turned the one it had down: nothing can
 	 * be done with it, and nothing is asked of the service, until it is signed in to again. Listed

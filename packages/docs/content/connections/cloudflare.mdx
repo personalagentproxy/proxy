@@ -55,8 +55,14 @@ A path's `{account_id}` stands for the account the sign-in or token has, or, whe
 the one the agent names. Request bodies are JSON, so uploading a Worker's script, which Cloudflare
 takes as a multipart form, isn't possible.
 
+A connection keeps what its sign-in was granted. One that may change no product can't be given
+Create and change or Delete; one that may change some products and not others says under each
+action on the connection's page which it reaches, or which it doesn't, whichever are fewer, and
+agents are told, so they don't plan what Cloudflare will turn down. A token's permissions aren't
+known to Personal Agent Proxy.
+
 A request beyond the permissions granted fails with the permission it needs. To grant it, open the
-connection and choose **Sign in** again, adding it on Cloudflare's page, or give the connection a
+connection and choose **Sign in again**, adding it on Cloudflare's page, or give the connection a
 token that has it.
 
 ## Moving from a custom MCP server
@@ -64,4 +70,7 @@ token that has it.
 A [custom MCP server](/connections/custom-mcp) connection to `https://mcp.cloudflare.com/mcp`
 becomes a Cloudflare connection the next time Personal Agent Proxy starts, keeping its name, its
 agents and its activity, and its sign-in or token. Its `execute` tool ran any code, so an agent
-allowed it keeps Read, Create and change, and Delete; one that wasn't gets none of them.
+allowed it keeps Read, Create and change, and Delete; one that wasn't gets none of them. A sign-in
+made for the custom server asked only for who signed in and their accounts, so it can change
+nothing until it is signed in to again; where what it was granted wasn't kept, the connection's page
+says it may need signing in again.

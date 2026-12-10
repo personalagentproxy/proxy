@@ -8,6 +8,30 @@ import {z} from 'zod';
  * one.
  */
 
+/** The parts of the provider an action reaches (`only`), or all but (`not`). */
+export const partsReachedSchema = z.union([
+	z.object({only: z.array(z.string())}),
+	z.object({not: z.array(z.string())}),
+]);
+
+export type PartsReached = z.infer<typeof partsReachedSchema>;
+
+// "A, B and C".
+function andList(values: string[]): string {
+	if (values.length < 2) {
+		return values.join('');
+	}
+	return `${values.slice(0, -1).join(', ')} and ${values.at(-1)}`;
+}
+
+/** "only for DNS, Zone and Cache Purge", "not for Workers Scripts and D1". */
+export function partsReachedText(reached: PartsReached): string {
+	if ('only' in reached) {
+		return `only for ${andList(reached.only)}`;
+	}
+	return `not for ${andList(reached.not)}`;
+}
+
 export const connectionSchema = z.object({
 	id: z.string(),
 	/** The organization it is in. */
@@ -49,6 +73,12 @@ export const connectionSchema = z.object({
 	 * until the person signs in again and allows them.
 	 */
 	unavailable: z.array(z.string()),
+	/**
+	 * For each action the sign-in covers only in part, by action id, the parts of the provider it
+	 * reaches or those it doesn't, whichever are fewer: `{"write": {"only": ["DNS"]}}`. Null where
+	 * what the sign-in granted wasn't kept.
+	 */
+	notGranted: z.record(z.string(), partsReachedSchema).nullable(),
 	/**
 	 * The connection has no sign-in at all, as one moved over from a custom MCP server may not:
 	 * every action is unavailable until the person signs in.

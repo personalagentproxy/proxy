@@ -2,12 +2,21 @@ import {describe, expect, test} from 'bun:test';
 
 import {CLOUDFLARE, endpointsCode, findEndpoints, isGraphqlPath, requestCode, requestPath, type ApiSpec, type CloudflareRequest} from './cloudflare-mcp';
 
-// Runs the code sent to `execute` as Cloudflare's sandbox would, with its `cloudflare` and `accountId`.
+// Runs the code sent to `execute` as Cloudflare's sandbox would, with its `cloudflare` and its
+// `accountId`, which throws where no account was named and there are several.
 async function execute(code: string, accountId: string | undefined) {
 	const sent: CloudflareRequest[] = [];
 	const cloudflare = {request: async (request: CloudflareRequest) => (sent.push(request), {success: true, result: []})};
-	const run = new Function('cloudflare', 'accountId', `return (${code})();`);
-	return {answer: await run(cloudflare, accountId), sent};
+	const sandbox = {
+		get accountId() {
+			if (accountId === undefined) {
+				throw new Error("No account selected. Pass account_id with one of this session's accounts:\n- acc-1 (Example Co)");
+			}
+			return accountId;
+		},
+	};
+	const run = new Function('cloudflare', 'sandbox', `with (sandbox) { return (${code})(); }`);
+	return {answer: await run(cloudflare, sandbox), sent};
 }
 
 const SPEC: ApiSpec = {
@@ -41,9 +50,9 @@ describe('requestCode', () => {
 		expect(sent).toEqual([{method: 'GET', path: '/zones?name=example.com'}]);
 	});
 
-	test('a path for one account fails asking for it, where none was named and there are several', async () => {
+	test('a path for one account fails as the sandbox says, where none was named and there are several', async () => {
 		const code = requestCode({method: 'GET', path: '/accounts/{account_id}/workers/scripts'});
-		await expect(execute(code, undefined)).rejects.toThrow('give the Account ID');
+		await expect(execute(code, undefined)).rejects.toThrow('No account selected');
 	});
 
 	test('nothing a request says runs as code', async () => {
@@ -106,4 +115,29 @@ test('isGraphqlPath', () => {
 test("a failed request is Cloudflare's words, for the model", () => {
 	const error = CLOUDFLARE.toolError?.('Error: Cloudflare API error: GET /zones/z1 returned HTTP 404: 7003: Could not route to /zones/z1');
 	expect(error).toMatchObject({kind: 'validation_error', message: 'Cloudflare turned it down: Cloudflare API error: GET /zones/z1 returned HTTP 404: 7003: Could not route to /zones/z1'});
+});
+
+describe('a refusal only signing in again fixes is told in our words', () => {
+	const told = (text: string) => {
+		const error = CLOUDFLARE.toolError?.(text);
+		return error && 'message' in error ? error.message : '';
+	};
+
+	test('a scope the sign-in lacks, naming those Cloudflare said would do', () => {
+		expect(
+			told(
+				'Error: Cloudflare API error: PUT /accounts/acc-1/workers/scripts/hello returned HTTP 403: Authentication error\n\nThis connection was not granted a scope this endpoint accepts. Reconnect and grant one of: `workers-scripts.write` (Workers Scripts Write), `workers-ci.write` (Workers CI Write).',
+			),
+		).toBe(
+			'Cloudflare turned it down: the connection’s sign-in wasn’t granted any of `workers-scripts.write`, `workers-ci.write`, one of which this request needs. To allow it, whoever connected Cloudflare can sign in to it again on the connection’s page in Personal Agent Proxy, granting one on Cloudflare’s page. Trying again won’t help until then.',
+		);
+	});
+
+	test('an account not given, or not selected at sign-in, with those that were', () => {
+		const said = told("The request's account acc-9 is not one of this session's accounts. Use one of these, or pass it as account_id and use `accountId` in the path:\n- acc-1 (Example Co)");
+
+		expect(said).toStartWith('Cloudflare turned it down: the request names no account, or one not selected when the connection was signed in to. Give the account’s id as account');
+		expect(said).toContain('The accounts selected:\n- acc-1 (Example Co)\n\nTo use another account, whoever connected Cloudflare can sign in to it again');
+		expect(told('No account selected: this token has access to 3 accounts. Call GET /accounts to discover available accounts.')).not.toContain('The accounts selected');
+	});
 });

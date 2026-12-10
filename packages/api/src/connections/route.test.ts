@@ -78,10 +78,10 @@ mock.module('@proxy/db/own-connection', () => ({createMissingOwnConnection}));
 
 // Of the integrations' modules, what Google and Plaid undo at the provider and Google's partial consent.
 const {REVOKE_GOOGLE} = await import('./google/revoke');
-const {unavailableGoogleConnectionActions} = await import('./google/unavailable');
+const {GOOGLE_ACTION_SCOPES} = await import('./google/scopes');
 const {REMOVE_PLAID_ITEM} = await import('./plaid/revoke');
 const integrations = [
-	{id: 'google', connectors: {}, revoke: REVOKE_GOOGLE, unavailableActions: unavailableGoogleConnectionActions},
+	{id: 'google', connectors: {}, revoke: REVOKE_GOOGLE, actionScopes: GOOGLE_ACTION_SCOPES},
 	{id: 'plaid', connectors: {}, revoke: REMOVE_PLAID_ITEM},
 ];
 
@@ -200,6 +200,7 @@ describe('handleListConnectionsRoute', () => {
 			tools: null,
 			name: null,
 			unavailable: ['readFiles', 'createFiles', 'editFiles', 'trashFiles'],
+			notGranted: {},
 			signInNeeded: false,
 		});
 	});

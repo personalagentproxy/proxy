@@ -66,6 +66,9 @@ export type Command = {
 	tried: string;
 	// Changes nothing, as running a read-only query doesn't: an MCP client may run it as a read.
 	readOnly?: true;
+	// For a `new` command, the fields' options and descriptions where they differ, as reading a
+	// Cloudflare request takes only GET.
+	fields?: Partial<Record<string, Pick<Field, 'options' | 'description'>>>;
 };
 
 export type Collection = {

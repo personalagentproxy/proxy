@@ -209,6 +209,7 @@ describe('handleConnectCustomMcpRoute', () => {
 				tools: [search, publish],
 				name: 'Docs',
 				unavailable: [],
+				notGranted: {},
 				signInNeeded: false,
 			},
 		});

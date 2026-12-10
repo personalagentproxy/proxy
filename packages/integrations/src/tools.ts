@@ -6,7 +6,7 @@ import {
 	type McpInputSchema,
 	type McpTool,
 } from './mcp-tools';
-import type {Action, Collection, Condition, Field, Integration} from './types';
+import type {Action, Collection, Command, Condition, Field, Integration} from './types';
 
 // What an agent can do with a connection, as tools: listing and opening each collection's
 // records, writing them, and each command, generated from the catalog; and the integration's own
@@ -125,12 +125,13 @@ function objectSchema(
 function valueProperties(
 	integration: Integration,
 	collection: Collection,
+	overrides: Command['fields'] = {},
 ): Record<string, JsonSchemaProperty> {
 	return Object.fromEntries(
 		collection.fields
 			.filter((field) => !field.system)
 			.map((field) => {
-				const property = fieldProperty(field);
+				const property = fieldProperty({...field, ...overrides[field.key]});
 				const needed = integration.actions.find((action) => action.id === field.action);
 				if (!needed) {
 					return [field.key, property];
@@ -284,7 +285,7 @@ function collectionTools(integration: Integration, collection: Collection): Coll
 					description:
 						command.description ??
 						`${command.label} a new ${collection.singular} from the fields given, without saving it first.${what}`,
-					inputSchema: objectSchema(valueProperties(integration, collection)),
+					inputSchema: objectSchema(valueProperties(integration, collection, command.fields)),
 					readOnly: command.readOnly,
 					...(command.requires ? {requires: command.requires} : {}),
 				});

@@ -29,6 +29,7 @@ mock.module('@proxy/db/connection', () => ({
 }));
 mock.module('../connections/unavailable', () => ({
 	needsSignIn: mock(),
+	connectionGrant: () => ({unavailable: [], notGranted: {}}),
 	unavailableActions,
 	unavailableError: (_integration: unknown, actionId: string) => ({kind: 'validation_error', statusCode: 400, message: `not allowed: ${actionId}`}),
 }));

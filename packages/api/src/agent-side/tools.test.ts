@@ -88,13 +88,17 @@ function textContent(text: string) {
 
 // Of the integrations' modules, Google's partial consent, read from its credential, and Notion's
 // and Linear's servers, with the guards on Notion's tools.
-const {unavailableGoogleConnectionActions} = await import('../connections/google/unavailable');
+const {GOOGLE_ACTION_SCOPES} = await import('../connections/google/scopes');
+const {CLOUDFLARE_ACTION_SCOPES, CLOUDFLARE_SCOPES} = await import('../connections/cloudflare/scopes');
 const {NOTION_MCP} = await import('../connections/notion/built-in');
 const {LINEAR_MCP} = await import('../connections/linear/built-in');
 
 const apiIntegration = mock((id: string): unknown => {
 	if (id === 'google') {
-		return {id, connectors: {}, unavailableActions: unavailableGoogleConnectionActions};
+		return {id, connectors: {}, actionScopes: GOOGLE_ACTION_SCOPES};
+	}
+	if (id === 'cloudflare') {
+		return {id, connectors: {}, actionScopes: CLOUDFLARE_ACTION_SCOPES};
 	}
 	if (id === 'notion') {
 		return {id, connectors: {}, builtInMcp: NOTION_MCP};
@@ -245,7 +249,7 @@ describe('listAgentConnections', () => {
 
 		expect(result.unwrap()).toEqual({
 			agent: {id: 'agent-1', providerId: 'dot', name: 'Dots'},
-			connections: [{id: 'vault-1', integrationId: 'vault', account: "Alex's Workspace", shared: false, actions: ['readEntries', 'writeEntries'], name: null, signInNeeded: false}],
+			connections: [{id: 'vault-1', integrationId: 'vault', account: "Alex's Workspace", shared: false, actions: ['readEntries', 'writeEntries'], name: null, notGranted: {}, signInNeeded: false}],
 		});
 	});
 
@@ -254,8 +258,8 @@ describe('listAgentConnections', () => {
 		const {listAgentConnections} = await import('./tools');
 
 		expect((await listAgentConnections(signedIn)).unwrap().connections).toEqual([
-			{id: 'vault-1', integrationId: 'vault', account: "Alex's Workspace", shared: false, actions: ['readEntries', 'writeEntries'], name: null, signInNeeded: false},
-			{id: 'notion-1', integrationId: 'notion', account: 'alex@example.com · Acme', shared: false, actions: [], name: null, signInNeeded: true},
+			{id: 'vault-1', integrationId: 'vault', account: "Alex's Workspace", shared: false, actions: ['readEntries', 'writeEntries'], name: null, notGranted: {}, signInNeeded: false},
+			{id: 'notion-1', integrationId: 'notion', account: 'alex@example.com · Acme', shared: false, actions: [], name: null, notGranted: {}, signInNeeded: true},
 		]);
 	});
 
@@ -365,6 +369,52 @@ describe("actions the connection's sign-in didn't cover", () => {
 			kind: 'forbidden',
 			message: `“Read files” isn’t turned on for you with Google (${googleConnection.account}), so nothing was sent. Ask the person to turn it on under Permissions at https://app.example.com/org-1/agents/agent-1?tab=permissions, rather than working around it.`,
 		});
+	});
+});
+
+describe('parts of an action the sign-in didn’t grant', () => {
+	// Reads and changes by default, signed in without changing Workers Scripts, or before its scopes were kept.
+	const cloudflareConnection = (scopes?: string[]) => ({
+		...googleConnection,
+		id: 'cloudflare-1',
+		integrationId: 'cloudflare',
+		defaults: [{actionId: 'read'}, {actionId: 'write'}],
+		credential: `enc:${JSON.stringify({auth: 'oauth', clientId: 'client-1', accessToken: 'access-1', refreshToken: null, expiresAt: null, ...(scopes ? {scopes} : {})})}`,
+	});
+	const withoutScripts = cloudflareConnection(CLOUDFLARE_SCOPES.filter((scope) => scope !== 'workers-scripts.write'));
+
+	test('are what the agent is told it can’t do beside the actions it lacks', async () => {
+		listConnectionsWithCredential.mockResolvedValue(Ok([withoutScripts]));
+
+		const {listAgentConnections} = await import('./tools');
+		const {connectionSummary} = await import('./summaries');
+		const [connection] = (await listAgentConnections(signedIn)).unwrap().connections;
+
+		expect(connection?.notGranted).toEqual({write: {not: ['Workers Scripts']}, delete: {not: ['Workers Scripts']}});
+		expect(connection && connectionSummary(connection).off).toBe(
+			'Delete; the sign-in was granted Create and change (not for Workers Scripts): a request beyond that is turned down until whoever connected it signs in again granting it',
+		);
+	});
+
+	test('are in the description of the tools of those actions', async () => {
+		loadConnection.mockResolvedValue(Ok({connection: withoutScripts, integration: integration('cloudflare')}));
+
+		const {listAgentTools} = await import('./tools');
+		const tools = (await listAgentTools(signedIn, 'cloudflare-1')).unwrap();
+
+		expect(tools.find(({tool}) => tool.name === 'requests_send')?.tool.description).toEndWith(
+			'For this connection, the sign-in was granted Create and change (not for Workers Scripts): a request beyond that is turned down until whoever connected it signs in again granting it.',
+		);
+		expect(tools.find(({tool}) => tool.name === 'requests_read')?.tool.description).not.toContain('For this connection');
+	});
+
+	test('where what the sign-in granted isn’t known, each tool says so', async () => {
+		loadConnection.mockResolvedValue(Ok({connection: cloudflareConnection(), integration: integration('cloudflare')}));
+
+		const {listAgentTools} = await import('./tools');
+		const tools = (await listAgentTools(signedIn, 'cloudflare-1')).unwrap();
+
+		expect(tools.find(({tool}) => tool.name === 'requests_send')?.tool.description).toContain('For this connection, what the sign-in granted isn’t known');
 	});
 });
 
@@ -845,7 +895,7 @@ describe('custom MCP servers', () => {
 		const {listAgentConnections, listAgentTools} = await import('./tools');
 
 		expect((await listAgentConnections(signedIn)).unwrap().connections).toEqual([
-			{id: 'mcp-1', integrationId: 'mcp', account: 'mcp.example.com/mcp', shared: false, actions: ['search_docs'], name: null, signInNeeded: false},
+			{id: 'mcp-1', integrationId: 'mcp', account: 'mcp.example.com/mcp', shared: false, actions: ['search_docs'], name: null, notGranted: {}, signInNeeded: false},
 		]);
 		expect(
 			(await listAgentTools(signedIn, 'mcp-1'))
@@ -1362,7 +1412,7 @@ describe('a browser profile’s tools', () => {
 		const {listAgentConnections} = await import('./tools');
 
 		expect((await listAgentConnections(withProfiles)).unwrap().connections).toEqual([
-			{id: 'profile-1', integrationId: 'browser', account: 'Acme', shared: false, actions: ['read', 'act'], name: null, signInNeeded: false},
+			{id: 'profile-1', integrationId: 'browser', account: 'Acme', shared: false, actions: ['read', 'act'], name: null, notGranted: {}, signInNeeded: false},
 		]);
 	});
 

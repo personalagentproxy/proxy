@@ -429,6 +429,7 @@ function ConnectionsAccess({
 									agents={[{agent, own, mayChange: mayChange(connection)}]}
 									unavailable={connection.unavailable}
 									signInNeeded={connection.signInNeeded}
+									notGranted={connection.notGranted}
 									mayChangeDefaults={setsDefaults(connection)}
 									onChangeDefaults={(changes) => onChangeDefaults(connection.id, changes)}
 									onChangeAgent={(_agentId, changes) => onChange(connection.id, changes)}

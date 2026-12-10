@@ -188,11 +188,12 @@ describe('movedRun', () => {
 });
 
 describe('movedCredential', () => {
-	test("keeps a sign-in to the integration's own server, whatever the query of the address", () => {
+	test("keeps a sign-in to the integration's own server, whatever the query of the address, and the scopes it was granted", () => {
 		expect(movedCredential(EXA_MCP, {...EXA_SIGN_IN, url: 'https://mcp.exa.ai/mcp?tools=web_search_exa'})).toEqual({
 			kind: 'moved',
 			credential: {auth: 'oauth', clientId: 'client-1', accessToken: 'access-1', refreshToken: 'refresh-1', expiresAt: null},
 		});
+		expect(movedCredential(EXA_MCP, {...EXA_SIGN_IN, scopes: ['search']})).toMatchObject({credential: {scopes: ['search']}});
 	});
 
 	test("a token typed in becomes the integration's API key, where it takes one and the token is a bare one", () => {
