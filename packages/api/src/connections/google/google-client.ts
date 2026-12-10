@@ -229,7 +229,6 @@ export function requireGoogleClient(): Result<GoogleClient, ApiError> {
 
 /** How a Google connection's tokens are refreshed: with the app's own client. */
 export const googleRefresher: TokenRefresher<GoogleCredential> = {
-	name: 'Google',
 	schema: googleCredentialSchema,
 	isExpiring,
 	refresh: (credential) =>

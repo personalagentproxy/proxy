@@ -1,6 +1,6 @@
-import {Ok, type Result} from 'ts-results-es';
+import {Err, Ok, type Result} from 'ts-results-es';
 
-import {type ApiError, wrapDb} from '@proxy/utils';
+import {ApiErr, type ApiError, wrapDb} from '@proxy/utils';
 import {BUILT_IN_AGENT_PROVIDER} from '@proxy/utils/agent-providers';
 
 import {db} from '.';
@@ -31,7 +31,7 @@ export type ConnectionRow = {
 };
 
 // Never the credential: only `getConnectionWithCredential`, `listConnectionsWithCredential` and
-// `getConnectionCredential` read it.
+// `refreshConnectionCredential` read it.
 const connectionSelect = {
 	id: true,
 	orgId: true,
@@ -250,16 +250,6 @@ export async function moveConnection(data: {
 	);
 }
 
-/** A connection's encrypted credential as it is now, `null` once the connection is gone. */
-export async function getConnectionCredential(
-	connectionId: string,
-): Promise<Result<string | null, ApiError>> {
-	const row = await wrapDb(() =>
-		db.connection.findUnique({where: {id: connectionId}, select: {credential: true}}),
-	);
-	return row.map((found) => found?.credential ?? null);
-}
-
 /**
  * `credential` is already encrypted; this package never sees it in the clear, and a vault has none.
  * `defaults` are the actions agents get from the start, none when left out; `tools` a custom MCP
@@ -346,23 +336,40 @@ export async function renewConnection(data: {
 }
 
 /**
- * Replaces a connection's encrypted credential, as when Granola hands out new tokens, a new one
- * not turned down. With `previous`, only while the credential is still that one, so two servers
- * refreshing at once don't overwrite each other: `Ok(false)` when it had already changed.
+ * Refreshes a connection's encrypted credential one server at a time: with its row locked,
+ * `refresh` is given the credential as it is now and answers with the one to use, saved, as not
+ * turned down, before the lock is let go. Another server refreshing it meanwhile waits, and is then
+ * given what this one saved. `refresh` must not use the database, whose connection the lock holds,
+ * the local database having only one.
  */
-export async function updateConnectionCredential(data: {
-	connectionId: string;
-	credential: string;
-	previous?: string;
-}): Promise<Result<boolean, ApiError>> {
-	const {connectionId, credential, previous} = data;
-	const where =
-		previous === undefined ? {id: connectionId} : {id: connectionId, credential: previous};
-	return (
-		await wrapDb(() =>
-			db.connection.updateMany({where, data: {credential, credentialRejectedAt: null}}),
-		)
-	).map(({count}) => count > 0);
+export async function refreshConnectionCredential(
+	connectionId: string,
+	refresh: (credential: string | null) => Promise<Result<string, ApiError>>,
+): Promise<Result<string, ApiError>> {
+	const refreshed = await wrapDb(() =>
+		db.$transaction(
+			async (tx): Promise<Result<string, ApiError>> => {
+				const locked = await tx.$queryRaw<Array<{credential: string | null}>>`
+					SELECT "credential" FROM "Connection" WHERE "id" = ${connectionId} FOR UPDATE`;
+				const row = locked[0];
+				if (!row) {
+					return Err(ApiErr.notFound('connection', connectionId));
+				}
+				const credential = await refresh(row.credential);
+				if (credential.isErr() || credential.value === row.credential) {
+					return credential;
+				}
+				await tx.connection.update({
+					where: {id: connectionId},
+					data: {credential: credential.value, credentialRejectedAt: null},
+				});
+				return credential;
+			},
+			// The provider is asked for new tokens in it, after waiting for another server's.
+			{timeout: 60_000},
+		),
+	);
+	return refreshed.andThen((credential) => credential);
 }
 
 /**

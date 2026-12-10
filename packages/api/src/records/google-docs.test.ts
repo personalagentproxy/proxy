@@ -10,7 +10,7 @@ import type {FileUndo} from '@proxy/db/file-undo';
 import type {DocumentRequest} from '../connections/google/docs-api';
 
 const markCredentialRejected = mock(async () => Ok(true));
-mock.module('@proxy/db/connection', () => ({markCredentialRejected, updateConnectionCredential: mock(), getConnectionCredential: mock(async () => Ok(null))}));
+mock.module('@proxy/db/connection', () => ({markCredentialRejected, refreshConnectionCredential: mock()}));
 
 // The history every edit goes through (google-history.ts), kept in memory: whether the task has
 // its copy already, the versions kept and the changes logged, to look at.

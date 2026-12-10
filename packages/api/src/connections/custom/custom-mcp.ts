@@ -58,19 +58,13 @@ export function readCustomCredential(connection: StoredConnection): Result<Custo
 	});
 }
 
-// Runs `use` against the server with whatever the connection signs in with: nothing, the token
-// typed in, or the access token, refreshed as it runs out.
+// Runs `use` against the server with whatever the connection signs in with, as `withMcpCredential`
+// sends it: nothing, the token typed in, or the access token, refreshed as it runs out.
 function withCustomServer<T>(connection: StoredConnection, use: (server: McpEndpoint, accessToken: string | null) => Promise<Result<T, ApiError>>): Promise<Result<T, ApiError>> {
 	return Do(async ($) => {
 		const credential = $(readCustomCredential(connection));
-		if (credential.auth === 'none') {
-			return $(await use(customEndpoint(credential.url), null));
-		}
-		if (credential.auth === 'token') {
-			return $(await use(customEndpoint(credential.url), credential.token));
-		}
-		const server = customServer(credential);
-		return $(await withMcpCredential(server, connection, customSignInSchema, (accessToken) => use(server, accessToken)));
+		const server = credential.auth === 'oauth' ? customServer(credential) : customEndpoint(credential.url);
+		return $(await withMcpCredential(customServer, connection, customCredentialSchema, (accessToken) => use(server, accessToken)));
 	});
 }
 

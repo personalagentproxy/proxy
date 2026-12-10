@@ -29,12 +29,11 @@ mock.module('@proxy/db/connection', () => ({
 	createConnection,
 	renewConnection,
 	setConnectionSharing: mock(),
-	updateConnectionCredential: mock(),
+	refreshConnectionCredential: mock(),
 	getConnectionWithCredential,
 	updateConnectionTools,
 	updateListedTools: mock(async () => Ok(undefined)),
 	updateConnectionName,
-	getConnectionCredential: mock(async () => Ok(null)),
 }));
 
 mock.module('@proxy/db/organization', () => ({getMembership: mock(async () => Ok({role: 'owner'})), listMemberNames: mock(async () => Ok([]))}));

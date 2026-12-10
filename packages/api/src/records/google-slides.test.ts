@@ -5,7 +5,7 @@ import type {ApiError} from '@proxy/utils';
 import type {JsonValue} from '@proxy/utils/harness';
 
 const markCredentialRejected = mock(async () => Ok(true));
-mock.module('@proxy/db/connection', () => ({markCredentialRejected, updateConnectionCredential: mock(), getConnectionCredential: mock(async () => Ok(null))}));
+mock.module('@proxy/db/connection', () => ({markCredentialRejected, refreshConnectionCredential: mock()}));
 
 // The history every replacement goes through (google-history.ts), kept in memory: each task has
 // its copy already, and the changes logged are kept to look at.

@@ -7,10 +7,16 @@ import {ApiErr, type ApiError} from '@proxy/utils';
 
 import type {McpServer} from './mcp-oauth';
 
-const updateConnectionCredential = mock();
+// The connection's row: its credential, given to a refresh and replaced by what it answers.
+const row = {credential: null as string | null};
+const refreshConnectionCredential = mock(async (_connectionId: string, refresh: (credential: string | null) => Promise<Result<string, ApiError>>) => {
+	const refreshed = await refresh(row.credential);
+	row.credential = refreshed.unwrapOr(row.credential);
+	return refreshed;
+});
 
 const markCredentialRejected = mock(async () => Ok(true));
-mock.module('@proxy/db/connection', () => ({markCredentialRejected, updateConnectionCredential, getConnectionCredential: mock(async () => Ok(null))}));
+mock.module('@proxy/db/connection', () => ({markCredentialRejected, refreshConnectionCredential}));
 
 mock.module('../../observability/log', () => ({
 	log: {debug: mock(), info: mock(), warn: mock(), error: mock()},
@@ -45,13 +51,14 @@ const fresh = {clientId: 'client-1', accessToken: 'access-2', refreshToken: 'ref
 
 function connectionWith(expiresAt: string | null) {
 	const credential = {auth: 'oauth', clientId: 'client-1', accessToken: 'access-1', refreshToken: 'refresh-1', expiresAt};
-	return {id: 'conn-1', credential: `enc:${JSON.stringify(credential)}`};
+	const connection = {id: 'conn-1', credential: `enc:${JSON.stringify(credential)}`};
+	row.credential = connection.credential;
+	return connection;
 }
 
 beforeEach(() => {
 	mock.clearAllMocks();
 	refreshMcpTokens.mockResolvedValue(Ok(fresh));
-	updateConnectionCredential.mockResolvedValue(Ok(true));
 	callMcpTool.mockResolvedValue(Ok('answer'));
 });
 
@@ -71,7 +78,7 @@ describe('callMcpToolFor', () => {
 		await callMcpToolFor(SERVER, connection, 'list_meetings', {});
 
 		expect(callMcpTool).toHaveBeenCalledWith(SERVER, 'access-2', 'list_meetings', {});
-		expect(updateConnectionCredential).toHaveBeenCalledWith({connectionId: 'conn-1', credential: `enc:${JSON.stringify({auth: 'oauth', ...fresh})}`, previous: connection.credential});
+		expect(row.credential).toBe(`enc:${JSON.stringify({auth: 'oauth', ...fresh})}`);
 	});
 
 	test('calls at once on a running-out token share one refresh', async () => {
@@ -105,10 +112,15 @@ describe('callMcpToolFor', () => {
 			expiresAt: new Date(Date.now() + 10_000).toISOString(),
 		};
 		const connection = {id: 'conn-1', credential: `enc:${JSON.stringify(credential)}`};
-		await withMcpCredential(SERVER, connection, oauthAuthSchema.extend({url: z.string()}), (accessToken) => callMcpTool(SERVER, accessToken, 'search', {}));
+		row.credential = connection.credential;
+		await withMcpCredential(
+			() => SERVER,
+			connection,
+			oauthAuthSchema.extend({url: z.string()}),
+			(accessToken) => callMcpTool(SERVER, accessToken, 'search', {}),
+		);
 
-		const saved = updateConnectionCredential.mock.calls[0]?.[0] as {credential: string};
-		expect(JSON.parse(saved.credential.replace(/^enc:/, ''))).toEqual({auth: 'oauth', url: 'https://mcp.example.com/mcp', ...fresh});
+		expect(JSON.parse(String(row.credential).replace(/^enc:/, ''))).toEqual({auth: 'oauth', url: 'https://mcp.example.com/mcp', ...fresh});
 	});
 
 	test('a connection the server will not refresh any more has to sign in again', async () => {
@@ -133,13 +145,17 @@ describe('callMcpToolFor with an API key', () => {
 		expect(refreshMcpTokens).not.toHaveBeenCalled();
 	});
 
-	test('a key the server turns down is credentials_rejected, nothing refreshed or saved', async () => {
-		callMcpTool.mockResolvedValue(Err(ApiErr.credentialsRejected()));
+	test('a key the server turns down is sent once more as it is, and is credentials_rejected only when turned down again', async () => {
+		callMcpTool.mockResolvedValueOnce(Err(ApiErr.credentialsRejected()));
 		const {callMcpToolFor} = await import('./mcp-session');
-		const error = (await callMcpToolFor(SERVER, connection, 'web_search_exa', {})).unwrapErr();
+		expect((await callMcpToolFor(SERVER, connection, 'web_search_exa', {})).unwrap()).toBe('answer');
+		expect(markCredentialRejected).not.toHaveBeenCalled();
 
-		expect(error.kind).toBe('credentials_rejected');
+		callMcpTool.mockResolvedValue(Err(ApiErr.credentialsRejected()));
+		expect((await callMcpToolFor(SERVER, connection, 'web_search_exa', {})).unwrapErr().kind).toBe('credentials_rejected');
+		expect(callMcpTool).toHaveBeenCalledTimes(4);
+		expect(markCredentialRejected).toHaveBeenCalledWith({connectionId: 'conn-2', credential: connection.credential});
 		expect(refreshMcpTokens).not.toHaveBeenCalled();
-		expect(updateConnectionCredential).not.toHaveBeenCalled();
+		expect(refreshConnectionCredential).not.toHaveBeenCalled();
 	});
 });

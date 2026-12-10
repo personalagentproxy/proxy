@@ -6,7 +6,7 @@ import type {FileUndo} from '@proxy/db/file-undo';
 import {findCollection, findIntegration, type Collection} from '@proxy/integrations';
 
 const markCredentialRejected = mock(async () => Ok(true));
-mock.module('@proxy/db/connection', () => ({markCredentialRejected, updateConnectionCredential: mock(), getConnectionCredential: mock(async () => Ok(null))}));
+mock.module('@proxy/db/connection', () => ({markCredentialRejected, refreshConnectionCredential: mock()}));
 
 // The history every write goes through (google-history.ts), kept in memory: each task has its copy
 // already, so no copy is taken here (google-history.test.ts takes them), and the changes logged are

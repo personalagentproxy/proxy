@@ -23,3 +23,6 @@ export const builtInCredentialSchema = z.discriminatedUnion('auth', [tokenAuthSc
 export type BuiltInCredential = z.infer<typeof builtInCredentialSchema>;
 
 export type OAuthCredential = z.infer<typeof oauthAuthSchema>;
+
+/** What any connection to an MCP server stores, built in or custom. */
+export type McpCredential = z.infer<typeof noAuthSchema> | BuiltInCredential;

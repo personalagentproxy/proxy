@@ -4,10 +4,16 @@ import {z} from 'zod';
 
 import type {ApiError, FetchError} from '@proxy/utils';
 
-const updateConnectionCredential = mock();
+// The connection's row: its credential, given to a refresh and replaced by what it answers.
+const row = {credential: null as string | null};
+const refreshConnectionCredential = mock(async (_connectionId: string, refresh: (credential: string | null) => Promise<Result<string, ApiError>>) => {
+	const refreshed = await refresh(row.credential);
+	row.credential = refreshed.unwrapOr(row.credential);
+	return refreshed;
+});
 
 const markCredentialRejected = mock(async () => Ok(true));
-mock.module('@proxy/db/connection', () => ({markCredentialRejected, updateConnectionCredential, getConnectionCredential: mock(async () => Ok(null))}));
+mock.module('@proxy/db/connection', () => ({markCredentialRejected, refreshConnectionCredential}));
 
 mock.module('../../observability/log', () => ({
 	log: {debug: mock(), info: mock(), warn: mock(), error: mock()},
@@ -47,7 +53,6 @@ beforeEach(() => {
 	mock.clearAllMocks();
 	google.requests = [];
 	google.answers = [];
-	updateConnectionCredential.mockResolvedValue(Ok(true));
 });
 
 describe('googleError', () => {
@@ -123,6 +128,7 @@ describe('callGoogle', () => {
 		const {callGoogle} = await import('./google-client');
 		google.answers = [Response.json({access_token: 'access-new', expires_in: 3599, scope: 'openid https://www.googleapis.com/auth/drive', token_type: 'Bearer'})];
 		const connection = {id: 'google-1', credential: `enc:${JSON.stringify(CREDENTIAL)}`};
+		row.credential = connection.credential;
 
 		const token = (await callGoogle(connection, async (accessToken) => Ok(accessToken))).unwrap();
 
@@ -130,20 +136,19 @@ describe('callGoogle', () => {
 		const [refresh] = google.requests;
 		expect(refresh?.url.href).toBe('https://oauth2.googleapis.com/token');
 		expect(Object.fromEntries(new URLSearchParams(refresh?.body))).toEqual({grant_type: 'refresh_token', refresh_token: 'refresh-1', client_id: 'client-1', client_secret: 'secret-1'});
-		const saved = updateConnectionCredential.mock.calls[0]?.[0];
-		expect(saved).toMatchObject({connectionId: 'google-1', previous: connection.credential});
-		expect(JSON.parse(String(saved.credential).replace(/^enc:/, ''))).toMatchObject({accessToken: 'access-new', refreshToken: 'refresh-1', scopes: CREDENTIAL.scopes, email: 'alex@example.com'});
+		expect(JSON.parse(String(row.credential).replace(/^enc:/, ''))).toMatchObject({accessToken: 'access-new', refreshToken: 'refresh-1', scopes: CREDENTIAL.scopes, email: 'alex@example.com'});
 	});
 
 	test('a refresh Google turns down is a sign-in to make again', async () => {
 		const {callGoogle} = await import('./google-client');
 		google.answers = [Response.json({error: 'invalid_grant', error_description: 'Token has been expired or revoked.'}, {status: 400})];
 		const connection = {id: 'google-1', credential: `enc:${JSON.stringify(CREDENTIAL)}`};
+		row.credential = connection.credential;
 
 		const result = await callGoogle(connection, async (accessToken) => Ok(accessToken));
 
 		expect(result.isErr() && result.error.kind).toBe('credentials_rejected');
-		expect(updateConnectionCredential).not.toHaveBeenCalled();
+		expect(row.credential).toBe(connection.credential);
 	});
 
 	test('sends the token as a bearer and reads the answer', async () => {

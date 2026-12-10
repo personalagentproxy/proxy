@@ -82,9 +82,18 @@ const tokensSchema = z.object({
 	expires_in: z.number().optional(),
 });
 
-/** A server turning a request down is the credential rejected; anything else is the server out of reach. */
+// The OAuth errors (RFC 6749 §5.2) that say the grant, or the client this connection registered,
+// is no good: a refresh token revoked or already used, a code spent, a client the server forgot.
+const REJECTED_GRANT = ['invalid_grant', 'invalid_client', 'unauthorized_client'];
+
+const oauthErrorSchema = z.object({error: z.string()});
+
+/**
+ * A server turning a request down with one of `REJECTED_GRANT` is the credential rejected; anything
+ * else, a 429 or another 4xx among them, is how the request failed, leaving the credential alone.
+ */
 export function mcpAuthError(provider: string, error: FetchError): ApiError {
-	if (error.kind === 'http' && error.status >= 400 && error.status < 500) {
+	if (error.kind === 'http' && (error.status === 400 || error.status === 401) && REJECTED_GRANT.includes(oauthErrorSchema.safeParse(error.body).data?.error ?? '')) {
 		return ApiErr.credentialsRejected();
 	}
 	return ApiErr.providerFailed(provider, error);

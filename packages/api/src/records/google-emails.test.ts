@@ -8,7 +8,7 @@ import type {RecordStore} from './connector';
 import type {Attached} from './email-attachments';
 
 const markCredentialRejected = mock(async () => Ok(true));
-mock.module('@proxy/db/connection', () => ({markCredentialRejected, updateConnectionCredential: mock(), getConnectionCredential: mock(async () => Ok(null))}));
+mock.module('@proxy/db/connection', () => ({markCredentialRejected, refreshConnectionCredential: mock()}));
 
 const getUserTimeZone = mock(async () => Ok<string | null>(null));
 mock.module('@proxy/db/user', () => ({getUserTimeZone}));
