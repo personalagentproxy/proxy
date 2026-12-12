@@ -58,13 +58,34 @@ describe('a browser profile', () => {
 		expect(BROWSER_DEFAULT_ACTIONS).toEqual(['read', 'act']);
 	});
 
-	test('has Click and type, high risk, after Read pages, and only with it', () => {
+	test('has Click and type, high risk, after Read pages, and only with it, and Use developer tools, off unless given, only with Click and type', () => {
 		expect(browser?.actions.map(({id, risk, requires}) => ({id, risk, requires}))).toEqual([
 			{id: 'read', risk: 'medium', requires: undefined},
 			{id: 'act', risk: 'high', requires: 'read'},
+			{id: 'devtools', risk: 'high', requires: 'act'},
 		]);
 		expect(browser && effectiveActions(browser, ['act'])).toEqual([]);
 		expect(browser && effectiveActions(browser, ['read', 'act'])).toEqual(['read', 'act']);
+		expect(browser && effectiveActions(browser, ['read', 'devtools'])).toEqual(['read']);
+		expect(browser && effectiveActions(browser, ['read', 'act', 'devtools'])).toEqual([
+			'read',
+			'act',
+			'devtools',
+		]);
+		expect(BROWSER_DEFAULT_ACTIONS).not.toContain('devtools');
+	});
+
+	test('uses developer tools with the tools that need Use developer tools, each on a tab, neither only reading', () => {
+		const devtools = (browser?.tools ?? []).filter((tool) => tool.action === 'devtools');
+		expect(devtools.map((tool) => tool.name)).toEqual([
+			'browser_devtools',
+			'browser_download',
+			'browser_evaluate',
+		]);
+		for (const tool of devtools) {
+			expect(tool.inputSchema.required, tool.name).toContain('tab');
+			expect(tool.readOnly, tool.name).toBeUndefined();
+		}
 	});
 
 	test('acts on a page with the tools that need Click and type, each taking a ref', () => {
@@ -109,7 +130,7 @@ describe('a browser profile', () => {
 	test('says nothing of one site: its tools and actions are of any page, in the profile', () => {
 		const said = [
 			browser?.description ?? '',
-			...(browser?.actions ?? []).map((action) => action.description),
+			...(browser?.actions ?? []).map((action) => action.description ?? ''),
 			...(browser?.tools ?? []).map((tool) => JSON.stringify(tool)),
 		].map((text) => text.toLowerCase());
 		for (const text of said) {

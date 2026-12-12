@@ -1399,6 +1399,37 @@ describe('a browser profile’s tools', () => {
 		expect((await listAgentTools(withProfiles, 'profile-1')).unwrapErr().kind).toBe('not_found');
 	});
 
+	test('developer tools are the agent’s with Use developer tools, which only counts with Click and type', async () => {
+		const {listAgentTools} = await import('./tools');
+		const names = async () => (await listAgentTools(withProfiles, 'profile-1')).unwrap().flatMap(({tool, off}) => (off === null ? [tool.name] : []));
+
+		loadConnection.mockResolvedValue(Ok({connection: {...profile, defaults: [{actionId: 'read'}, {actionId: 'act'}, {actionId: 'devtools'}]}, integration: integration('browser')}));
+		expect(await names()).toEqual([
+			'browser_open',
+			'browser_read',
+			'browser_screenshot',
+			'browser_close',
+			'browser_hand_over',
+			'browser_click',
+			'browser_type',
+			'browser_select',
+			'browser_devtools',
+			'browser_download',
+			'browser_evaluate',
+		]);
+
+		loadConnection.mockResolvedValue(Ok({connection: {...profile, defaults: [{actionId: 'read'}, {actionId: 'devtools'}]}, integration: integration('browser')}));
+		expect(await names()).toEqual(['browser_open', 'browser_read', 'browser_screenshot', 'browser_close', 'browser_hand_over']);
+	});
+
+	test('a script without Use developer tools is refused and logged as denied', async () => {
+		loadConnection.mockResolvedValue(Ok({connection: profile, integration: integration('browser')}));
+		const {runAgentTool} = await import('./tools');
+
+		expect((await runAgentTool(profileCaller, 'profile-1', 'browser_evaluate', {tab: 't-1', script: 'document.cookie'})).unwrapErr().kind).toBe('forbidden');
+		expect(logAgentRequest.mock.calls[0]?.[0]).toMatchObject({connectionId: 'profile-1', action: 'browser_evaluate', outcome: 'denied'});
+	});
+
 	test('a click without Click and type is refused and logged as denied', async () => {
 		loadConnection.mockResolvedValue(Ok({connection: {...profile, defaults: [{actionId: 'read'}]}, integration: integration('browser')}));
 		const {runAgentTool} = await import('./tools');

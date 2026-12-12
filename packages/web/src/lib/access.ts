@@ -104,14 +104,31 @@ export function grantedInPart(connection: Connection): boolean {
 	return Object.keys(connection.notGranted ?? {}).length > 0;
 }
 
-// " · Only for DNS, Zone and Cache Purge.": what of an action the sign-in reaches, where only part.
-export function notGrantedNote(notGranted: Connection['notGranted'], actionId: string): string {
-	const reached = notGranted?.[actionId];
-	if (reached === undefined) {
-		return '';
-	}
-	const text = partsReachedText(reached);
-	return ` · ${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
+// Why an action's row says it is off or only partly allowed: the action it needs, off; the
+// sign-in not covering it; or the sign-in reaching only part of it.
+export type ActionNotes = {
+	blockedBy: Action | null;
+	unavailable: boolean;
+	signInNeeded: boolean;
+	notGranted: Connection['notGranted'];
+};
+
+// "Off while Read pages is off · Only for DNS, Zone and Cache Purge.": what a row says under an
+// action's label, what it allows where it says, then why it is off or only partly allowed.
+export function actionDetails(action: Action, notes: ActionNotes): string {
+	const reached = notes.notGranted?.[action.id];
+	const partly = reached === undefined ? '' : partsReachedText(reached);
+	const signIn = notes.signInNeeded
+		? 'Sign in to allow it.'
+		: 'Not allowed at sign-in. Sign in again to allow it.';
+	return [
+		action.description ?? '',
+		notes.blockedBy === null ? '' : `Off while ${notes.blockedBy.label} is off`,
+		notes.unavailable ? signIn : '',
+		partly === '' ? '' : `${partly.charAt(0).toUpperCase()}${partly.slice(1)}.`,
+	]
+		.filter((part) => part !== '')
+		.join(' · ');
 }
 
 // "Read, Archive, Send": what the actions are called, in the catalog's order.
