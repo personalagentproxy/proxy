@@ -9,6 +9,7 @@ import {
 	createBrowser,
 	deleteBrowser,
 	getBrowser,
+	getBrowseFromComputer,
 	getProfileCredential,
 	handBackBrowser,
 	handOverBrowser,
@@ -27,6 +28,7 @@ import {
 	type BrowserSessionRow,
 	type DeleteIf,
 	type HandedBack,
+	type EgressDevice,
 	type NewBrowserSession,
 	type RunningBrowser,
 	type RunningBrowserRow,
@@ -38,6 +40,7 @@ import type {BrowserTabView, BrowserView} from '@proxy/contracts/connections';
 import {browserBackend} from '../../backends/backends';
 import type {StoredConnectionRow} from '../../connections/managed';
 import {log, serializeError} from '../../observability/log';
+import {egressView} from './egress';
 import {bounded, inBrowser, unreachable} from './cdp';
 import {goTo} from './page';
 import {decryptSnapshot, encryptSnapshot, mergeSignIns, NO_SIGN_INS, rebase, restoreSnapshot, takeSnapshot, type Snapshot} from './snapshot';
@@ -125,7 +128,7 @@ async function whereIs(page: Page): Promise<TabAt> {
 }
 
 /** A browser just opened: its backend, its ref there, where it is reached, its tab, and the sign-ins it and the profile agree on. */
-type Launched = RunningBrowser & {cdpUrl: string; synced: string};
+type Launched = RunningBrowser & Required<EgressDevice> & {cdpUrl: string; synced: string};
 
 // The sign-ins kept restored into a browser just opened, its first tab taken to `url` where one is
 // given; a page that won't open leaves it where it got, the tab's to go on from.
@@ -151,18 +154,30 @@ async function openWith(context: BrowserContext, kept: Snapshot | null, url: str
 
 // A new browser for the tab `tabId`, with the sign-ins kept so far restored into it, at `url` where
 // one is given, what `record` came to with it; null where `record` says the tab is gone. One not
-// recorded is closed again, not left behind.
+// recorded is closed again, not left behind. Where the profile browses from its owner's computer,
+// the backend starts it going out through the one they claimed last, or refuses, none of theirs
+// online: it is never started going out another way, the person having asked sites to see them
+// where they are.
 function launch<T>(connection: StoredConnectionRow, tabId: string, url: string, record: (launched: Launched) => Promise<Result<T | null, ApiError>>): Promise<Result<T | null, ApiError>> {
 	return Do(async ($) => {
 		const backend = $(await requireBackend());
 		// A session of its own each time, the tab's id first: a browser of the tab's before, not yet
 		// gone from its backend, never stands in the way of the new one.
-		const backendRef = $(await backend.create({tenant: connection.orgId, sessionId: `${tabId}-${randomBytes(4).toString('hex')}`}));
+		const fromComputer = $(await getBrowseFromComputer(connection.id));
+		const {ref: backendRef, egressDevice} = $(
+			await backend.create({
+				tenant: connection.orgId,
+				sessionId: `${tabId}-${randomBytes(4).toString('hex')}`,
+				...(fromComputer ? {egress: {userId: connection.ownerUserId}} : {}),
+			}),
+		);
 		const recorded = await Do<T | null, ApiError>(async ($$) => {
 			const {cdpUrl} = $$(await backend.reach(backendRef));
 			const kept = readSignIns(connection.id, $$(await getProfileCredential(connection.id)));
 			const opened = $$(await inBrowser(cdpUrl, (context) => openWith(context, kept, url)));
-			return $$(await record({backendId: backend.id, backendRef, cdpUrl, ...opened}));
+			const egressDeviceId = egressDevice?.id ?? null;
+			const egressDeviceName = egressDevice?.name ?? null;
+			return $$(await record({backendId: backend.id, backendRef, egressDeviceId, egressDeviceName, cdpUrl, ...opened}));
 		});
 		if (recorded.isErr() || recorded.value === null) {
 			await backend.destroy(backendRef);
@@ -181,8 +196,21 @@ function startTab(connection: StoredConnectionRow, whose: Pick<NewBrowserSession
 		const started = $(
 			await launch(connection, id, '', async ({cdpUrl, ...launched}) =>
 				Do(async ($$) => {
-					const {backendId, backendRef, targetId, synced} = launched;
-					const browser = $$(await createBrowser({id, orgId: connection.orgId, connectionId: connection.id, ...whose, backendId, backendRef, targetId, synced}));
+					const {backendId, backendRef, egressDeviceId, egressDeviceName, targetId, synced} = launched;
+					const browser = $$(
+						await createBrowser({
+							id,
+							orgId: connection.orgId,
+							connectionId: connection.id,
+							...whose,
+							backendId,
+							backendRef,
+							egressDeviceId,
+							egressDeviceName,
+							targetId,
+							synced,
+						}),
+					);
 					return isRunning(browser) ? {browser, cdpUrl} : $$(Err(ApiErr.dbError(new Error('A tab just made is not running'))));
 				}),
 			),
@@ -354,7 +382,7 @@ export function tabView(browser: BrowserSessionRow): Promise<Result<BrowserTabVi
 	return Do(async ($) => {
 		const {id, controller, reason, url, title} = browser;
 		const task = $(await taskTitle(browser));
-		return {id, controller, agentsTab: browser.agentId !== null, task, reason, url, title, asleep: browser.state === 'asleep'};
+		return {id, controller, agentsTab: browser.agentId !== null, task, reason, url, title, asleep: browser.state === 'asleep', computer: browser.egressDeviceName};
 	});
 }
 
@@ -365,7 +393,7 @@ export function browserView(connection: StoredConnectionRow): Promise<Result<Bro
 		for (const browser of $(await listBrowsers(connection.id))) {
 			tabs.push($(await tabView(browser)));
 		}
-		return {tabs};
+		return {tabs, egress: $(await egressView(connection))};
 	});
 }
 

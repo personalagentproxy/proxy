@@ -1,10 +1,14 @@
 import {contextBridge, ipcRenderer, type IpcRendererEvent, webFrame} from 'electron';
+import type {DesktopEgressStatus} from '@proxy/contracts/egress';
 
 import {PRODUCTION_APP_URL} from './app-url';
 import {
 	BADGE_CHANNEL,
 	CLAUDE_SIGN_IN_FINISH_CHANNEL,
 	CLAUDE_SIGN_IN_START_CHANNEL,
+	EGRESS_CLAIM_CHANNEL,
+	EGRESS_SET_ENABLED_CHANNEL,
+	EGRESS_STATUS_CHANNEL,
 	NOTIFY_CHANNEL,
 	OPEN_PATH_CHANNEL,
 	RESTART_CHANNEL,
@@ -54,9 +58,11 @@ if (process.platform === 'darwin' && window.location.origin === APP_ORIGIN) {
 // side in packages/web/src/lib/desktop.ts: whether an update is downloaded, word when one is, and
 // the restart that installs it; where the update stands, word as that changes, and a check begun
 // now; a notification shown, word of the page one opens when clicked,
-// and the count on the app's badge; and the Claude sign-in, begun in the browser and finished
-// with the code pasted from it, which answers the token for the page to connect. The main process
-// answers the app's own pages only (updates.ts, notifications.ts, main.ts).
+// and the count on the app's badge; the Claude sign-in, begun in the browser and finished
+// with the code pasted from it, which answers the token for the page to connect; and browsing from
+// this computer, where it stands, word as that changes, turning it on or off, and claiming it for
+// browsers started from now on. The main process answers the app's own pages only (updates.ts,
+// notifications.ts, main.ts, egress/).
 
 // The page's listeners for a notification clicked. Where none listens, as on the sign-in page or
 // the agents' pages, the page goes to the notification's own: a path of the app's, as the main
@@ -102,5 +108,16 @@ contextBridge.exposeInMainWorld('personalAgentProxyDesktop', {
 			ipcRenderer.invoke(CLAUDE_SIGN_IN_START_CHANNEL),
 		finish: (code: string): Promise<{token: string; expiresAt: string} | {error: string}> =>
 			ipcRenderer.invoke(CLAUDE_SIGN_IN_FINISH_CHANNEL, code),
+	},
+	egress: {
+		status: (): Promise<DesktopEgressStatus> => ipcRenderer.invoke(EGRESS_STATUS_CHANNEL),
+		setEnabled: (enabled: boolean): Promise<DesktopEgressStatus> =>
+			ipcRenderer.invoke(EGRESS_SET_ENABLED_CHANNEL, enabled),
+		claim: (): Promise<DesktopEgressStatus> => ipcRenderer.invoke(EGRESS_CLAIM_CHANNEL),
+		onStatus: (listener: (status: DesktopEgressStatus) => void): (() => void) => {
+			const handler = (_event: IpcRendererEvent, status: DesktopEgressStatus) => listener(status);
+			ipcRenderer.on(EGRESS_STATUS_CHANNEL, handler);
+			return () => ipcRenderer.removeListener(EGRESS_STATUS_CHANNEL, handler);
+		},
 	},
 });

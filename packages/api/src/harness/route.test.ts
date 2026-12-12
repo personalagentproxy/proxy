@@ -523,6 +523,7 @@ describe('the chat', () => {
 			url: 'https://tables.example.com/',
 			title: 'Sign in',
 			asleep: false,
+			computer: null,
 			at: later(1).toISOString(),
 		};
 		tabs.mockResolvedValueOnce(Ok([tab]));

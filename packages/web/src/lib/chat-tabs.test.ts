@@ -14,6 +14,7 @@ function tab(id: string, at: string): ChatTab {
 		url: 'https://tables.example.com/',
 		title: 'Tables',
 		asleep: false,
+		computer: null,
 		at,
 	};
 }

@@ -4,6 +4,8 @@ import {Ok, type Result} from 'ts-results-es';
 import type {ApiError, Experiment} from '@proxy/utils';
 import {fakeBrowserBackend, type FakeBrowserBackend} from '@proxy/backends/browser/fake';
 
+import {EGRESS_OFFLINE_MESSAGE} from '@proxy/contracts/egress';
+
 import {fakeBrowserRows, fakeRemoteBrowsers} from './fake-browser';
 
 /**
@@ -95,7 +97,10 @@ function request(body: unknown = {}, connectionId = 'profile-1', tabId?: string)
 const cdp = (n: number) => `wss://browsers.test/browser-${n}`;
 
 // A blank browser of the person's own, as they are shown it.
-const ownView = (id: string) => ({id, controller: 'person' as const, agentsTab: false, task: null, reason: null, url: '', title: '', asleep: false});
+const ownView = (id: string, computer: string | null = null) => ({id, controller: 'person' as const, agentsTab: false, task: null, reason: null, url: '', title: '', asleep: false, computer});
+
+// Where the profile's browsers reach the web from, as the page is told where it browses from the cloud.
+const FROM_CLOUD = {offered: true, on: false, computers: []};
 
 // The profile's browsers, as their rows have them.
 const browsers = () => rows.ofProfile('profile-1');
@@ -112,7 +117,7 @@ const savedAs = (snapshot: object) => `enc:${JSON.stringify(snapshot)}`;
 // task-1's browser, started by an agent, at `url`: handed to the person with `reason`.
 async function tasksBrowser(url: string, reason: string | null = null) {
 	rows.credentials.set('profile-1', savedAs(SAVED));
-	const ref = (await backend!.create({tenant: 'org-1', sessionId: 's-1'})).unwrap();
+	const {ref} = (await backend!.create({tenant: 'org-1', sessionId: 's-1'})).unwrap();
 	const browser = remote.remoteAt(`wss://browsers.test/${ref}`);
 	const [first] = browser.tabs;
 	first!.url = url;
@@ -155,6 +160,70 @@ beforeEach(() => {
 	profileRow.ownerUserId = 'user-1';
 });
 
+describe('browsing from the owner’s computer', () => {
+	const MAC = {id: '0b6b3a52-3d0e-4f1c-9a43-6f1b2c3d4e5f', name: 'Dana’s MacBook'};
+	const STUDIO = {id: '5f4e3d2c-1b6f-4a34-8c1e-0d3a5b2c6b0b', name: 'Studio'};
+
+	test('is off to start with, the owner’s computers online listed', async () => {
+		backend?.attach('user-1', MAC);
+		expect((await routes.handleGetBrowserRoute(request())).unwrap().egress).toEqual({offered: true, on: false, computers: [MAC]});
+	});
+
+	test('turned on, starts each browser going out through the computer claimed last, and shows it', async () => {
+		backend?.attach('user-1', STUDIO);
+		backend?.attach('user-1', MAC);
+		expect((await routes.handleSetBrowserEgressRoute(request({on: true}))).unwrap()).toEqual({offered: true, on: true, computers: [MAC, STUDIO]});
+
+		const opened = (await routes.handleOpenTabRoute(request())).unwrap();
+		expect(browsers()).toEqual([expect.objectContaining({egressDeviceId: MAC.id, egressDeviceName: MAC.name})]);
+		expect((await routes.handleGetBrowserRoute(request())).unwrap().tabs).toEqual([ownView(opened.id, MAC.name)]);
+	});
+
+	test('a tab put to sleep forgets its computer, and opened again goes out through the one claimed last then', async () => {
+		backend?.attach('user-1', MAC);
+		(await routes.handleSetBrowserEgressRoute(request({on: true}))).unwrap();
+		const opened = (await routes.handleOpenTabRoute(request())).unwrap();
+
+		await sweepIdleBrowsers(new Date(Date.now() + 6 * 60_000));
+		expect(rows.browsers.get(opened.id)).toMatchObject({state: 'asleep', egressDeviceId: null, egressDeviceName: null});
+
+		backend?.attach('user-1', STUDIO);
+		expect((await reachShownTab(profileRow, opened.id)).isOk()).toBe(true);
+		expect(rows.browsers.get(opened.id)).toMatchObject({state: 'running', egressDeviceId: STUDIO.id, egressDeviceName: STUDIO.name});
+	});
+
+	test('with none of the owner’s computers online, starts no browser, and says what to do', async () => {
+		(await routes.handleSetBrowserEgressRoute(request({on: true}))).unwrap();
+		expect((await routes.handleOpenTabRoute(request())).unwrapErr()).toMatchObject({kind: 'unavailable', message: EGRESS_OFFLINE_MESSAGE});
+		expect(backend?.running()).toEqual([]);
+		expect(rows.browsers.size).toBe(0);
+	});
+
+	test('turned off again, browses from the cloud', async () => {
+		(await routes.handleSetBrowserEgressRoute(request({on: true}))).unwrap();
+		expect((await routes.handleSetBrowserEgressRoute(request({on: false}))).unwrap()).toEqual(FROM_CLOUD);
+		(await routes.handleOpenTabRoute(request())).unwrap();
+		expect(browsers()).toEqual([expect.objectContaining({egressDeviceId: null, egressDeviceName: null})]);
+	});
+
+	test('can’t be turned on where the backend can’t, but can be turned off', async () => {
+		const {egress: _egress, ...without} = fakeBrowserBackend();
+		backend = {...without, running: () => [], attach: () => undefined, detach: () => undefined};
+		expect((await routes.handleSetBrowserEgressRoute(request({on: true}))).unwrapErr()).toMatchObject({kind: 'unavailable'});
+		expect((await routes.handleSetBrowserEgressRoute(request({on: false}))).unwrap()).toEqual({offered: false, on: false, computers: []});
+	});
+
+	test('is only the owner’s to set', async () => {
+		profileRow.ownerUserId = 'user-2';
+		expect((await routes.handleSetBrowserEgressRoute(request({on: true}))).unwrapErr()).toMatchObject({kind: 'not_found'});
+		expect(rows.fromComputer.size).toBe(0);
+	});
+
+	test('refuses a body that says neither', async () => {
+		expect((await routes.handleSetBrowserEgressRoute(request({on: 'yes'}))).unwrapErr()).toMatchObject({kind: 'parse_error'});
+	});
+});
+
 describe('the person’s own browsers', () => {
 	test('opens one on a blank page, its first tab, going nowhere', async () => {
 		const opened = (await routes.handleOpenTabRoute(request())).unwrap();
@@ -164,7 +233,7 @@ describe('the person’s own browsers', () => {
 		expect(done()).toEqual([]);
 		expect(remote.state.connectedTo.every((url) => url === cdp(1))).toBe(true);
 		expect(remote.state.disconnected).toBe(remote.state.connectedTo.length);
-		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({tabs: [ownView(opened.id)]});
+		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({tabs: [ownView(opened.id)], egress: FROM_CLOUD});
 	});
 
 	test('another starts another browser', async () => {
@@ -172,7 +241,7 @@ describe('the person’s own browsers', () => {
 		const second = (await routes.handleOpenTabRoute(request())).unwrap();
 
 		expect(backend?.running()).toEqual(['browser-1', 'browser-2']);
-		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({tabs: [ownView(first.id), ownView(second.id)]});
+		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({tabs: [ownView(first.id), ownView(second.id)], egress: FROM_CLOUD});
 	});
 
 	test('a new browser has what was kept restored into it, the cookies and each origin’s storage from a page that loads nothing', async () => {
@@ -192,7 +261,7 @@ describe('the person’s own browsers', () => {
 	test('one whose browser the service ended stays listed, and opens again in a new browser as the person comes to it', async () => {
 		const opened = (await routes.handleOpenTabRoute(request())).unwrap();
 		await backend?.destroy('browser-1');
-		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({tabs: [ownView(opened.id)]});
+		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({tabs: [ownView(opened.id)], egress: FROM_CLOUD});
 
 		expect((await reachShownTab(profileRow, opened.id)).isOk()).toBe(true);
 		expect(backend?.running()).toEqual(['browser-2']);
@@ -217,7 +286,7 @@ describe('the person’s own browsers', () => {
 		expect(rows.saved).toEqual([savedAs({cookies: [...SAVED.cookies, bank], origins: SAVED.origins})]);
 		expect(backend?.running()).toEqual([]);
 		expect(rows.browsers.size).toBe(0);
-		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({tabs: []});
+		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({tabs: [], egress: FROM_CLOUD});
 	});
 
 	test('Done reads each open page’s own localStorage, keeps partitioned cookies, and leaves origins no page is open on as saved', async () => {
@@ -309,9 +378,10 @@ describe('the person’s own browsers', () => {
 
 		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({
 			tabs: [
-				{id: agents.id, controller: 'agent', agentsTab: true, task: 'Order the blue socks', reason: null, url: 'https://shop.example.com/cart', title: 'Your cart', asleep: false},
+				{id: agents.id, controller: 'agent', agentsTab: true, task: 'Order the blue socks', reason: null, url: 'https://shop.example.com/cart', title: 'Your cart', asleep: false, computer: null},
 				ownView(own.id),
 			],
+			egress: FROM_CLOUD,
 		});
 		expect((await routes.handleFinishTabRoute(request({}, 'profile-1', agents.id))).unwrapErr()).toMatchObject({kind: 'conflict'});
 		expect((await routes.handleCloseTabRoute(request({}, 'profile-1', agents.id))).unwrapErr()).toMatchObject({kind: 'conflict'});
@@ -376,6 +446,7 @@ describe('closing what was left open', () => {
 		expect(rows.saved).toHaveLength(1);
 		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({
 			tabs: [{...ownView(opened.id), url: 'https://shop.example.com/account', asleep: true}],
+			egress: FROM_CLOUD,
 		});
 
 		expect((await reachShownTab(profileRow, opened.id)).isOk()).toBe(true);
@@ -497,7 +568,10 @@ describe('a browser the person takes from an agent', () => {
 		expect(rows.browsers.get(agents.id)).toMatchObject({controller: 'person', reason: null, agentId: 'agent-1', taskId: 'task-1', state: 'running'});
 		expect(rows.browsers.get(agents.id)!.lastUsedAt.getTime()).toBeGreaterThan(Date.now() - 60_000);
 		expect((await routes.handleGetBrowserRoute(request())).unwrap()).toEqual({
-			tabs: [{id: agents.id, controller: 'person', agentsTab: true, task: 'Order the blue socks', reason: null, url: 'https://shop.example.com/cart', title: 'Your cart', asleep: false}],
+			tabs: [
+				{id: agents.id, controller: 'person', agentsTab: true, task: 'Order the blue socks', reason: null, url: 'https://shop.example.com/cart', title: 'Your cart', asleep: false, computer: null},
+			],
+			egress: FROM_CLOUD,
 		});
 		expect(backend?.running()).toEqual(['browser-1']);
 		expect(done()).toEqual([]);

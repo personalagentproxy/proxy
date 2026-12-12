@@ -1,7 +1,7 @@
 import {Ok, type Result} from 'ts-results-es';
 
 import type {ApiError} from '@proxy/utils';
-import {isRunning, type BrowserSessionRow, type DeleteIf, type HandedBack, type NewBrowserSession, type RunningBrowser, type SleepIf, type TabAt} from '@proxy/db/browser-session';
+import {isRunning, type BrowserSessionRow, type DeleteIf, type EgressDevice, type HandedBack, type NewBrowserSession, type RunningBrowser, type SleepIf, type TabAt} from '@proxy/db/browser-session';
 
 /**
  * What the browser module's tests stand in for, kept in memory: the rows of @proxy/db/browser-session,
@@ -14,6 +14,8 @@ import {isRunning, type BrowserSessionRow, type DeleteIf, type HandedBack, type 
 export function fakeBrowserRows() {
 	const browsers = new Map<string, BrowserSessionRow>();
 	const credentials = new Map<string, string | null>();
+	// The profiles that browse from their owner's computer.
+	const fromComputer = new Set<string>();
 	// Every credential saved, the first first.
 	const saved: string[] = [];
 	// What a test does as a tab's row is next deleted or put to sleep, or the credential next swapped, as another call would meanwhile.
@@ -52,7 +54,19 @@ export function fakeBrowserRows() {
 			made += 1;
 			// Each a millisecond after the one before, so the order they were made in is kept however fast they come.
 			const at = new Date(Date.now() + made);
-			const row: BrowserSessionRow = {...data, reason: null, state: 'running', url: '', title: '', unread: false, wakeThreadId: null, lastUsedAt: at, createdAt: at};
+			const row: BrowserSessionRow = {
+				...data,
+				egressDeviceId: data.egressDeviceId ?? null,
+				egressDeviceName: data.egressDeviceName ?? null,
+				reason: null,
+				state: 'running',
+				url: '',
+				title: '',
+				unread: false,
+				wakeThreadId: null,
+				lastUsedAt: at,
+				createdAt: at,
+			};
 			browsers.set(row.id, row);
 			return Ok(row);
 		},
@@ -74,10 +88,17 @@ export function fakeBrowserRows() {
 		},
 		sleepBrowser: async (browserId: string, only: SleepIf, at: TabAt) => {
 			await happen('sleepBrowser');
-			return update(browserId, (browser) => sleeps(browser, only), {state: 'asleep', backendId: null, backendRef: null, targetId: null, ...at});
+			return update(browserId, (browser) => sleeps(browser, only), {state: 'asleep', backendId: null, backendRef: null, targetId: null, egressDeviceId: null, egressDeviceName: null, ...at});
 		},
-		wakeBrowser: async (browserId: string, running: RunningBrowser & {synced: string}) =>
-			update(browserId, (browser) => browser.state === 'asleep', {...running, state: 'running', unread: true, lastUsedAt: new Date()}),
+		wakeBrowser: async (browserId: string, running: RunningBrowser & {synced: string} & EgressDevice) =>
+			update(browserId, (browser) => browser.state === 'asleep', {
+				...running,
+				egressDeviceId: running.egressDeviceId ?? null,
+				egressDeviceName: running.egressDeviceName ?? null,
+				state: 'running',
+				unread: true,
+				lastUsedAt: new Date(),
+			}),
 		handOverBrowser: async (browserId: string, agentId: string, reason: string, wakeThreadId: string | null) =>
 			update(browserId, (browser) => browser.controller === 'agent' && browser.agentId === agentId, {controller: 'person', reason, wakeThreadId, lastUsedAt: new Date()}),
 		takeBrowser: async (browserId: string) =>
@@ -112,6 +133,15 @@ export function fakeBrowserRows() {
 			return Ok(undefined);
 		},
 		getProfileCredential: async (connectionId: string) => Ok(credentials.get(connectionId) ?? null),
+		getBrowseFromComputer: async (connectionId: string) => Ok(fromComputer.has(connectionId)),
+		setBrowseFromComputer: async (connectionId: string, on: boolean) => {
+			if (on) {
+				fromComputer.add(connectionId);
+				return Ok(undefined);
+			}
+			fromComputer.delete(connectionId);
+			return Ok(undefined);
+		},
 		swapProfileCredential: async (connectionId: string, from: string | null, to: string) => {
 			await happen('swap');
 			if ((credentials.get(connectionId) ?? null) !== from) {
@@ -137,6 +167,7 @@ export function fakeBrowserRows() {
 	return {
 		browsers,
 		credentials,
+		fromComputer,
 		saved,
 		meanwhile,
 		module,
@@ -145,6 +176,7 @@ export function fakeBrowserRows() {
 		clear: () => {
 			browsers.clear();
 			credentials.clear();
+			fromComputer.clear();
 			saved.length = 0;
 			delete meanwhile.deleteBrowser;
 			delete meanwhile.sleepBrowser;

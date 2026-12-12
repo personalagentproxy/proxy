@@ -807,6 +807,8 @@ describe('ConnectionPage', () => {
 
 	// The profile's page at `entry`, its Browser tab unless the address names another, with its
 	// browser's tabs as given, or as `browser` gives them each time the page loads.
+	// Where the profile's browsers reach the web from, as a profile that browses from the cloud is told.
+	const FROM_CLOUD = {offered: true, on: false, computers: []};
 	const renderProfile = (
 		browser: BrowserView | (() => BrowserView),
 		entry = '/acme/connections/conn-1',
@@ -837,6 +839,7 @@ describe('ConnectionPage', () => {
 		url: 'https://accounts.example.org/sign-in',
 		title: 'Sign in',
 		asleep: false,
+		computer: null,
 	};
 	const handedTab: BrowserTabView = {
 		id: 'tab-2',
@@ -847,6 +850,7 @@ describe('ConnectionPage', () => {
 		url: 'https://shop.example.com/checkout',
 		title: 'Checkout',
 		asleep: false,
+		computer: null,
 	};
 	const agentsTab: BrowserTabView = {
 		id: 'tab-3',
@@ -857,6 +861,7 @@ describe('ConnectionPage', () => {
 		url: 'https://bank.example.org/',
 		title: '',
 		asleep: false,
+		computer: null,
 	};
 	const asleepTab: BrowserTabView = {
 		...agentsTab,
@@ -876,7 +881,7 @@ describe('ConnectionPage', () => {
 	};
 
 	// What the page asked the api for, by address and method, the api answering `answer`.
-	async function requests(click: () => void, answer: unknown = {tabs: []}) {
+	async function requests(click: () => void, answer: unknown = {tabs: [], egress: FROM_CLOUD}) {
 		const fetch = spyOn(globalThis, 'fetch').mockResolvedValue(
 			new Response(JSON.stringify(answer), {headers: {'content-type': 'application/json'}}),
 		);
@@ -907,7 +912,7 @@ describe('ConnectionPage', () => {
 	}
 
 	test('a browser profile opens on its browser, for its owner, offering to open a tab, its permissions read and act on pages, and never shared', async () => {
-		renderProfile({tabs: []});
+		renderProfile({tabs: [], egress: FROM_CLOUD});
 
 		expect(await screen.findByRole('button', {name: 'Open a tab'})).toBeDefined();
 		expect(screen.getByText(/each tab in a browser of its own/)).toBeDefined();
@@ -926,7 +931,7 @@ describe('ConnectionPage', () => {
 
 	test('Open a tab opens a new tab of the person’s, and its popup once it is listed', async () => {
 		let current: BrowserTabView[] = [];
-		renderProfile(() => ({tabs: current}));
+		renderProfile(() => ({tabs: current, egress: FROM_CLOUD}));
 		const open = await screen.findByRole('button', {name: 'Open a tab'});
 
 		current = [ownTab];
@@ -941,7 +946,7 @@ describe('ConnectionPage', () => {
 	});
 
 	test('lists every tab, what needs the person first, then theirs, then agents’ at work, then asleep, newest first among each', async () => {
-		renderProfile({tabs: [ownTab, handedTab, agentsTab, asleepTab, takenTab]});
+		renderProfile({tabs: [ownTab, handedTab, agentsTab, asleepTab, takenTab], egress: FROM_CLOUD});
 		await screen.findByRole('list', {name: 'Tabs'});
 
 		expect(rows()).toEqual([
@@ -957,7 +962,10 @@ describe('ConnectionPage', () => {
 	});
 
 	test('a tab waiting for the person is marked with the attention color, and none other', async () => {
-		renderProfile({tabs: [ownTab, handedTab, agentsTab, {...ownTab, id: 'tab-4', asleep: true}]});
+		renderProfile({
+			tabs: [ownTab, handedTab, agentsTab, {...ownTab, id: 'tab-4', asleep: true}],
+			egress: FROM_CLOUD,
+		});
 		await screen.findByRole('list', {name: 'Tabs'});
 		const [waiting, ...others] = list().getAllByRole('listitem');
 
@@ -970,7 +978,7 @@ describe('ConnectionPage', () => {
 	});
 
 	test('a row opens its tab’s popup, at an address of its own, without loading the page again; Minimize closes it, changing nothing', async () => {
-		const loads = renderProfile({tabs: [agentsTab]});
+		const loads = renderProfile({tabs: [agentsTab], egress: FROM_CLOUD});
 		fireEvent.click(await screen.findByRole('button', {name: /bank\.example\.org/}));
 
 		expect(await screen.findByRole('dialog')).toBeDefined();
@@ -992,7 +1000,7 @@ describe('ConnectionPage', () => {
 	});
 
 	test('an agent’s link opens the page with the tab’s popup open', async () => {
-		renderProfile({tabs: [ownTab, agentsTab]}, linkTo('tab-3'));
+		renderProfile({tabs: [ownTab, agentsTab], egress: FROM_CLOUD}, linkTo('tab-3'));
 		expect(await screen.findByRole('dialog')).toBeDefined();
 		expect(popup().getByText('Watching')).toBeDefined();
 		expect(popup().getByText('bank.example.org · Agent working · Check the account')).toBeDefined();
@@ -1004,14 +1012,14 @@ describe('ConnectionPage', () => {
 	});
 
 	test('a link to a tab no longer open says so in place of the popup', async () => {
-		renderProfile({tabs: [ownTab]}, linkTo('tab-9'));
+		renderProfile({tabs: [ownTab], egress: FROM_CLOUD}, linkTo('tab-9'));
 		expect(await screen.findByText('This tab isn’t open any more')).toBeDefined();
 		expect(screen.queryByRole('img')).toBeNull();
 		expect(screen.queryByRole('button', {name: 'Take control'})).toBeNull();
 	});
 
 	test('pressing an agent’s tab only watched points to Take control, flashing it anew for each press', async () => {
-		renderProfile({tabs: [agentsTab]}, linkTo('tab-3'));
+		renderProfile({tabs: [agentsTab], egress: FROM_CLOUD}, linkTo('tab-3'));
 		const view = await screen.findByRole('img', {name: 'The agent’s tab'});
 		expect(document.querySelector('[data-take-control-hint]')).toBeNull();
 
@@ -1028,7 +1036,7 @@ describe('ConnectionPage', () => {
 
 	test('Take control takes the agent’s tab at once, asking nothing first, and the view becomes the person’s', async () => {
 		let current = [agentsTab];
-		renderProfile(() => ({tabs: current}), linkTo('tab-3'));
+		renderProfile(() => ({tabs: current, egress: FROM_CLOUD}), linkTo('tab-3'));
 		const take = await screen.findByRole('button', {name: 'Take control'});
 
 		current = [{...agentsTab, controller: 'person'}];
@@ -1044,7 +1052,7 @@ describe('ConnectionPage', () => {
 	});
 
 	test('an agent’s tab asleep says where it is asleep, and is still taken with Take control', async () => {
-		renderProfile({tabs: [asleepTab]}, linkTo('tab-5'));
+		renderProfile({tabs: [asleepTab], egress: FROM_CLOUD}, linkTo('tab-5'));
 		expect(await screen.findByText('Asleep at Orders')).toBeDefined();
 		expect(popup().queryByRole('img')).toBeNull();
 		expect(
@@ -1054,7 +1062,7 @@ describe('ConnectionPage', () => {
 
 	test('a tab the person took is given back, its popup going on watching it', async () => {
 		let current = [takenTab];
-		renderProfile(() => ({tabs: current}), linkTo('tab-6'));
+		renderProfile(() => ({tabs: current, egress: FROM_CLOUD}), linkTo('tab-6'));
 		expect(await screen.findByText(/The agent waits until you give it back/)).toBeDefined();
 		expect(popup().queryByRole('button', {name: 'Done'})).toBeNull();
 
@@ -1068,7 +1076,7 @@ describe('ConnectionPage', () => {
 
 	test('a tab the person took is closed with Close tab, closing its popup', async () => {
 		let current = [takenTab];
-		renderProfile(() => ({tabs: current}), linkTo('tab-6'));
+		renderProfile(() => ({tabs: current, egress: FROM_CLOUD}), linkTo('tab-6'));
 		const close = await screen.findByRole('button', {name: 'Close tab'});
 
 		current = [];
@@ -1081,7 +1089,7 @@ describe('ConnectionPage', () => {
 
 	test('a tab handed over says what the agent asks, and Done gives it back, closing its popup', async () => {
 		let current = [handedTab];
-		renderProfile(() => ({tabs: current}), linkTo('tab-2'));
+		renderProfile(() => ({tabs: current, egress: FROM_CLOUD}), linkTo('tab-2'));
 		expect(await screen.findByText('“Order the blue socks” asks you:')).toBeDefined();
 		expect(
 			popup().getByText('The cart holds 2 items, $34.10 in all: place the order.'),
@@ -1098,7 +1106,7 @@ describe('ConnectionPage', () => {
 
 	test('a tab handed over can be skipped instead, given back without doing it, closing its popup', async () => {
 		let current = [handedTab];
-		renderProfile(() => ({tabs: current}), linkTo('tab-2'));
+		renderProfile(() => ({tabs: current, egress: FROM_CLOUD}), linkTo('tab-2'));
 		expect(await screen.findByText('“Order the blue socks” asks you:')).toBeDefined();
 
 		current = [{...handedTab, controller: 'agent', reason: null}];
@@ -1112,14 +1120,14 @@ describe('ConnectionPage', () => {
 	});
 
 	test('only a tab handed over has Skip', async () => {
-		renderProfile(() => ({tabs: [takenTab]}), linkTo('tab-6'));
+		renderProfile(() => ({tabs: [takenTab], egress: FROM_CLOUD}), linkTo('tab-6'));
 		expect(await screen.findByRole('button', {name: 'Give it back'})).toBeDefined();
 		expect(popup().queryByRole('button', {name: 'Skip'})).toBeNull();
 	});
 
 	test('the person’s own tab is finished with Done, saving their sign-ins and closing it', async () => {
 		let current = [ownTab];
-		renderProfile(() => ({tabs: current}), linkTo('tab-1'));
+		renderProfile(() => ({tabs: current, egress: FROM_CLOUD}), linkTo('tab-1'));
 		expect(await screen.findByText(/then press Done to save your sign-ins/)).toBeDefined();
 		expect(popup().getByText('Your tab')).toBeDefined();
 		expect(popup().queryByRole('button', {name: 'Close tab'})).toBeNull();
@@ -1130,6 +1138,94 @@ describe('ConnectionPage', () => {
 			await requests(() => fireEvent.click(popup().getByRole('button', {name: 'Done'}))),
 		).toEqual([['/api/orgs/acme/connections/conn-1/browser/tabs/tab-1/done', 'POST']]);
 		await popupClosed();
+	});
+
+	const MAC = {id: '0b6b3a52-3d0e-4f1c-9a43-6f1b2c3d4e5f', name: 'Dana’s MacBook'};
+	const STUDIO = {id: '5f4e3d2c-1b6f-4a34-8c1e-0d3a5b2c6b0b', name: 'Studio'};
+
+	test('browsing from the person’s computer is off to start with, and turned on on the profile’s page', async () => {
+		renderProfile({tabs: [], egress: FROM_CLOUD});
+		const box = await screen.findByRole('checkbox', {name: 'Browse from your computer'});
+		expect(box.getAttribute('aria-checked')).toBe('false');
+		expect(screen.queryByText(/Browsers start from/)).toBeNull();
+
+		const fetch = spyOn(globalThis, 'fetch').mockResolvedValue(
+			new Response(JSON.stringify({offered: true, on: true, computers: [MAC]}), {
+				headers: {'content-type': 'application/json'},
+			}),
+		);
+		try {
+			fireEvent.click(box);
+			await waitFor(() => expect(fetch).toHaveBeenCalled());
+			const [url, options] = fetch.mock.calls[0] ?? [];
+			expect([String(url), options?.method, options?.body]).toEqual([
+				'/api/orgs/acme/connections/conn-1/browser/egress',
+				'PUT',
+				JSON.stringify({on: true}),
+			]);
+		} finally {
+			fetch.mockRestore();
+		}
+	});
+
+	test('on, it says which computer browsers start from, the one turned to last first', async () => {
+		renderProfile({tabs: [], egress: {offered: true, on: true, computers: [MAC, STUDIO]}});
+		expect(
+			await screen.findByText(
+				'Browsers start from Dana’s MacBook, the one you turned to last. Also online: Studio.',
+			),
+		).toBeDefined();
+		expect(
+			screen
+				.getByRole('checkbox', {name: 'Browse from your computer'})
+				.getAttribute('aria-checked'),
+		).toBe('true');
+	});
+
+	test('on with none of the person’s computers online, it says no browser can start', async () => {
+		renderProfile({tabs: [], egress: {offered: true, on: true, computers: []}});
+		expect(await screen.findByText(/None of your computers is online/)).toBeDefined();
+	});
+
+	test('where the server doesn’t offer it, it isn’t shown', async () => {
+		renderProfile({tabs: [], egress: {offered: false, on: false, computers: []}});
+		expect(await screen.findByRole('button', {name: 'Open a tab'})).toBeDefined();
+		expect(screen.queryByRole('checkbox', {name: 'Browse from your computer'})).toBeNull();
+	});
+
+	test('a tab says which computer it browses from', async () => {
+		renderProfile({
+			tabs: [{...agentsTab, computer: MAC.name}],
+			egress: {offered: true, on: true, computers: [MAC]},
+		});
+		expect(await screen.findAllByText(/· from Dana’s MacBook/)).not.toHaveLength(0);
+	});
+
+	test('in the desktop app, it says whether this computer carries browsing, and offers turning to it', async () => {
+		const claimed: string[] = [];
+		window.personalAgentProxyDesktop = {
+			updateReady: async () => null,
+			onUpdateReady: () => () => undefined,
+			restart: () => undefined,
+			egress: {
+				status: async () => ({enabled: true, state: 'online', device: STUDIO}),
+				setEnabled: async (enabled) => ({enabled, state: 'online', device: STUDIO}),
+				claim: async () => {
+					claimed.push(STUDIO.id);
+					return {enabled: true, state: 'online', device: STUDIO};
+				},
+				onStatus: () => () => undefined,
+			},
+		};
+		try {
+			renderProfile({tabs: [], egress: {offered: true, on: true, computers: [MAC, STUDIO]}});
+			expect(await screen.findByText(/Let Studio carry browsing/)).toBeDefined();
+			expect(screen.getByText('· Online.')).toBeDefined();
+			fireEvent.click(screen.getByRole('button', {name: 'Browse from this computer'}));
+			await waitFor(() => expect(claimed).toEqual([STUDIO.id]));
+		} finally {
+			delete window.personalAgentProxyDesktop;
+		}
 	});
 });
 

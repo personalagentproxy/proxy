@@ -39,11 +39,19 @@ export function isRunning(browser: BrowserSessionRow): browser is RunningBrowser
 	);
 }
 
+/**
+ * The computer of the profile's owner a tab's browser reaches the web through, where the profile
+ * browsed from their computer as the browser started (schema.prisma BrowserSession); none for one
+ * going out through the backend's network.
+ */
+export type EgressDevice = Partial<Pick<BrowserSessionRow, 'egressDeviceId' | 'egressDeviceName'>>;
+
 export type NewBrowserSession = Pick<
 	BrowserSessionRow,
 	'id' | 'orgId' | 'connectionId' | 'agentId' | 'taskId' | 'threadId' | 'controller' | 'synced'
 > &
-	RunningBrowser;
+	RunningBrowser &
+	EgressDevice;
 
 /** Where a tab is: its page's address and title. */
 export type TabAt = {url: string; title: string};
@@ -165,7 +173,15 @@ export function sleepBrowser(
 	return changed(
 		db.browserSession.updateMany({
 			where: {id: browserId, state: 'running', backendRef: only.backendRef, ...unused},
-			data: {state: 'asleep', backendId: null, backendRef: null, targetId: null, ...at},
+			data: {
+				state: 'asleep',
+				backendId: null,
+				backendRef: null,
+				targetId: null,
+				egressDeviceId: null,
+				egressDeviceName: null,
+				...at,
+			},
 		}),
 	);
 }
@@ -176,12 +192,19 @@ export function sleepBrowser(
  */
 export function wakeBrowser(
 	browserId: string,
-	running: RunningBrowser & Pick<BrowserSessionRow, 'synced'>,
+	running: RunningBrowser & Pick<BrowserSessionRow, 'synced'> & EgressDevice,
 ): Promise<Result<boolean, ApiError>> {
 	return changed(
 		db.browserSession.updateMany({
 			where: {id: browserId, state: 'asleep'},
-			data: {...running, state: 'running', unread: true, lastUsedAt: new Date()},
+			data: {
+				...running,
+				egressDeviceId: running.egressDeviceId ?? null,
+				egressDeviceName: running.egressDeviceName ?? null,
+				state: 'running',
+				unread: true,
+				lastUsedAt: new Date(),
+			},
 		}),
 	);
 }
@@ -322,6 +345,31 @@ export function getProfileCredential(
 			select: {credential: true},
 		});
 		return row?.credential ?? null;
+	});
+}
+
+/** Whether the profile's browsers browse from its owner's computer (schema.prisma Connection). */
+export function getBrowseFromComputer(connectionId: string): Promise<Result<boolean, ApiError>> {
+	return wrapDb(async () => {
+		const row = await db.connection.findUnique({
+			where: {id: connectionId},
+			select: {browseFromComputer: true},
+		});
+		return row?.browseFromComputer ?? false;
+	});
+}
+
+/** Sets whether the profile's browsers started from now on browse from its owner's computer. */
+export function setBrowseFromComputer(
+	connectionId: string,
+	on: boolean,
+): Promise<Result<void, ApiError>> {
+	return Do(async ($) => {
+		$(
+			await wrapDb(() =>
+				db.connection.update({where: {id: connectionId}, data: {browseFromComputer: on}}),
+			),
+		);
 	});
 }
 

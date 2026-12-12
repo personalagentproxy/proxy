@@ -11,6 +11,7 @@ import {
 } from './channels';
 import {createClaudeSignIn, type FinishAnswer, type StartAnswer} from './claude-sign-in';
 import {DEEP_LINK_SCHEME, findDeepLink, parseDeepLink, type DeepLink} from './deep-link';
+import {initEgress, type Egress} from './egress';
 import {DESKTOP_VERSION} from './env';
 import {fromApp} from './ipc';
 import {initNotifications} from './notifications';
@@ -21,12 +22,15 @@ import {createMainWindow, isAppPage, loadApp, showSignIn} from './window';
 // process keeps the window, signs in through the browser, takes the app's links: the browser
 // coming back from the sign-in, and from what the app hands it, as a service's sign-in is; shows
 // the notifications the page asks for; and signs the person in to Claude for the Account page,
-// minting the token on this computer.
+// minting the token on this computer; and, where the person lets it, lets their browser profiles'
+// cloud browsers go out through this computer (egress/).
 
 // So the web app can tell it is in the desktop app, and which version.
 app.userAgentFallback = `${app.userAgentFallback} PersonalAgentProxyDesktop/${DESKTOP_VERSION}`;
 
 let mainWindow: BrowserWindow | null = null;
+// Browsing from this computer, once the app is ready.
+let egress: Egress | null = null;
 
 function currentWindow(): BrowserWindow | null {
 	if (mainWindow && !mainWindow.isDestroyed()) {
@@ -69,6 +73,15 @@ function openPath(path: string): void {
 	win.webContents.send(OPEN_PATH_CHANNEL, path);
 }
 
+// The window, focused, or loaded again where there is none, as the menu-bar item asks.
+function reopenWindow(): void {
+	if (currentWindow()) {
+		focusWindow();
+		return;
+	}
+	loadApp(window());
+}
+
 async function onDeepLink(link: DeepLink): Promise<void> {
 	await app.whenReady();
 	const win = focusWindow();
@@ -91,6 +104,7 @@ async function onDeepLink(link: DeepLink): Promise<void> {
 		return;
 	}
 
+	egress?.signedIn();
 	loadApp(win);
 }
 
@@ -143,9 +157,10 @@ function start(): void {
 		void onDeepLink(link);
 	});
 
-	// On macOS the app stays open without a window, and the Dock icon opens one again.
+	// On macOS the app stays open without a window, and the Dock icon opens one again; elsewhere
+	// too while browsers go out through this computer, its menu-bar item opening one again.
 	app.on('window-all-closed', () => {
-		if (process.platform !== 'darwin') {
+		if (process.platform !== 'darwin' && egress?.keepsRunning() !== true) {
 			app.quit();
 		}
 	});
@@ -165,6 +180,7 @@ function start(): void {
 		initUpdates(currentWindow);
 		initNotifications(openPath);
 		initClaudeSignIn();
+		egress = initEgress({currentWindow, openWindow: reopenWindow});
 		const link = findDeepLink(process.argv);
 		if (link) {
 			void onDeepLink(link);

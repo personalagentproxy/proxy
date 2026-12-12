@@ -51,6 +51,20 @@ everything but the app's own origin out of the window: links out of the app open
 - A bank is connected in the window as in the browser: Plaid Link runs in its frame over the page,
   and an OAuth bank's sign-in, which Link opens in a popup that reports back to it, gets a window of
   the app's for that, the one popup that doesn't go to the browser.
+- Browsing from this computer (`src/egress/`, `@proxy/contracts/egress`): where the person turns it
+  on, off until they do and kept in the app's folder with the computer's id (`egress.json`), the
+  app holds a WebSocket open to the browser service's relay, with a token the api mints for whoever
+  the window is signed in as (`POST /api/desktop/egress/link`), and a browser profile set to browse
+  from the person's computer has its cloud browser's traffic come out of this one. Each stream the
+  relay asks for is checked first (`policy.ts`): ports 443 and 80 only, the name resolved here,
+  IPv4 only, and refused where any address is private, reserved or the computer's own; the address
+  checked is the one dialled. The app claims the person's browsing, so browsers started from then
+  on go out through it, as it starts, as it's turned on, as the computer wakes, as the app is
+  signed in, and from its menu-bar item; a link that drops is resumed without claiming. Signing out
+  in the window closes the link. While it's on, the menu-bar item shows where it stands, the app
+  stays running with no window, and the computer is kept from idle sleep while a browser has
+  streams open through it, and a minute after. The page asks and hears through the preload's
+  `egress`. Logs say how many streams a link carried and why any were refused, never where to.
 - The main process is bundled by `build.ts` into `dist/main.cjs`, the splash pages as text in it.
 
 ## Development

@@ -2,7 +2,8 @@ import type {Result} from 'ts-results-es';
 import type {z} from 'zod';
 
 import {ApiErr, type ApiError, type FetchError, httpRequest} from '@proxy/utils';
-import {browserDestroyedSchema, browserErrorSchema, browserReachSchema, browserRefSchema, createBrowserBodySchema, type CreateBrowserBody} from '@proxy/contracts/browser';
+import {browserCreatedSchema, browserDestroyedSchema, browserErrorSchema, browserReachSchema, createBrowserBodySchema} from '@proxy/contracts/browser';
+import {EGRESS_OFFLINE, EGRESS_OFFLINE_MESSAGE, egressDevicesSchema, egressLinkBodySchema, egressLinkSchema} from '@proxy/contracts/egress';
 
 import type {BrowserBackend} from './backend';
 
@@ -40,6 +41,9 @@ function toApiError(error: FetchError): ApiError {
 		return ApiErr.providerUnreachable(error, SERVICE_UNREACHABLE);
 	}
 	const {kind, message} = parsed.data.error;
+	if (kind === EGRESS_OFFLINE) {
+		return ApiErr.unavailable(EGRESS_OFFLINE_MESSAGE);
+	}
 	if (kind === 'not_found') {
 		return ApiErr.notFound('browser', undefined, message);
 	}
@@ -62,7 +66,7 @@ function toApiError(error: FetchError): ApiError {
 export function remoteBrowserBackend({url, token, headers}: RemoteBrowserOptions): BrowserBackend {
 	const base = url.replace(/\/+$/, '');
 
-	const call = async <S extends z.ZodType>(method: 'GET' | 'POST' | 'DELETE', path: string, body: CreateBrowserBody | null, schema: S): Promise<Result<z.infer<S>, ApiError>> => {
+	const call = async <S extends z.ZodType>(method: 'GET' | 'POST' | 'DELETE', path: string, body: object | null, schema: S): Promise<Result<z.infer<S>, ApiError>> => {
 		const answer = await httpRequest(
 			`${base}${path}`,
 			{
@@ -78,8 +82,13 @@ export function remoteBrowserBackend({url, token, headers}: RemoteBrowserOptions
 
 	return {
 		id: 'remote',
-		create: async (browser) => (await call('POST', '/browsers', createBrowserBodySchema.parse(browser), browserRefSchema)).map(({ref}) => ref),
+		create: async (browser) =>
+			(await call('POST', '/browsers', createBrowserBodySchema.parse(browser), browserCreatedSchema)).map(({ref, egressDevice}) => (egressDevice === undefined ? {ref} : {ref, egressDevice})),
 		reach: (ref) => call('GET', at(ref), null, browserReachSchema),
 		destroy: async (ref) => (await call('DELETE', at(ref), null, browserDestroyedSchema)).map(() => undefined),
+		egress: {
+			link: (body) => call('POST', '/egress/link', egressLinkBodySchema.parse(body), egressLinkSchema),
+			devices: (userId) => call('GET', `/egress/users/${encodeURIComponent(userId)}/devices`, null, egressDevicesSchema),
+		},
 	};
 }

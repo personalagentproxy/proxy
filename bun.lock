@@ -113,12 +113,14 @@
     },
     "packages/desktop": {
       "name": "desktop",
-      "version": "0.0.6",
+      "version": "0.0.7",
       "dependencies": {
+        "@proxy/contracts": "workspace:*",
         "@proxy/utils": "workspace:*",
       },
       "devDependencies": {
         "@types/bun": "latest",
+        "@types/ws": "^8.18.2",
         "dotenv": "^16.6.1",
         "electron": "^41.0.0",
         "electron-builder": "^26.18.0",
@@ -127,6 +129,7 @@
         "oxlint": "^1.79.0",
         "ts-results-es": "^7.1.0",
         "typescript": "~6.0.2",
+        "ws": "^8.23.1",
         "zod": "^4.5.4",
       },
     },
@@ -2512,6 +2515,8 @@
     "conf/json-schema-typed": ["json-schema-typed@7.0.3", "", {}, "sha512-7DE8mpG+/fVw+dTpjbxnx47TaMnDfOI1jwft9g1VybltZCduyRQPJPvc+zzKY9WPHxhPWczyFuYa6I8Mw4iU5A=="],
 
     "desktop/@types/bun": ["@types/bun@1.4.4", "", { "dependencies": { "bun-types": "1.4.4" } }, "sha512-9wkRDXUXK124pEnAutE6n/l18j+i9GC5IAHK8TmX/2nlySETmky0OU6yL5U8pW1AoKh++AN9auDCr647BfurjQ=="],
+
+    "desktop/ws": ["ws@8.23.1", "", { "peerDependencies": { "bufferutil": "^4.0.1", "utf-8-validate": ">=5.0.2" }, "optionalPeers": ["bufferutil", "utf-8-validate"] }, "sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA=="],
 
     "dir-compare/minimatch": ["minimatch@3.1.5", "", { "dependencies": { "brace-expansion": "^1.1.7" } }, "sha512-VgjWUsnnT6n+NUk6eZq77zeFdpW2LWDzP6zFGrCbHXiYNul5Dzqk2HHQ5uFH2DNW5Xbp8+jVzaeNt94ssEEl4w=="],
 

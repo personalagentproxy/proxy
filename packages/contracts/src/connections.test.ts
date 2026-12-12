@@ -14,10 +14,19 @@ describe('a profile’s browser', () => {
 			url: 'about:blank',
 			title: '',
 			asleep: false,
+			computer: null,
 		};
+		const fromCloud = {offered: true, on: false, computers: []};
 		const views: BrowserView[] = [
-			{tabs: []},
+			{tabs: [], egress: fromCloud},
+			{tabs: [], egress: {offered: false, on: false, computers: []}},
 			{
+				tabs: [{...tab, id: 'tab-1', controller: 'agent', computer: 'Dana’s MacBook'}],
+				egress: {offered: true, on: true, computers: [{id: 'd-1', name: 'Dana’s MacBook'}]},
+			},
+			{tabs: [], egress: {offered: true, on: true, computers: null}},
+			{
+				egress: fromCloud,
 				tabs: [
 					{...tab, id: 'tab-1', controller: 'person', agentsTab: false},
 					{...tab, id: 'tab-2', controller: 'agent', task: 'Order the blue socks'},
@@ -47,17 +56,21 @@ describe('a profile’s browser', () => {
 			url: '',
 			title: '',
 			asleep: false,
+			computer: null,
 		};
-		expect(browserViewSchema.safeParse({tabs: [tab]}).success).toBe(false);
+		const egress = {offered: true, on: false, computers: []};
+		expect(browserViewSchema.safeParse({tabs: [tab], egress}).success).toBe(false);
 		expect(
-			browserViewSchema.safeParse({tabs: [{...tab, controller: 'person', agentsTab: undefined}]})
-				.success,
+			browserViewSchema.safeParse({
+				tabs: [{...tab, controller: 'person', agentsTab: undefined}],
+				egress,
+			}).success,
 		).toBe(false);
-		expect(browserViewSchema.safeParse({tabs: [{...tab, controller: 'person'}]}).success).toBe(
-			true,
-		);
-		expect(browserViewSchema.safeParse({tabs: [{...tab, controller: 'robot'}]}).success).toBe(
-			false,
-		);
+		expect(
+			browserViewSchema.safeParse({tabs: [{...tab, controller: 'person'}], egress}).success,
+		).toBe(true);
+		expect(
+			browserViewSchema.safeParse({tabs: [{...tab, controller: 'robot'}], egress}).success,
+		).toBe(false);
 	});
 });

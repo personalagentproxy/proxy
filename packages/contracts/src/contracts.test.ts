@@ -149,6 +149,7 @@ describe('contracts', () => {
 					url: 'https://tables.example.com/',
 					title: 'Sign in',
 					asleep: false,
+					computer: null,
 					at: '2026-03-02T09:25:00.000Z',
 				},
 			],

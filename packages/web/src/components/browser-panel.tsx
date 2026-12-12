@@ -14,6 +14,7 @@ import {
 	skipBrowserTab,
 	takeBrowserTab,
 } from '@/client/connections-client';
+import {BrowserEgress} from '@/components/browser-egress';
 import {BrowserTabDialog, type TabStep} from '@/components/browser-tab-dialog';
 import {Row, RowList} from '@/components/row-list';
 import {SuccessLine} from '@/components/success-line';
@@ -176,6 +177,7 @@ export function BrowserPanel({connection, browser}: Props) {
 			: null;
 	return (
 		<div className="flex flex-col gap-3">
+			<BrowserEgress connectionId={connection.id} egress={view.egress} />
 			{outcome && <SuccessLine>{OUTCOMES[outcome]}</SuccessLine>}
 			<p className="text-sm text-muted-foreground">
 				{tabs.length === 0
@@ -242,6 +244,7 @@ function TabRow({tab, onOpen}: {tab: BrowserTabView; onOpen: () => void}) {
 							{status.label}
 						</span>
 						{status.detail !== null && ` · ${status.detail}`}
+						{tab.computer !== null && ` · from ${tab.computer}`}
 					</span>
 				</span>
 			}

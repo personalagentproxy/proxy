@@ -1,5 +1,7 @@
 import type {MouseEvent} from 'react';
 
+import type {DesktopEgressStatus} from '@proxy/contracts/egress';
+
 // The desktop app, a window around this web app (packages/desktop). It signs in through the
 // browser, which hands what it needs back through the app's own links, `personalagentproxy://…`,
 // and hands the browser what has to happen there: a service's sign-in, whose page turns the
@@ -50,10 +52,22 @@ export type DesktopUpdateStatus =
 	| {state: 'unavailable'};
 
 /**
+ * Browsing from the computer the desktop app runs on (`packages/desktop/src/egress`): whether the
+ * person lets browser profiles' browsers go out through it, where its link stands, and word as
+ * that changes; `claim` makes it the computer browsers started from now on go out through.
+ */
+export type DesktopEgress = {
+	status(): Promise<DesktopEgressStatus>;
+	setEnabled(enabled: boolean): Promise<DesktopEgressStatus>;
+	claim(): Promise<DesktopEgressStatus>;
+	onStatus(listener: (status: DesktopEgressStatus) => void): () => void;
+};
+
+/**
  * What the desktop app's window gives its pages (`packages/desktop/src/preload.ts`): the version
  * of an update it has downloaded, if any, word when it downloads one, and the restart that installs
  * it; where the update stands, word as that changes, and a look for one begun now; notifications, shown by the app, which hands back the page one opens when clicked, and the
- * count on its badge; and the Claude sign-in.
+ * count on its badge; the Claude sign-in; and browsing from the computer.
  */
 export type DesktopBridge = {
 	// Optional while installed desktop apps from before the hidden title bar still load this page.
@@ -71,6 +85,8 @@ export type DesktopBridge = {
 	setBadge?(count: number): void;
 	// Optional while installed desktop apps from before the Claude sign-in still load this page.
 	claudeSignIn?: DesktopClaudeSignIn;
+	// Optional while installed desktop apps from before browsing from the computer still load this page.
+	egress?: DesktopEgress;
 };
 
 declare global {
@@ -87,6 +103,11 @@ export function desktopBridge(): DesktopBridge | null {
 /** The desktop app's Claude sign-in; null in a browser, and in a desktop app from before it. */
 export function claudeSignIn(): DesktopClaudeSignIn | null {
 	return desktopBridge()?.claudeSignIn ?? null;
+}
+
+/** Browsing from the computer the desktop app runs on; null in a browser, and in a desktop app from before it. */
+export function desktopEgress(): DesktopEgress | null {
+	return desktopBridge()?.egress ?? null;
 }
 
 /** Whether this desktop shell removed its native title bar and needs the page to replace it. */

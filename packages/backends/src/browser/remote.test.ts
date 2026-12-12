@@ -1,5 +1,7 @@
 import {afterAll, describe, expect, test} from 'bun:test';
 
+import {EGRESS_OFFLINE_MESSAGE} from '@proxy/contracts/egress';
+
 import {remoteBrowserBackend} from './remote';
 
 /**
@@ -26,7 +28,26 @@ const service = Bun.serve({
 			return json({error: {kind: 'unauthenticated'}}, 401);
 		}
 		if (pathname === '/browsers' && request.method === 'POST') {
-			return seen.at(-1)?.body.includes('"sessionId":"taken"') ? json({error: {kind: 'conflict', message: 'That session has a browser already'}}, 409) : json({ref: 'b1'});
+			const body = seen.at(-1)?.body ?? '';
+			if (body.includes('"sessionId":"taken"')) {
+				return json({error: {kind: 'conflict', message: 'That session has a browser already'}}, 409);
+			}
+			if (body.includes('"userId":"away"')) {
+				return json({error: {kind: 'egress_offline', message: 'No computer'}}, 503);
+			}
+			if (body.includes('"egress"')) {
+				return json({ref: 'b2', egressDevice: {id: 'd1', name: 'Dana’s MacBook'}});
+			}
+			return json({ref: 'b1'});
+		}
+		if (pathname === '/egress/link' && request.method === 'POST') {
+			return json({offered: true, url: 'wss://relay.example.com/link', token: 't1'});
+		}
+		if (pathname === '/egress/users/u%201/devices' && request.method === 'GET') {
+			return json({offered: true, devices: [{id: 'd1', name: 'Dana’s MacBook', claimedAt: '2026-01-02T03:04:05.000Z'}]});
+		}
+		if (pathname === '/egress/users/u2/devices') {
+			return json({offered: false});
 		}
 		if (pathname === '/browsers/b%201' && request.method === 'GET') {
 			return json({cdpUrl: 'wss://connect.example.com/?session=b1'});
@@ -55,7 +76,7 @@ afterAll(async () => {
 
 describe('the remote browser backend', () => {
 	test('sends each method as its route, with the token, the ref encoded in the path', async () => {
-		expect((await remote.create({tenant: 'org-1', sessionId: 'one'})).unwrap()).toBe('b1');
+		expect((await remote.create({tenant: 'org-1', sessionId: 'one'})).unwrap()).toEqual({ref: 'b1'});
 		expect((await remote.reach('b 1')).unwrap()).toEqual({cdpUrl: 'wss://connect.example.com/?session=b1'});
 		expect((await remote.destroy('b1')).unwrap()).toBeUndefined();
 
@@ -64,6 +85,23 @@ describe('the remote browser backend', () => {
 		expect(JSON.parse(seen[0]!.body)).toEqual({tenant: 'org-1', sessionId: 'one'});
 		expect(seen[1]!.body).toBe('');
 		expect(seen[2]!.body).toBe('');
+	});
+
+	test('asks for a browser going out through the person’s computer, and says which it went out through', async () => {
+		expect((await remote.create({tenant: 'org-1', sessionId: 'two', egress: {userId: 'u1'}})).unwrap()).toEqual({ref: 'b2', egressDevice: {id: 'd1', name: 'Dana’s MacBook'}});
+		expect(JSON.parse(seen.at(-1)!.body)).toEqual({tenant: 'org-1', sessionId: 'two', egress: {userId: 'u1'}});
+	});
+
+	test('a person with no computer online is the api’s own words for it, whatever the service said', async () => {
+		expect((await remote.create({tenant: 'org-1', sessionId: 'three', egress: {userId: 'away'}})).unwrapErr()).toMatchObject({kind: 'unavailable', message: EGRESS_OFFLINE_MESSAGE});
+	});
+
+	test('asks for a computer’s link token, and a person’s computers, by their routes', async () => {
+		const deviceId = '7d4c1f0a-8a3e-4b8e-9b0c-2f1e3d4c5b6a';
+		expect((await remote.egress!.link({userId: 'u1', deviceId})).unwrap()).toEqual({offered: true, url: 'wss://relay.example.com/link', token: 't1'});
+		expect(JSON.parse(seen.at(-1)!.body)).toEqual({userId: 'u1', deviceId});
+		expect((await remote.egress!.devices('u 1')).unwrap()).toEqual({offered: true, devices: [{id: 'd1', name: 'Dana’s MacBook', claimedAt: '2026-01-02T03:04:05.000Z'}]});
+		expect((await remote.egress!.devices('u2')).unwrap()).toEqual({offered: false});
 	});
 
 	test('what the service refuses comes back as the api’s kind, with its words', async () => {

@@ -4,6 +4,7 @@ import {z} from 'zod';
 import {CLI_CALL_PATH, CLI_FILES_PATH, CLI_STATUS, type CliCallFailure} from '@proxy/contracts/cli';
 import {CLI_GITHUB_API_PATH, CLI_GITHUB_GIT_PATH, CLI_GITHUB_IDENTITY_PATH} from '@proxy/contracts/cli-github';
 import {BLOBS_PATH} from '@proxy/contracts/blobs';
+import {DESKTOP_EGRESS_LINK_PATH} from '@proxy/contracts/egress';
 
 import {handleActivityTimelineRoute, handleListActivityRoute, handleTaskRunRoute} from '../activity/route';
 import {handleAgentLoginRoute, handleAgentLogoutRoute} from '../agent-auth/session';
@@ -31,7 +32,8 @@ import {handleCliCallRoute} from '../cli/route';
 import {handleEditCustomMcpServerRoute, handleGetCustomMcpServerRoute, handleRefreshCustomMcpToolsRoute} from '../connections/custom/route';
 import {handleGitHubInstallationsRoute} from '../connections/github/route';
 import {chatTabs} from '../native/browser/chat-tabs';
-import {handleCloseTabRoute, handleFinishTabRoute, handleGetBrowserRoute, handleOpenTabRoute, handleSkipTabRoute, handleTakeTabRoute} from '../native/browser/routes';
+import {handleDesktopEgressLinkRoute} from '../native/browser/egress';
+import {handleCloseTabRoute, handleFinishTabRoute, handleGetBrowserRoute, handleOpenTabRoute, handleSetBrowserEgressRoute, handleSkipTabRoute, handleTakeTabRoute} from '../native/browser/routes';
 import type {ApiIntegration} from '../connections/integration';
 import {apiIntegrations} from '../connections/integrations';
 import {
@@ -151,6 +153,10 @@ export function createApiRouter(): express.Router {
 	// session and sends no Origin, so the code and its verifier are the guard there.
 	router.post('/auth/desktop/code', requireBrowserOrigin, withAuthResult('Desktop code route', handleDesktopCodeRoute));
 	router.post('/auth/desktop/session', wrapAsyncRoute('Desktop session route', handleDesktopSessionRoute));
+	// The desktop app's token for browsing from its computer (native/browser/egress.ts), asked for by
+	// its own process with the person's session, which sends no Origin: the token in the answer is
+	// all the request comes to, which no other site's page can read.
+	router.post(DESKTOP_EGRESS_LINK_PATH, withAuthResult('Desktop egress link route', handleDesktopEgressLinkRoute));
 
 	// The web app's log lines, written on as its (observability/client-logs.ts).
 	router.use('/api/client-logs', requireBrowserOrigin);
@@ -212,6 +218,7 @@ export function createApiRouter(): express.Router {
 	org.post(`${browser}/tabs/:tabId/done`, withAuthResult('Finish browser tab route', handleFinishTabRoute));
 	org.post(`${browser}/tabs/:tabId/skip`, withAuthResult('Skip browser tab route', handleSkipTabRoute));
 	org.delete(`${browser}/tabs/:tabId`, withAuthResult('Close browser tab route', handleCloseTabRoute));
+	org.put(`${browser}/egress`, withAuthResult('Set browser egress route', handleSetBrowserEgressRoute));
 	org.get('/connections/:connectionId', withAuthResult('Get connection route', handleGetConnectionRoute));
 	org.delete('/connections/:connectionId', withAuthResult('Delete connection route', handleDeleteConnectionRoute));
 	org.put('/connections/:connectionId/defaults', withAuthResult('Set connection defaults route', handleSetConnectionDefaultsRoute));
