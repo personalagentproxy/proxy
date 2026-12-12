@@ -4,7 +4,7 @@ import {PillButton} from '@proxy/ui/components/pill-button';
 import {cn} from '@proxy/ui/lib/utils';
 import {Checkbox} from '@proxy/ui/components/checkbox';
 import type {Connection} from '@proxy/contracts/connections';
-import {groupsOf, howManyOn, notGrantedNote} from '@/lib/access';
+import {actionDetails, groupsOf, howManyOn} from '@/lib/access';
 import {onSignInClick} from '@/lib/desktop';
 
 type Props = {
@@ -182,13 +182,12 @@ export function ConnectionAccess({
 						)}
 					</span>
 					<span id={descriptionId} className="text-muted-foreground">
-						{action.description}
-						{blocked && required && ` · Off while ${required.label} is off`}
-						{isUnavailable(action.id) &&
-							(signInNeeded
-								? ' · Sign in to allow it.'
-								: ' · Not allowed at sign-in. Sign in again to allow it.')}
-						{notGrantedNote(notGranted, action.id)}
+						{actionDetails(action, {
+							blockedBy: blocked && required ? required : null,
+							unavailable: isUnavailable(action.id),
+							signInNeeded,
+							notGranted,
+						})}
 					</span>
 				</div>
 			</li>

@@ -9,7 +9,8 @@ import {blobLines, ownerOf, storeBlob} from '../../blobs/blobs';
 import type {TaskCaller} from '../../agent-side/tools';
 import type {NativeToolRunner} from '../tool';
 import {act, type Step} from './act';
-import {goTo, readPage, wholeAddress} from './page';
+import {DEFAULT_EVENTS, devtoolsOf, type DevtoolsRequest, PROTOCOL_NAME, runCommand, runDownload, runScript, type Store, type Watch} from './devtools';
+import {addressOf, goTo, readPage, wholeAddress} from './page';
 import {screenshotPage} from './screenshot';
 import {closeAgentsTab, handOverTab, inAgentsTab, inNewTab, type AgentTab} from './sessions';
 import type {TabUser} from './waiting';
@@ -18,8 +19,10 @@ import type {TabUser} from './waiting';
  * A browser profile's tools, each run in a tab of the caller's agent by the tab's id (sessions.ts):
  * `browser_open` opens a new tab at a page, answering with its id, or goes on in one; `browser_read`
  * reads a tab's page again; `browser_screenshot` makes a picture of it a blob; `browser_click`,
- * `browser_type` and `browser_select` act on it by an element's ref (act.ts); `browser_hand_over`
- * gives the tab to the person for a step only they can do; `browser_close` closes it. Each answers
+ * `browser_type` and `browser_select` act on it by an element's ref (act.ts); `browser_devtools`
+ * and `browser_evaluate` send it any DevTools command or run a script in it, watching what follows,
+ * and `browser_download` downloads a file as it would load it, into a blob (devtools.ts);
+ * `browser_hand_over` gives the tab to the person for a step only they can do; `browser_close` closes it. Each answers
  * with text, the page as an outline (page.ts), under the tab's id. A tab left asleep is opened again
  * at its page by the next use, which says so. The person may take any tab at any time; each tool on
  * it is refused till they give it back, and the built-in agent's thread waiting on it is told as they
@@ -37,6 +40,25 @@ const typeSchema = z.object({tab: tabSchema, ref: refSchema, text: z.string(), s
 const selectSchema = z.object({tab: tabSchema, ref: refSchema, option: z.string()});
 const handOverSchema = z.object({tab: tabSchema, reason: z.string().trim().min(1, 'say what is ready and what the person is asked to do').max(1000)});
 const closeSchema = z.object({tab: tabSchema});
+const protocolName = (what: string) => z.string().trim().regex(PROTOCOL_NAME, `give ${what} as the protocol names it, Domain.name, such as Network.getResponseBody`);
+const watchSchema = z.object({
+	events: z.array(protocolName('each event')).min(1).max(50).optional(),
+	ms: z.number().int().min(0).max(30_000).optional(),
+	bodies: z.string().trim().min(1).optional(),
+});
+const saveSchema = z.object({field: z.string().trim().min(1).optional(), name: z.string().trim().min(1).max(200).optional()});
+const devtoolsSchema = z.object({
+	tab: tabSchema,
+	method: protocolName('method').optional(),
+	params: z.record(z.string(), z.json()).optional(),
+	watch: watchSchema.optional(),
+	save: saveSchema.optional(),
+});
+const downloadSchema = z.object({tab: tabSchema, url: z.string().trim().min(1, 'give the address of the file to download'), name: z.string().trim().min(1).max(200).optional()});
+const evaluateSchema = z.object({tab: tabSchema, script: z.string().min(1, 'give the script to run'), watch: watchSchema.optional(), save: saveSchema.optional()});
+
+// How long a watch lasts where it isn't told.
+const WATCH_MS = 3_000;
 
 // Who uses the tab: the caller's agent, and its task, by which its thread is found where it has one,
 // to be told when the person is done with a tab it waits on.
@@ -134,7 +156,7 @@ export const runBrowserScreenshot: NativeToolRunner = ({caller, connection, para
 		const {shot, woke} = $(
 			await inAgentsTab(connection, userOf(caller), tab, async (opened) => (await screenshotPage(opened.page, whole)).map((taken) => ({shot: taken, woke: opened.woke ? wokeNote(opened) : null}))),
 		);
-		const blob = $(await storeBlob(ownerOf(caller.agent), {name: screenshotName(shot.url, new Date()), type: 'image/png'}, new Blob([shot.png]).stream()));
+		const blob = $(await storeFor(caller)({name: screenshotName(shot.url, new Date()), type: 'image/png'}, new Blob([shot.png]).stream()));
 		const what = whole ? 'the whole page' : 'the page as the tab’s window shows it';
 		return [...(woke === null ? [] : [woke]), `Took a screenshot of ${what}: “${shot.title}”, ${shot.url}.`, ...blobLines(blob)].join('\n');
 	});
@@ -177,6 +199,84 @@ export const runBrowserSelect: NativeToolRunner = ({caller, connection, params})
 	Do(async ($) => {
 		const {tab, ref, option} = $(readParams('browser_select', 'tab, ref and option', selectSchema, params));
 		return $(await actOnPage(connection, userOf(caller), tab, {kind: 'select', ref, option}));
+	});
+
+// The watch asked for, the network and the console where no events are named, or none.
+function watchOf(watch: z.infer<typeof watchSchema> | undefined): Watch | null {
+	if (watch === undefined) {
+		return null;
+	}
+	return {events: watch.events ?? DEFAULT_EVENTS, ms: watch.ms ?? WATCH_MS, bodies: watch.bodies ?? null};
+}
+
+// Saving what a stream gives as a blob of the caller's agent.
+function storeFor(caller: TaskCaller): Store {
+	return (file, body) => storeBlob(ownerOf(caller.agent), file, body);
+}
+
+/**
+ * `browser_devtools {tab, method?, params?, watch?, save?}`: a DevTools command sent to the tab's
+ * page, what it answered, a string of it saved as a blob where asked, and the events watched for a
+ * window after; only a watch where no method is given.
+ */
+export const runBrowserDevtools: NativeToolRunner = ({caller, connection, params}) =>
+	Do(async ($) => {
+		const asked = $(readParams('browser_devtools', 'tab, and method, params, watch and save where wanted', devtoolsSchema, params));
+		if (asked.method === undefined && asked.watch === undefined) {
+			return $(Err(ApiErr.validationError('browser_devtools takes a method to send, a watch to record events, or both.')));
+		}
+		if (asked.save !== undefined && (asked.method === undefined || asked.save.field === undefined)) {
+			return $(Err(ApiErr.validationError('save takes the field of the answer to save, such as content, and needs a method to answer it.')));
+		}
+		const save = asked.save?.field === undefined ? null : {field: asked.save.field, name: asked.save.name ?? null};
+		const request: DevtoolsRequest = {method: asked.method ?? null, params: asked.params ?? {}, watch: watchOf(asked.watch), save};
+		return $(
+			await inAgentsTab(connection, userOf(caller), asked.tab, async (opened) => {
+				const session = await devtoolsOf(opened.page);
+				if (session.isErr()) {
+					return session;
+				}
+				return (await runCommand(session.value, request, storeFor(caller))).map((text) => underTab(opened, text));
+			}),
+		);
+	});
+
+/**
+ * `browser_evaluate {tab, script, watch?, save?}`: the script run in the tab's page as its console
+ * runs one, what it answered, a string of it saved as a blob where asked, and the events watched
+ * for a window after.
+ */
+export const runBrowserEvaluate: NativeToolRunner = ({caller, connection, params}) =>
+	Do(async ($) => {
+		const asked = $(readParams('browser_evaluate', 'tab and script, and watch and save where wanted', evaluateSchema, params));
+		const request = {watch: watchOf(asked.watch), save: asked.save === undefined ? null : {field: '', name: asked.save.name ?? null}};
+		return $(
+			await inAgentsTab(connection, userOf(caller), asked.tab, async (opened) => {
+				const session = await devtoolsOf(opened.page);
+				if (session.isErr()) {
+					return session;
+				}
+				return (await runScript(session.value, asked.script, request, storeFor(caller))).map((text) => underTab(opened, text));
+			}),
+		);
+	});
+
+/**
+ * `browser_download {tab, url, name?}`: the file at the address, whole or a path of the tab's page,
+ * downloaded as the page would load it and streamed into a blob of the agent's.
+ */
+export const runBrowserDownload: NativeToolRunner = ({caller, connection, params}) =>
+	Do(async ($) => {
+		const asked = $(readParams('browser_download', 'tab and url, and name where wanted', downloadSchema, params));
+		return $(
+			await inAgentsTab(connection, userOf(caller), asked.tab, (opened) =>
+				Do(async ($$) => {
+					const url = $$(addressOf(asked.url, opened.page.url()));
+					const session = $$(await devtoolsOf(opened.page));
+					return underTab(opened, $$(await runDownload(session, url, asked.name ?? null, storeFor(caller))));
+				}),
+			),
+		);
 	});
 
 /**

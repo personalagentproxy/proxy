@@ -8,7 +8,7 @@ import {Checkbox} from '@proxy/ui/components/checkbox';
 import {PillButton} from '@proxy/ui/components/pill-button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@proxy/ui/components/tooltip';
 import {cn} from '@proxy/ui/lib/utils';
-import {groupsOf, notGrantedNote} from '@/lib/access';
+import {actionDetails, groupsOf} from '@/lib/access';
 import {useOrgSlug} from '@/hooks/use-org';
 
 /** An agent that reaches the connection, as a column: its own settings there, and whether the person may change them. */
@@ -229,13 +229,12 @@ export function AccessGrid({
 						)}
 					</span>
 					<span className="block text-muted-foreground">
-						{action.description}
-						{blocked && required && ` · Off while ${required.label} is off`}
-						{isUnavailable(action.id) &&
-							(signInNeeded
-								? ' · Sign in to allow it.'
-								: ' · Not allowed at sign-in. Sign in again to allow it.')}
-						{notGrantedNote(notGranted, action.id)}
+						{actionDetails(action, {
+							blockedBy: blocked && required ? required : null,
+							unavailable: isUnavailable(action.id),
+							signInNeeded,
+							notGranted,
+						})}
 					</span>
 				</th>
 				<td className={cn(BOX, 'py-3')}>

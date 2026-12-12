@@ -358,7 +358,8 @@ function ConnectionsAccess({
 		const actions = integration.actions
 			.filter((action) => !changedOnly || own[action.id] !== undefined)
 			.filter(
-				(action) => named || [action.label, action.description, action.group ?? ''].some(matches),
+				(action) =>
+					named || [action.label, action.description ?? '', action.group ?? ''].some(matches),
 			);
 		if (actions.length === 0) {
 			return [];

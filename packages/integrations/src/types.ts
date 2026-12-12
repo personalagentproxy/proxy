@@ -27,7 +27,8 @@ export type Field = {
 export type Action = {
 	id: string;
 	label: string;
-	description: string;
+	// What it allows, where the label doesn't say it all.
+	description?: string;
 	// How much harm a mistake does, for the person setting it: high is what can't be undone, or
 	// reaches other people. Unknown is a custom MCP server's tool that says nothing about itself:
 	// it starts off, and is shown without a label rather than as any of the others.

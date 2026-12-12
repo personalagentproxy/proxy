@@ -126,7 +126,42 @@ mock.module('../../blobs/blobs', () => ({
 	blobLines: (blob: {id: string; name: string | null; size: number}) => [`Blob: ${blob.id}`, `Name: ${blob.name}`, `Size: ${blob.size} B`],
 }));
 
-const {runBrowserClick, runBrowserClose, runBrowserHandOver, runBrowserOpen, runBrowserRead, runBrowserScreenshot, runBrowserSelect, runBrowserType} = await import('./tools');
+// The developer tools (devtools.ts): what each call was asked, on the page at which address, answered
+// with a line saying so after saving a blob of the agent's through the store it was given.
+const realDevtools = await import('./devtools');
+type DevtoolsRequest = import('./devtools').DevtoolsRequest;
+type Store = import('./devtools').Store;
+const devtoolsAsked: Array<{url: string; request: Omit<DevtoolsRequest, 'method' | 'params'> & Partial<DevtoolsRequest>; script?: string}> = [];
+const devtoolsOf = mock(async (page: Page) => Ok({send: async () => ({}), on: () => undefined, detach: async () => undefined, url: page.url()}));
+const runCommand = mock(async (session: {url: string}, request: DevtoolsRequest, store: Store) => {
+	devtoolsAsked.push({url: session.url, request});
+	return (await store({name: 'logo.png', type: null}, new Blob([new Uint8Array([1, 2])]).stream())).map(() => `${request.method} answered.`);
+});
+const runScript = mock(async (session: {url: string}, script: string, request: Omit<DevtoolsRequest, 'method' | 'params'>, _store: Store) => {
+	devtoolsAsked.push({url: session.url, request, script});
+	return Ok('The script answered.');
+});
+
+const runDownload = mock(async (session: {url: string}, url: string, name: string | null, _store: Store) => {
+	devtoolsAsked.push({url: session.url, request: {watch: null, save: null}, script: `download ${url} as ${name}`});
+	return Ok(`Downloaded ${url}.`);
+});
+
+mock.module('./devtools', () => ({...realDevtools, devtoolsOf, runCommand, runDownload, runScript}));
+
+const {
+	runBrowserClick,
+	runBrowserClose,
+	runBrowserDevtools,
+	runBrowserDownload,
+	runBrowserEvaluate,
+	runBrowserHandOver,
+	runBrowserOpen,
+	runBrowserRead,
+	runBrowserScreenshot,
+	runBrowserSelect,
+	runBrowserType,
+} = await import('./tools');
 const {sweepIdleBrowsers} = await import('./sweeper');
 const {closeAgentsBrowsers, finishPersonsTab, openTabForPerson, takeAgentsTab} = await import('./sessions');
 
@@ -182,6 +217,7 @@ beforeEach(() => {
 	backend = fakeBrowserBackend();
 	rows.credentials.set('profile-1', `enc:${JSON.stringify(SAVED)}`);
 	stored.length = 0;
+	devtoolsAsked.length = 0;
 	woken.length = 0;
 	gone.clear();
 	delete mockEnv.APP_URL;
@@ -382,6 +418,75 @@ describe('taking a screenshot', () => {
 		expect(backend.running()).toEqual([]);
 		expect(screenshotPage).not.toHaveBeenCalled();
 		expect(stored).toEqual([]);
+	});
+});
+
+describe('the developer tools', () => {
+	test('send a command to the page the tab is at, answering under the tab’s id, saving blobs as the agent’s', async () => {
+		const tab = await newTab('https://shop.example.com/orders');
+		const answer = (await runBrowserDevtools(run({tab, method: 'Page.getResourceContent', params: {frameId: 'F', url: '/logo.png'}, save: {field: 'content', name: 'logo.png'}}))).unwrap();
+
+		expect(answer).toBe(`Tab: ${tab}\nPage.getResourceContent answered.`);
+		expect(devtoolsAsked).toEqual([
+			{url: 'https://shop.example.com/orders', request: {method: 'Page.getResourceContent', params: {frameId: 'F', url: '/logo.png'}, watch: null, save: {field: 'content', name: 'logo.png'}}},
+		]);
+		expect(stored).toEqual([{owner: {orgId: 'org-1', agentId: 'agent-1'}, file: {name: 'logo.png', type: null}, bytes: [1, 2]}]);
+	});
+
+	test('watch the network and the console for 3 seconds where not told what or how long, and with only a watch send nothing', async () => {
+		const tab = await newTab();
+		(await runBrowserDevtools(run({tab, watch: {}}))).unwrap();
+		(await runBrowserDevtools(run({tab, method: 'Page.reload', watch: {events: ['Page.frameNavigated'], ms: 500, bodies: '/api/'}}))).unwrap();
+
+		expect(devtoolsAsked.map(({request}) => [request.method, request.watch])).toEqual([
+			[null, {events: realDevtools.DEFAULT_EVENTS, ms: 3_000, bodies: null}],
+			['Page.reload', {events: ['Page.frameNavigated'], ms: 500, bodies: '/api/'}],
+		]);
+	});
+
+	test('refuse a call with nothing to do, a name that is no command’s or event’s, a watch too long, and a save with no field or no method', async () => {
+		const tab = await newTab();
+		const refused = async (params: Record<string, unknown>) => (await runBrowserDevtools(run({tab, ...params}))).unwrapErr();
+
+		expect(await refused({})).toMatchObject({kind: 'validation_error', message: expect.stringContaining('a method to send, a watch to record events, or both')});
+		expect(await refused({method: 'getCookies'})).toMatchObject({kind: 'validation_error', message: expect.stringContaining('Domain.name')});
+		expect(await refused({watch: {events: ['network']}})).toMatchObject({kind: 'validation_error'});
+		expect(await refused({watch: {ms: 60_000}})).toMatchObject({kind: 'validation_error'});
+		expect(await refused({method: 'Page.captureScreenshot', save: {name: 'page.png'}})).toMatchObject({kind: 'validation_error', message: expect.stringContaining('save takes the field')});
+		expect(await refused({watch: {}, save: {field: 'data'}})).toMatchObject({kind: 'validation_error', message: expect.stringContaining('save takes the field')});
+		expect(devtoolsAsked).toEqual([]);
+	});
+
+	test('run a script in the page the tab is at, with what to watch and save', async () => {
+		const tab = await newTab('https://shop.example.com/orders');
+		const answer = (await runBrowserEvaluate(run({tab, script: 'document.title', watch: {ms: 0}, save: {name: 'title.txt'}}))).unwrap();
+
+		expect(answer).toBe(`Tab: ${tab}\nThe script answered.`);
+		expect(devtoolsAsked).toEqual([
+			{url: 'https://shop.example.com/orders', script: 'document.title', request: {watch: {events: realDevtools.DEFAULT_EVENTS, ms: 0, bodies: null}, save: {field: '', name: 'title.txt'}}},
+		]);
+		expect((await runBrowserEvaluate(run({tab}))).unwrapErr()).toMatchObject({kind: 'validation_error', message: expect.stringContaining('browser_evaluate takes tab and script')});
+	});
+
+	test('download a file by its whole address, or a path from the page the tab is at, refusing one that is no web page’s', async () => {
+		const tab = await newTab('https://shop.example.com/orders');
+		expect((await runBrowserDownload(run({tab, url: 'https://cdn.example.net/clip.mp4', name: 'clip.mp4'}))).unwrap()).toBe(`Tab: ${tab}\nDownloaded https://cdn.example.net/clip.mp4.`);
+		(await runBrowserDownload(run({tab, url: '/images/logo.png'}))).unwrap();
+		expect((await runBrowserDownload(run({tab, url: 'file:///etc/passwd'}))).unwrapErr()).toMatchObject({kind: 'validation_error', message: expect.stringContaining('not the address of a web page')});
+		expect((await runBrowserDownload(run({tab}))).unwrapErr()).toMatchObject({kind: 'validation_error', message: expect.stringContaining('browser_download takes tab and url')});
+
+		expect(devtoolsAsked.map(({script}) => script)).toEqual(['download https://cdn.example.net/clip.mp4 as clip.mp4', 'download https://shop.example.com/images/logo.png as null']);
+	});
+
+	test('are refused on another agent’s tab, and on one the person took, doing nothing', async () => {
+		const tab = await newTab();
+		expect((await runBrowserDevtools(run({tab, method: 'Network.getCookies'}, {agentId: 'agent-2'}))).unwrapErr()).toMatchObject({kind: 'conflict'});
+
+		(await takeAgentsTab(profile, tab)).unwrap();
+		expect((await runBrowserEvaluate(run({tab, script: 'document.cookie'}))).unwrapErr()).toMatchObject({kind: 'conflict', message: expect.stringContaining('The person took over tab')});
+		expect((await runBrowserDownload(run({tab, url: '/logo.png'}))).unwrapErr()).toMatchObject({kind: 'conflict'});
+		expect(devtoolsAsked).toEqual([]);
+		expect(devtoolsOf).not.toHaveBeenCalled();
 	});
 });
 

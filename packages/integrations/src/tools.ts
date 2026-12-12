@@ -278,7 +278,7 @@ function collectionTools(integration: Integration, collection: Collection): Coll
 			: []),
 		...(collection.commands ?? []).flatMap((command) => {
 			const action = integration.actions.find((candidate) => candidate.id === command.action);
-			const what = action ? ` ${action.description}.` : '';
+			const what = action?.description ? ` ${action.description}.` : '';
 			if (command.on === 'new') {
 				return make('newCommand', command.id, {
 					title: command.label,
