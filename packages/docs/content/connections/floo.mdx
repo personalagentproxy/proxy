@@ -1,0 +1,45 @@
+---
+title: Floo
+description: Connect Floo for agents to build and run production web apps.
+---
+
+Agents build and run production web apps through Floo, on the Floo account you sign in with or
+the API key you give: hosting, Postgres, sign-in for people and agents, scheduled jobs, file
+storage, secrets and logs, managed through Floo's MCP server. What they read and change goes to
+Floo, and counts toward that account's usage. Nothing is kept in Personal Agent Proxy beyond
+the activity log.
+
+## Connect Floo
+
+<Steps>
+
+### Sign in, or use an API key
+
+Open **Connections and permissions**, then **Add connection**. Choose **Floo** to sign in with
+your Floo account, or the key beside it to paste an API key made under **API keys** at
+[app.getfloo.com/settings](https://app.getfloo.com/settings). The key is checked with Floo
+before the connection is made, and sent with every request as its bearer token.
+
+Floo says nothing about who signed in, so a connection made with a key shows as the key's end,
+and one signed in to as **Signed in**. Connect Floo as often as you like, for another account
+or another key; rename a connection from the list of connections to tell them apart.
+
+### Review the defaults
+
+A new Floo connection gives every agent Read apps. Manage apps is off by default. Turn it on
+for every agent on the connection's page, or only for one agent on the agent's page.
+
+</Steps>
+
+To sign in again, or replace the key, open the connection: under its permissions, choose
+**Sign in again** or **use an API key**. The connection keeps its name and every agent's
+settings.
+
+## What agents can do
+
+- **Read apps** lists organizations and apps, and reads deploys and logs.
+- **Manage apps** creates apps, plans deploys and sets environment variables. It requires
+  Read apps.
+
+Floo's own guide to its MCP server is at
+[getfloo.com/docs/guides/mcp](https://getfloo.com/docs/guides/mcp).
