@@ -145,17 +145,16 @@ export function sentToSubAgent(id: string): (subAgent: SubAgentRow | null) => {t
 }
 
 /**
- * The models a chat's agent may start a sub-agent on: its persona's, which it runs on now, and
- * those its harness ranks weaker (@proxy/backends/harness HarnessModel strength), the strongest first;
- * its own alone where the harness ranks none, or not its own.
+ * The models a chat's agent may start a sub-agent on: every one its harness ranks
+ * (@proxy/backends/harness HarnessModel strength), stronger or weaker than its persona's, the
+ * strongest first; its own alone where the harness ranks none, or not its own.
  */
 export function subAgentModels(models: ReadonlyArray<{id: string; strength?: number}>, current: string): string[] {
-	const own = models.find((model) => model.id === current)?.strength;
-	if (own === undefined) {
+	if (models.find((model) => model.id === current)?.strength === undefined) {
 		return [current];
 	}
 	return models
-		.flatMap((model) => (model.strength !== undefined && model.strength <= own ? [{id: model.id, strength: model.strength}] : []))
+		.flatMap((model) => (model.strength !== undefined ? [{id: model.id, strength: model.strength}] : []))
 		.sort((a, b) => b.strength - a.strength)
 		.map((model) => model.id);
 }

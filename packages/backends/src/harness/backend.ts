@@ -49,15 +49,12 @@ export type {HarnessSession};
 export type HarnessEntry = ContextEntry & {jobId: string | null};
 
 /**
- * A model a harness can answer with: the id a persona keeps it under, what the person picking one
- * reads, and whether it sees pictures: a turn on one that does is given the pictures the person
- * attached with what they said (`HarnessEntry.images`), and a turn on one that doesn't never is.
- */
-/**
- * A model a harness answers with: its id, what the person reads it as, whether it sees pictures,
- * and how strong it is among the harness's models, higher the stronger, where the harness ranks
- * them: a thread's agent may start a sub-agent on its own model or a weaker one. A harness that
- * ranks none keeps every sub-agent on its thread's model.
+ * A model a harness answers with: the id a persona keeps it under, what the person picking one
+ * reads, whether it sees pictures (a turn on one that does is given the pictures the person
+ * attached with what they said, `HarnessEntry.images`), and how strong it is among the harness's
+ * models, higher the stronger, where the harness ranks them: a thread's agent may start a
+ * sub-agent on any model its harness ranks, offered to it strongest first. A harness that ranks
+ * none keeps every sub-agent on its thread's model.
  */
 export type HarnessModel = {id: string; label: string; images?: true; strength?: number};
 

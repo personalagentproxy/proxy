@@ -130,7 +130,7 @@ const CREATE_SUBAGENT: ModelTool = {
 };
 
 // create_subagent where the chat's agent may start a sub-agent on more than one model: with the model to
-// run it on, its own or a weaker one, strongest first; left out, its own.
+// run it on, any its harness ranks, strongest first; left out, its own.
 function createSubAgentTool(models: string[]): ModelTool {
 	if (models.length < 2) {
 		return CREATE_SUBAGENT;
@@ -145,7 +145,7 @@ function createSubAgentTool(models: string[]): ModelTool {
 				model: {
 					type: 'string',
 					enum: models,
-					description: 'The model it runs on: yours or a weaker one, strongest first. Left out, yours. Pick the weakest that does the part well.',
+					description: 'The model it runs on, strongest first, yours among them. Left out, yours. Pick the weakest that does the part well, and a stronger one than yours where the part needs it.',
 				},
 			},
 		},

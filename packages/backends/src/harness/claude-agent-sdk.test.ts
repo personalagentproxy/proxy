@@ -329,7 +329,7 @@ describe('claudeAgentSdkHarness', () => {
 		const harness = claudeAgentSdkHarness(deps(fake));
 
 		// Each sees pictures, so a turn on any of them is given those the person attached; ranked
-		// Fable, Opus, Sonnet, so a thread's sub-agents run on its model or a weaker one.
+		// Fable, Opus, Sonnet, so a thread's agent may start a sub-agent on any of them.
 		expect(harness.models).toEqual([
 			{id: 'sonnet', label: 'Claude Sonnet 5.5', images: true, strength: 1},
 			{id: 'opus', label: 'Claude Opus 5.5', images: true, strength: 2},

@@ -97,11 +97,11 @@ chat; delete one there.
 ### Sub-agents
 
 The agent you chat with does no work on your accounts itself: it hands every request to a
-sub-agent, which works on a brief of its own with the agent's access, on the agent's model or a
-weaker one the agent picks for it. A new request gets a new sub-agent; a follow-up on earlier work,
-an answer to its question or a change goes to the sub-agent already on it. Separate, sizeable parts
-of one request may go to several at once, side by side. So the agent stays free to read what you
-say while the work goes on.
+sub-agent, which works on a brief of its own with the agent's access, on whichever model the
+agent picks for it: its own, a weaker one for light work or a stronger one for hard work. A new
+request gets a new sub-agent; a follow-up on earlier work, an answer to its question or a change
+goes to the sub-agent already on it. Separate, sizeable parts of one request may go to several at
+once, side by side. So the agent stays free to read what you say while the work goes on.
 
 Sub-agents don't show in the conversation, and the agent speaks of their work as its own: what they
 find comes back to the agent, which passes on what matters, or lets it wait while others are still

@@ -167,10 +167,10 @@ describe('a sub-agent’s model', () => {
 		{id: 'fable', strength: 3},
 	];
 
-	test('is the chat’s own or a weaker one its harness ranks, strongest first; its own alone where the harness ranks none', () => {
+	test('is any its harness ranks, stronger or weaker than the chat’s own, strongest first; its own alone where the harness ranks none', () => {
 		expect(subAgentModels(claude, 'fable')).toEqual(['fable', 'opus', 'sonnet']);
-		expect(subAgentModels(claude, 'opus')).toEqual(['opus', 'sonnet']);
-		expect(subAgentModels(claude, 'sonnet')).toEqual(['sonnet']);
+		expect(subAgentModels(claude, 'opus')).toEqual(['fable', 'opus', 'sonnet']);
+		expect(subAgentModels(claude, 'sonnet')).toEqual(['fable', 'opus', 'sonnet']);
 		expect(subAgentModels([{id: 'claude'}, {id: 'glm'}], 'claude')).toEqual(['claude']);
 		expect(subAgentModels(claude, 'haiku')).toEqual(['haiku']);
 	});
